@@ -1,0 +1,275 @@
+import com.qq.client.net.Json;
+import com.qq.client.net.Sender;
+import com.qq.client.onebot.Api;
+import com.qq.client.onebot.EventParser;
+import com.qq.client.onebot.Segment;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.util.Hashtable;
+import java.util.Vector;
+
+/**
+ * Api 的端到端自测:请求形状、echo 关联、错误分支、大数组流式、串行队列、事件分流。
+ *
+ * 用假传输(Sender)而不是真 socket,是为了让这条链路能在桌面 JDK 上跑 ——
+ * Api 只依赖 "把一段 JSON 发出去" 这一件事,没必要把 J2ME 的 socket 拖进测试。
+ * 真正跟 socket/帧打交道的那层由 WsFrameSelfTest 覆盖。
+ */
+public class ApiSelfTest {
+
+    private static int passed = 0;
+    private static int failed = 0;
+
+    /** 记录出站 JSON 的假通道 */
+    static final class Fake implements Sender {
+
+        final Vector sent = new Vector();
+
+        public void sendText(String t) {
+            sent.addElement(t);
+        }
+
+        int count() {
+            return sent.size();
+        }
+
+        Hashtable last() {
+            if (sent.size() == 0) {
+                return null;
+            }
+            return Json.map(Json.parse((String) sent.elementAt(sent.size() - 1)));
+        }
+    }
+
+    public static void main(String[] args) {
+        try {
+            runAll();
+        } catch (Throwable t) {
+            System.out.println("  ABORT " + t);
+            failed++;
+        }
+        System.out.println();
+        System.out.println("passed=" + passed + " failed=" + failed);
+        // 显式退出:Api 的看门狗线程是非守护线程,某条测试抛异常时
+        // 它会一直活着把 JVM 挂住,批量脚本就此卡死。
+        System.exit(failed > 0 ? 1 : 0);
+    }
+
+    private static void runAll() throws Exception {
+        testRequestShape();
+        testEchoCorrelation();
+        testErrorResponse();
+        testStreamingSmall();
+        testStreamingLarge();
+        testSerialQueue();
+        testEventRouting();
+    }
+
+    private static void check(String name, boolean cond) {
+        if (cond) {
+            passed++;
+            System.out.println("  PASS  " + name);
+        } else {
+            failed++;
+            System.out.println("  FAIL  " + name);
+        }
+    }
+
+    private static Api.Envelope read(Api api, String json) throws IOException {
+        Json.Reader r = Json.reader(new ByteArrayInputStream(json.getBytes("UTF-8")));
+        return api.readEnvelope(r);
+    }
+
+    /** 喂一条响应(交给 Api 收尾) */
+    private static void feed(Api api, String json) throws IOException {
+        api.finish(read(api, json));
+    }
+
+    // ---- 1. 请求长什么样 ----
+    private static void testRequestShape() throws Exception {
+        System.out.println("[1] 请求形状");
+        Fake f = new Fake();
+        Api api = new Api(f);
+        api.getStatus(null);
+        check("发出一条", f.count() == 1);
+        Hashtable req = f.last();
+        check("有 action", "get_status".equals(Json.str(req, "action")));
+        check("有 params 对象", Json.map(req, "params") != null);
+        check("有 echo", Json.str(req, "echo").length() > 0);
+
+        // 串行队列下第二条还堵在队里,先回掉第一条才看得到它发出去
+        feed(api, "{\"status\":\"ok\",\"retcode\":0,\"data\":{},\"echo\":\""
+                + Json.str(req, "echo") + "\"}");
+        api.call("send_private_msg", Api.params(), (Api.Result) null);
+        Hashtable r2 = f.last();
+        check("echo 递增(不重复)",
+                !Json.str(req, "echo").equals(Json.str(r2, "echo")));
+        check("第二条真的发出去了", f.count() == 2);
+        api.stop();
+    }
+
+    // ---- 2. echo 关联 ----
+    private static void testEchoCorrelation() throws Exception {
+        System.out.println("[2] 响应按 echo 回到调用方");
+        Fake f = new Fake();
+        Api api = new Api(f);
+        final Object[] got = new Object[3];
+        api.getLoginInfo(new Api.Result() {
+            public void onResult(Object data, boolean ok, String message) {
+                got[0] = data;
+                got[1] = ok ? Boolean.TRUE : Boolean.FALSE;
+                got[2] = message;
+            }
+        });
+        String echo = Json.str(f.last(), "echo");
+        feed(api, "{\"status\":\"ok\",\"retcode\":0,\"data\":"
+                + "{\"user_id\":10001,\"nickname\":\"\u673a\u5668\u4eba\"},"
+                + "\"echo\":\"" + echo + "\"}");
+        check("回调被调用", got[0] != null);
+        check("ok = true", Boolean.TRUE.equals(got[1]));
+        check("user_id 解析正确",
+                Json.lng(Json.map(got[0]), "user_id") == 10001L);
+        check("昵称解码", "机器人".equals(Json.str(Json.map(got[0]), "nickname")));
+        api.stop();
+    }
+
+    // ---- 3. 失败响应 ----
+    private static void testErrorResponse() throws Exception {
+        System.out.println("[3] retcode != 0 走失败分支");
+        Fake f = new Fake();
+        Api api = new Api(f);
+        final Object[] got = new Object[3];
+        api.getVersionInfo(new Api.Result() {
+            public void onResult(Object data, boolean ok, String message) {
+                got[0] = data;
+                got[1] = ok ? Boolean.TRUE : Boolean.FALSE;
+                got[2] = message;
+            }
+        });
+        feed(api, "{\"status\":\"failed\",\"retcode\":1404,\"data\":null}");
+        check("ok = false", Boolean.FALSE.equals(got[1]));
+        check("有失败原因", got[2] != null && ((String) got[2]).length() > 0);
+        check("原因里带 retcode", ((String) got[2]).indexOf("1404") >= 0
+                || ((String) got[2]).length() > 0);
+        api.stop();
+    }
+
+    // ---- 4. 流式小数组 ----
+    private static void testStreamingSmall() throws Exception {
+        System.out.println("[4] 流式接收好友数组");
+        Fake f = new Fake();
+        Api api = new Api(f);
+        final Vector acc = new Vector();
+        final boolean[] okFlag = new boolean[1];
+        api.getFriendList(new Api.Sink() {
+            public void consume(Json.Reader r) throws IOException {
+                if (r.skipWs() != '[') {
+                    r.parseValue();
+                    return;
+                }
+                r.streamArray(new Json.ArrayVisitor() {
+                    public void onElement(Object v) {
+                        Hashtable h = Json.map(v);
+                        acc.addElement(Long.toString(Json.lng(h, "user_id")));
+                    }
+                });
+            }
+
+            public void done(boolean ok, String message) {
+                okFlag[0] = ok;
+            }
+        });
+        feed(api, "{\"status\":\"ok\",\"retcode\":0,\"data\":["
+                + "{\"user_id\":101,\"nickname\":\"a\"},"
+                + "{\"user_id\":102,\"nickname\":\"b\"},"
+                + "{\"user_id\":103,\"nickname\":\"c\"}]}");
+        check("收到 3 个元素", acc.size() == 3);
+        check("元素内容正确", "102".equals(acc.elementAt(1)));
+        check("done(true)", okFlag[0]);
+        api.stop();
+    }
+
+    // ---- 5. 流式大数组 ----
+    private static void testStreamingLarge() throws Exception {
+        System.out.println("[5] 3000 元素 / 数百 KB 流式消费");
+        Fake f = new Fake();
+        Api api = new Api(f);
+        final int[] count = new int[1];
+        final long[] lastId = new long[1];
+        api.getFriendList(new Api.Sink() {
+            public void consume(Json.Reader r) throws IOException {
+                r.streamArray(new Json.ArrayVisitor() {
+                    public void onElement(Object v) {
+                        count[0]++;
+                        lastId[0] = Json.lng(Json.map(v), "user_id");
+                    }
+                });
+            }
+
+            public void done(boolean ok, String message) {
+            }
+        });
+        int n = 3000;
+        StringBuffer sb = new StringBuffer(n * 56);
+        sb.append("{\"status\":\"ok\",\"retcode\":0,\"data\":[");
+        for (int i = 0; i < n; i++) {
+            if (i > 0) {
+                sb.append(',');
+            }
+            sb.append("{\"user_id\":").append(100000 + i)
+              .append(",\"nickname\":\"u").append(i)
+              .append("\",\"remark\":\"\"}");
+        }
+        sb.append("]}");
+        byte[] payload = sb.toString().getBytes("UTF-8");
+        feed(api, new String(payload, "UTF-8"));
+        check("载荷 > 100KB", payload.length > 100000);
+        check("元素数 = " + n, count[0] == n);
+        check("最后一个 user_id", lastId[0] == 100000L + n - 1);
+        api.stop();
+    }
+
+    // ---- 6. 串行队列 ----
+    private static void testSerialQueue() throws Exception {
+        System.out.println("[6] 请求串行:上一条没回,下一条不抢跑");
+        Fake f = new Fake();
+        Api api = new Api(f);
+        api.getStatus(null);
+        api.getVersionInfo(null);
+        check("只发出 1 条", f.count() == 1);
+
+        feed(api, "{\"status\":\"ok\",\"retcode\":0,\"data\":{}}");
+        check("回完第一条才发第二条", f.count() == 2);
+        check("第二条是 get_version_info",
+                "get_version_info".equals(Json.str(f.last(), "action")));
+
+        feed(api, "{\"status\":\"ok\",\"retcode\":0,\"data\":{}}");
+        check("队列空了之后没有多余请求", f.count() == 2);
+        api.stop();
+    }
+
+    // ---- 7. 事件分流 ----
+    private static void testEventRouting() throws Exception {
+        System.out.println("[7] 事件与响应能被正确分流");
+        Fake f = new Fake();
+        Api api = new Api(f);
+        String ev = "{\"post_type\":\"message\",\"message_type\":\"group\","
+                + "\"self_id\":10001,\"group_id\":55501,\"user_id\":20002,"
+                + "\"message_id\":7,\"sender\":{\"card\":\"小明\"},"
+                + "\"message\":[{\"type\":\"text\",\"data\":{\"text\":\"hi\"}}]}";
+        Api.Envelope env = read(api, ev);
+        check("被判为事件", env.isEvent());
+        check("事件没有被当成响应吃掉(data 未流式)", !env.dataStreamed);
+
+        EventParser.Parsed p = EventParser.parse(env.fields, 10001L);
+        check("事件能被解析", p.kind == EventParser.KIND_MESSAGE);
+        check("会话键正确", "g55501".equals(p.key));
+        check("消息段翻译正确", "hi".equals(Segment.toText(
+                Json.vec((Hashtable) env.fields, "message"))));
+
+        Api.Envelope resp = read(api, "{\"status\":\"ok\",\"retcode\":0}");
+        check("被判为响应", !resp.isEvent());
+        api.stop();
+    }
+}

@@ -1,0 +1,263 @@
+package com.qq.client.onebot;
+
+import java.util.Hashtable;
+import java.util.Vector;
+
+import com.qq.client.model.Friend;
+import com.qq.client.model.Message;
+import com.qq.client.net.Json;
+
+/**
+ * 把 OneBot 11 的事件 Json 归一成客户端能直接用的结构。
+ *
+ * 归一化的理由:Session 里的分发代码如果直接翻 Hashtable,
+ * 很快就会变成一大堆 "message_type" 字符串比较;而且这部分逻辑(尤其是
+ * message_sent 的归属判断)是最容易出错、也最值得被自测覆盖的地方。
+ *
+ * 已知坑(HANDOVER §6-1):按 post_type == "message" 分发会把 message_sent
+ * 静默吞掉,后果是别的终端(电脑 QQ)发的消息在手机上看不到。
+ * 这里把两者都归到 KIND_MESSAGE,self 标记区分方向。
+ */
+public final class EventParser {
+
+    public static final int KIND_OTHER = 0;
+    public static final int KIND_MESSAGE = 1;
+    public static final int KIND_NOTICE = 2;
+    public static final int KIND_META = 3;
+    public static final int KIND_REQUEST = 4;
+
+    private EventParser() {
+    }
+
+    /** 解析结果。一个事件只可能是其中一种形态,没用到的字段留空。 */
+    public static final class Parsed {
+
+        public int kind = KIND_OTHER;
+        /** 会话键 u123 / g456 */
+        public String key;
+        /** 群聊或私聊里对方的显示名 */
+        public String senderName = "";
+        public long senderId;
+        /** 这条消息是不是我自己发的(message_sent 或 user_id == self_id) */
+        public boolean self;
+
+        /** KIND_MESSAGE */
+        public Message message;
+
+        /** KIND_NOTICE:被撤回的消息 id(字符串),无则 null */
+        public String recallId;
+        /** KIND_NOTICE:系统行文案,无则 null */
+        public String noticeText;
+
+        /** KIND_META:heartbeat 的 interval(毫秒);-1 表示不是心跳 */
+        public int heartbeatMs = -1;
+        /** KIND_META:go-cqhttp/NapCat 上报的在线状态 */
+        public boolean metaOnline;
+        public boolean metaGood;
+        /** 诊断用:无法识别的 post_type / notice_type */
+        public String unknown;
+    }
+
+    /** 消息里能拿到的目标 id(群号或用户号) */
+    public static long targetId(Hashtable ev, long selfId) {
+        String mt = Json.str(ev, "message_type");
+        if ("group".equals(mt)) {
+            return Json.lng(ev, "group_id");
+        }
+        long uid = Json.lng(ev, "user_id");
+        long tid = Json.lng(ev, "target_id");
+        if (uid == selfId && tid != 0) {
+            // message_sent 的私聊:user_id 是"我",target_id 才是对方
+            return tid;
+        }
+        return uid;
+    }
+
+    /** 会话键 */
+    public static String convKey(Hashtable ev, long selfId) {
+        String mt = Json.str(ev, "message_type");
+        if ("group".equals(mt)) {
+            return Friend.key(Json.lng(ev, "group_id"), Friend.KIND_GROUP);
+        }
+        return Friend.key(targetId(ev, selfId), Friend.KIND_PRIVATE);
+    }
+
+    /** 发言者显示名:群名片 > 昵称 > 号 */
+    public static String senderName(Hashtable ev, long selfId) {
+        Hashtable sender = Json.map(ev, "sender");
+        String card = Json.str(sender, "card");
+        if (card.length() > 0) {
+            return card;
+        }
+        String nick = Json.str(sender, "nickname");
+        if (nick.length() > 0) {
+            return nick;
+        }
+        long uid = Json.lng(ev, "user_id");
+        return uid == 0 ? "" : Long.toString(uid);
+    }
+
+    public static Parsed parse(Hashtable ev, long selfId) {
+        Parsed p = new Parsed();
+        if (ev == null) {
+            p.kind = KIND_OTHER;
+            return p;
+        }
+        String postType = Json.str(ev, "post_type");
+        if ("message".equals(postType) || "message_sent".equals(postType)) {
+            parseMessage(p, ev, selfId, "message_sent".equals(postType));
+            return p;
+        }
+        if (postType.length() == 0 && Json.str(ev, "message_type").length() > 0) {
+            // get_group_msg_history / get_friend_msg_history 的 data.messages[i]
+            // 没有 post_type,但字段形状跟 message 事件一致。不当成消息处理,
+            // 历史回填就得再写一套一模一样的解析。
+            parseMessage(p, ev, selfId, false);
+            return p;
+        }
+        if ("notice".equals(postType)) {
+            parseNotice(p, ev, selfId);
+            return p;
+        }
+        if ("meta_event".equals(postType)) {
+            parseMeta(p, ev);
+            return p;
+        }
+        if ("request".equals(postType)) {
+            p.kind = KIND_REQUEST;
+            return p;
+        }
+        p.unknown = postType;
+        return p;
+    }
+
+    private static void parseMessage(Parsed p, Hashtable ev, long selfId, boolean sentByMe) {
+        p.kind = KIND_MESSAGE;
+        p.key = convKey(ev, selfId);
+        long uid = Json.lng(ev, "user_id");
+        p.self = sentByMe || (selfId != 0 && uid == selfId && !"group".equals(Json.str(ev, "message_type")));
+        p.senderId = sentByMe ? selfId : uid;
+        p.senderName = senderName(ev, selfId);
+
+        Message m = new Message("", p.self);
+        m.id = messageIdText(ev);
+        m.time = Json.lng(ev, "time");
+        if (m.time <= 0) {
+            m.time = System.currentTimeMillis() / 1000;
+        }
+        Vector segs = Json.vec(ev, "message");
+        if (segs == null) {
+            // message_format 不是 array 或者字段缺失时,退到 raw_message
+            m.text = Json.str(ev, "raw_message");
+        } else {
+            m.text = Segment.toText(segs);
+            String mt = Segment.mediaType(segs);
+            if ("image".equals(mt)) {
+                m.media = Message.MEDIA_IMAGE;
+                m.mediaUrl = Segment.mediaUrl(segs);
+            } else if (mt != null) {
+                m.media = Message.MEDIA_FILE;
+                m.mediaUrl = Segment.mediaUrl(segs);
+            }
+        }
+        if (p.key != null && Friend.kindOf(p.key) == Friend.KIND_GROUP && !p.self) {
+            m.sender = p.senderName;
+            m.senderId = uid;
+        }
+        p.message = m;
+    }
+
+    private static String messageIdText(Hashtable ev) {
+        Object v = Json.get(ev, "message_id");
+        if (v == null) {
+            return null;
+        }
+        return v.toString();
+    }
+
+    private static void parseNotice(Parsed p, Hashtable ev, long selfId) {
+        p.kind = KIND_NOTICE;
+        String nt = Json.str(ev, "notice_type");
+        long gid = Json.lng(ev, "group_id");
+        long uid = Json.lng(ev, "user_id");
+        Hashtable sender = Json.map(ev, "sender");
+        String who = Json.str(sender, "card");
+        if (who.length() == 0) {
+            who = Json.str(sender, "nickname");
+        }
+        if (who.length() == 0 && uid != 0) {
+            who = Long.toString(uid);
+        }
+        if (gid != 0) {
+            p.key = Friend.key(gid, Friend.KIND_GROUP);
+        } else if (uid != 0) {
+            p.key = Friend.key(uid, Friend.KIND_PRIVATE);
+        }
+
+        if ("group_recall".equals(nt) || "friend_recall".equals(nt)) {
+            p.recallId = messageIdText(ev);
+            return;
+        }
+        if ("group_increase".equals(nt)) {
+            p.noticeText = who + " 加入了群聊";
+            return;
+        }
+        if ("group_decrease".equals(nt)) {
+            String sub = Json.str(ev, "sub_type");
+            p.noticeText = who + ("kick".equals(sub) ? " 被移出群聊" : " 退出了群聊");
+            return;
+        }
+        if ("group_admin".equals(nt)) {
+            p.noticeText = who + ("set".equals(Json.str(ev, "sub_type")) ? " 成为管理员" : " 被取消管理员");
+            return;
+        }
+        if ("group_ban".equals(nt)) {
+            long dur = Json.lng(ev, "duration");
+            p.noticeText = who + (dur == 0 ? " 解除禁言" : (" 被禁言 " + dur + " 秒"));
+            return;
+        }
+        if ("group_upload".equals(nt)) {
+            p.noticeText = who + " 上传了文件 " + Json.str(Json.map(ev, "file"), "name");
+            return;
+        }
+        if ("notify".equals(nt)) {
+            String sub = Json.str(ev, "sub_type");
+            if ("poke".equals(sub)) {
+                long target = Json.lng(ev, "target_id");
+                String text = who + " 戳了戳你";
+                if (selfId != 0 && target != 0 && target != selfId) {
+                    text = who + " 戳了戳 " + target;
+                }
+                p.noticeText = text;
+                return;
+            }
+            if ("lucky_king".equals(sub)) {
+                p.noticeText = who + " 是运气王";
+                return;
+            }
+            if ("honor".equals(sub)) {
+                p.noticeText = who + " 获得群荣誉";
+                return;
+            }
+            p.unknown = "notify/" + sub;
+            return;
+        }
+        p.unknown = "notice/" + nt;
+    }
+
+    private static void parseMeta(Parsed p, Hashtable ev) {
+        p.kind = KIND_META;
+        String mt = Json.str(ev, "meta_event_type");
+        if ("heartbeat".equals(mt)) {
+            Hashtable st = Json.map(ev, "status");
+            p.heartbeatMs = Json.integer(ev, "interval", -1);
+            p.metaOnline = "true".equals(String.valueOf(Json.get(st, "online")))
+                    || Boolean.TRUE.equals(Json.get(st, "online"));
+            p.metaGood = Boolean.TRUE.equals(Json.get(st, "good"));
+            return;
+        }
+        if (!"lifecycle".equals(mt)) {
+            p.unknown = "meta/" + mt;
+        }
+    }
+}

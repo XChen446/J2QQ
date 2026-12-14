@@ -3,23 +3,24 @@ package com.qq.client.ui.screens;
 import javax.microedition.lcdui.Canvas;
 import javax.microedition.lcdui.Graphics;
 
-import com.qq.client.Friend;
 import com.qq.client.Session;
-import com.qq.client.net.Protocol;
 import com.qq.client.ui.Screen;
 import com.qq.client.ui.UI;
 import com.qq.client.ui.UIManager;
 
 /**
- * 主壳层(触屏版):
- * 顶部标题栏显示当前页名,底部五个长条标签按钮(消息/好友/动态/搜索/我的)。
- * 原来的主菜单功能分别归入各标签与「我的 → 设置」。
+ * 主壳层:顶部标题栏,底部四个标签(消息 / 好友 / 群 / 我的)。
+ *
+ * 相比旧版少了"动态"和"搜索"两页 —— 那两个页面的数据源是私有行协议里的
+ * FEED/SEARCH 命令,OneBot 11 没有对应能力,留着只能是一具空壳。
+ * 多出来的"群"页是新增的:旧版把群硬塞进好友列表(kind=1),
+ * 而 OneBot 有独立的 get_group_list,群本来就该单独一栏。
  */
 public class HomeScreen extends Screen {
 
-    static final String[] TAB_NAMES = { "消息", "好友", "动态", "搜索", "我的" };
+    static final String[] TAB_NAMES = { "消息", "好友", "群", "我的" };
 
-    private final Tab[] tabs = new Tab[5];
+    private final Tab[] tabs = new Tab[4];
     private int tabIndex = 0;
 
     public HomeScreen() {
@@ -36,59 +37,30 @@ public class HomeScreen extends Screen {
         int bottom = h - UI.NAV_H - 4;
         tabs[0] = new MsgTab(this, session);
         tabs[1] = new FriendsTab(this, session);
-        tabs[2] = new MomentsTab(this, session);
-        tabs[3] = new SearchTab(this, session);
-        tabs[4] = new MeTab(this, session);
+        tabs[2] = new GroupsTab(this, session);
+        tabs[3] = new MeTab(this, session);
         for (int i = 0; i < tabs.length; i++) {
             tabs[i].setBounds(8, top, w - 16, bottom - top);
         }
-        add(((SearchTab) tabs[3]).queryField());
         tabs[0].onShow();
     }
-
-    /** 好友列表为空时的自愈重试(最多 5 次,每次隔 3 秒) */
-    private Thread healThread;
 
     public void onShow() {
         if (tabs[tabIndex] != null) {
             tabs[tabIndex].onShow();
         }
-        if (session.friends.size() == 0 && !session.demoMode) {
-            startHeal();
-        }
         repaint();
-    }
-
-    private void startHeal() {
-        if (healThread != null) {
-            return;
-        }
-        healThread = new Thread(new Runnable() {
-            public void run() {
-                for (int i = 0; i < 5; i++) {
-                    try {
-                        Thread.sleep(3000);
-                    } catch (InterruptedException e) {
-                        return;
-                    }
-                    if (session.friends.size() > 0) {
-                        return;
-                    }
-                    session.sendReqFl();
-                }
-            }
-        });
-        healThread.start();
     }
 
     // ---------------- 标签切换 ----------------
 
     public void setTab(int i) {
-        if (i < 0 || i >= tabs.length || i == tabIndex) {
+        if (i < 0 || i >= tabs.length || i == tabIndex || tabs[i] == null) {
             return;
         }
         tabs[tabIndex].onHide();
         tabIndex = i;
+        title = TAB_NAMES[i];
         tabs[i].onShow();
         repaint();
     }
@@ -114,17 +86,8 @@ public class HomeScreen extends Screen {
         ui.alert(text);
     }
 
-    /** 由标签页发起的弹出菜单,选择结果回调到该标签页 */
-    private Tab menuOwner;
-
-    public void tabMenu(Tab owner, String[] labels) {
-        menuOwner = owner;
-        openMenu(labels);
-    }
-
     public void showLogoutConfirm() {
-        menuOwner = null;
-        openMenu(new String[] { "退出登录", "取消" });
+        openMenu(new String[] { "断开并回到设置页", "取消" });
     }
 
     // ---------------- 绘制 ----------------
@@ -135,8 +98,22 @@ public class HomeScreen extends Screen {
         paintNav(g);
     }
 
+    /** 标题栏右侧的状态串:一眼能看出"连没连上、连的是谁" */
     private String statusLine() {
-        return Protocol.statusName(session.status) + " · " + session.friends.size() + " 个会话";
+        if (session.demoMode) {
+            return "演示模式";
+        }
+        if (session.isConnecting()) {
+            return "正在连接…";
+        }
+        if (session.connected()) {
+            String who = session.user == null ? "" : session.user;
+            if (who.length() == 0) {
+                who = session.qq > 0 ? Long.toString(session.qq) : "已连接";
+            }
+            return who;
+        }
+        return "未连接";
     }
 
     private void paintNav(Graphics g) {
@@ -145,9 +122,9 @@ public class HomeScreen extends Screen {
         g.fillRect(0, top, w, UI.NAV_H);
         g.setColor(UI.C_LINE);
         g.drawLine(0, top, w - 1, top);
-        int cw = w / 5;
-        int unread = totalUnread();
-        for (int i = 0; i < 5; i++) {
+        int cw = w / TAB_NAMES.length;
+        int unread = session.totalUnread();
+        for (int i = 0; i < TAB_NAMES.length; i++) {
             int cx = i * cw + cw / 2;
             boolean sel = i == tabIndex;
             int color = sel ? UI.C_ACCENT : UI.C_DIM;
@@ -165,14 +142,6 @@ public class HomeScreen extends Screen {
         }
     }
 
-    public int totalUnread() {
-        int n = 0;
-        for (int i = 0; i < session.friends.size(); i++) {
-            n += ((Friend) session.friends.elementAt(i)).unread;
-        }
-        return n;
-    }
-
     // ---------------- 事件 ----------------
 
     public void keyPressed(int keyCode) {
@@ -187,7 +156,7 @@ public class HomeScreen extends Screen {
             return;
         }
         if (keyCode == -6) {
-            tabs[tabIndex].onSoftKey();
+            onSoft1();
             return;
         }
         int ga = ui.getGameAction(keyCode);
@@ -208,9 +177,9 @@ public class HomeScreen extends Screen {
             return;
         }
         if (py >= h - UI.NAV_H) {
-            int i = px * 5 / w;
-            if (i > 4) {
-                i = 4;
+            int i = px * TAB_NAMES.length / w;
+            if (i > TAB_NAMES.length - 1) {
+                i = TAB_NAMES.length - 1;
             }
             setTab(i);
             return;
@@ -252,14 +221,9 @@ public class HomeScreen extends Screen {
     }
 
     protected void menuSelected(int index, String label) {
-        if (menuOwner != null) {
-            Tab t = menuOwner;
-            menuOwner = null;
-            t.onMenuSelected(index);
-            return;
-        }
         if (index == 0) {
-            session.logout();
+            session.disconnect();
+            ui.reset(new ConnectScreen());
         }
     }
 
@@ -269,7 +233,9 @@ public class HomeScreen extends Screen {
                 tabs[i].onEvent(evt, data);
             }
         }
-        if (evt == Session.EVT_MSG || evt == Session.EVT_PRES || evt == Session.EVT_FL) {
+        if (evt == Session.EVT_MSG || evt == Session.EVT_FL || evt == Session.EVT_GL
+                || evt == Session.EVT_STATUS || evt == Session.EVT_OPEN
+                || evt == Session.EVT_BYE || evt == Session.EVT_CONNECTING) {
             repaint();
         }
     }

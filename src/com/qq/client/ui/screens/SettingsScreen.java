@@ -4,16 +4,15 @@ import javax.microedition.lcdui.Graphics;
 
 import com.qq.client.Session;
 import com.qq.client.Settings;
-import com.qq.client.net.Protocol;
 import com.qq.client.ui.Screen;
 import com.qq.client.ui.UI;
 import com.qq.client.ui.UIManager;
 
-/** 设置:状态切换 / 刷新好友列表 / 服务器信息 / 关于 / 退出登录 */
+/** 设置:连接状态 / 上游地址 / 重连 / 刷新联系人 / 关于 / 退出 */
 public class SettingsScreen extends Screen {
 
     private static final String[] ROWS = {
-            "我的状态", "刷新好友列表", "服务器地址", "关于 J2QQ", "退出登录"
+            "连接状态", "上游地址", "重新连接", "刷新联系人", "关于 J2QQ", "退出登录"
     };
 
     private int rowTop;
@@ -39,6 +38,19 @@ public class SettingsScreen extends Screen {
         }
     }
 
+    private String statusText() {
+        if (session.demoMode) {
+            return "演示模式";
+        }
+        if (session.isConnecting()) {
+            return "正在连接";
+        }
+        if (session.connected()) {
+            return session.qq > 0 ? Long.toString(session.qq) : "已连接";
+        }
+        return "未连接";
+    }
+
     public void paint(Graphics g) {
         paintTitle(g);
         UI.card(g, 8, rowTop, w - 16, ROWS.length * rowH);
@@ -50,9 +62,10 @@ public class SettingsScreen extends Screen {
                     Graphics.TOP | Graphics.LEFT);
             String right = null;
             if (i == 0) {
-                right = Protocol.statusName(session.status);
-            } else if (i == 2) {
-                right = Settings.server + ":" + Settings.port;
+                right = statusText();
+            } else if (i == 1) {
+                right = UI.cut(Settings.upstreamUrl.length() == 0
+                        ? "(未设置)" : Settings.upstreamUrl, 18);
             }
             if (right != null) {
                 g.setFont(UI.F_SMALL);
@@ -66,12 +79,27 @@ public class SettingsScreen extends Screen {
                 g.drawLine(24, ry + rowH - 1, w - 20, ry + rowH - 1);
             }
         }
-        UI.drawSoftbar(g, w, h, "刷新", "返回");
+        if (session.capabilityNote.length() > 0) {
+            g.setFont(UI.F_SMALL);
+            g.setColor(UI.C_WARN);
+            g.drawString(UI.cut(session.capabilityNote, 26), 14,
+                    rowTop + ROWS.length * rowH + 10, Graphics.TOP | Graphics.LEFT);
+        }
+        UI.drawSoftbar(g, w, h, "重连", "返回");
     }
 
     public void onSoft1() {
-        session.sendReqFl();
-        ui.alert("已请求刷新好友列表");
+        reconnect();
+    }
+
+    private void reconnect() {
+        if (Settings.upstreamUrl.length() == 0) {
+            ui.alert("还没设置上游地址");
+            ui.push(new ConnectScreen());
+            return;
+        }
+        session.connect(Settings.upstreamUrl, Settings.token);
+        ui.alert("正在重连…");
     }
 
     public void pointerPressed(int px, int py) {
@@ -79,7 +107,6 @@ public class SettingsScreen extends Screen {
             super.pointerPressed(px, py);
             return;
         }
-        // 标题栏返回箭头 / 底部软键条:交给基类或直接返回
         if (py < UI.TITLE_H) {
             if (px < 34) {
                 ui.back();
@@ -111,39 +138,42 @@ public class SettingsScreen extends Screen {
 
     private void activate(int idx) {
         if (idx == 0) {
-            menuMode = 1;
-            openMenu(new String[] {
-                    (session.status == Protocol.ST_ONLINE ? "> " : "") + "在线",
-                    (session.status == Protocol.ST_BUSY ? "> " : "") + "忙碌",
-                    (session.status == Protocol.ST_AWAY ? "> " : "") + "离开" });
+            ui.alert("连接状态:" + statusText()
+                    + "\n上游:" + Settings.upstreamUrl
+                    + "\n版本:" + (session.versionInfo.length() == 0
+                            ? "未知" : session.versionInfo)
+                    + "\n重连次数:" + session.reconnectCount());
         } else if (idx == 1) {
-            session.sendReqFl();
-            ui.alert("已请求刷新好友列表");
+            ui.push(new ConnectScreen());
         } else if (idx == 2) {
-            ui.alert("当前服务器\n" + Settings.server + ":" + Settings.port);
+            reconnect();
         } else if (idx == 3) {
-            ui.alert("J2QQ 即时通讯 v" + ui.getMidlet().getVersion()
-                    + "\nJ2ME 自绘触屏界面\nMIDP 2.0 / CLDC 1.1\n仅供学习交流使用");
+            session.refreshAll();
+            ui.alert("已请求刷新好友与群列表");
+        } else if (idx == 4) {
+            ui.alert("J2QQ v" + ui.getMidlet().getVersion()
+                    + "\nJ2ME 客户端 / OneBot 11 应用端"
+                    + "\nMIDP 2.0 · CLDC 1.1"
+                    + "\n仅供学习交流使用");
         } else {
             menuMode = 2;
-            openMenu(new String[] { "确定退出登录", "取消" });
+            openMenu(new String[] { "断开并回到连接页", "取消" });
         }
     }
 
     protected void menuSelected(int index, String label) {
-        if (menuMode == 1) {
-            if (index == 0) {
-                session.setStatus(Protocol.ST_ONLINE);
-            } else if (index == 1) {
-                session.setStatus(Protocol.ST_BUSY);
-            } else if (index == 2) {
-                session.setStatus(Protocol.ST_AWAY);
-            }
-        } else if (menuMode == 2) {
-            if (index == 0) {
-                session.logout();
-            }
+        if (menuMode == 2 && index == 0) {
+            session.reset();
+            ui.reset(new ConnectScreen());
         }
         repaint();
+    }
+
+    public void onEvent(int evt, Object data) {
+        if (evt == Session.EVT_OPEN || evt == Session.EVT_BYE
+                || evt == Session.EVT_LOGIN_OK || evt == Session.EVT_STATUS
+                || evt == Session.EVT_CONNECTING) {
+            repaint();
+        }
     }
 }

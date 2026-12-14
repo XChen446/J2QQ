@@ -7,16 +7,19 @@ import javax.microedition.lcdui.Displayable;
 import javax.microedition.lcdui.TextBox;
 import javax.microedition.midlet.MIDlet;
 
-import com.qq.client.net.Protocol;
 import com.qq.client.ui.UIManager;
-import com.qq.client.ui.screens.ChatScreen;
+import com.qq.client.ui.screens.ConnectScreen;
 import com.qq.client.ui.screens.HomeScreen;
-import com.qq.client.ui.screens.LoginScreen;
 
 /**
- * J2QQ 客户端入口(MIDlet)。
- * 整个界面是一个自绘的全屏 Canvas(UIManager),各界面为 Screen。
- * 若 MANIFEST 含 J2QQ-Demo: true,则以离线演示模式启动(不连服务器,内置演示数据)。
+ * 入口(MIDlet)。整个界面是一个自绘的全屏 Canvas(UIManager),各界面为 Screen。
+ *
+ * 启动决策:
+ *   - MANIFEST 里有 J2QQ-Demo: true  -> 离线演示数据,不连网络
+ *   - 有上游地址(MANIFEST 的 J2QQ-OneBot 或上次保存的) -> 直接进主界面并连接
+ *   - 都没有 -> 连接页,让用户填 ws:// 地址
+ *
+ * 没有"登录"这一步:用户的 QQ 登录发生在协议端一侧,客户端只连 OneBot。
  */
 public class QQMidlet extends MIDlet implements CommandListener {
 
@@ -27,43 +30,47 @@ public class QQMidlet extends MIDlet implements CommandListener {
     private TextBox editor; // 原生文本编辑器(带键盘手机输入用)
 
     public void startApp() {
-        if (ui == null) {
-            display = Display.getDisplay(this);
-            session = new Session(this);
-            ui = new UIManager(display, session);
-            cmdOk = new Command("确定", Command.OK, 1);
-            Settings.load();
-            applyServerProperty();
-            if (isDemo()) {
-                seedDemo();
-                ui.push(new HomeScreen());
-            } else {
-                ui.push(new LoginScreen());
-            }
-            display.setCurrent(ui);
+        if (ui != null) {
+            return;
         }
+        display = Display.getDisplay(this);
+        session = new Session(this);
+        ui = new UIManager(display, session);
+        cmdOk = new Command("确定", Command.OK, 1);
+        Settings.load();
+        applyUpstreamProperty();
+        session.loadCached();
+
+        if (isDemo()) {
+            session.seedDemo();
+            ui.reset(new HomeScreen());
+        } else if (Settings.upstreamUrl.length() > 0) {
+            ui.reset(new HomeScreen());
+            session.connect(Settings.upstreamUrl, Settings.token);
+        } else {
+            ui.reset(new ConnectScreen());
+        }
+        display.setCurrent(ui);
     }
 
     /**
-     * 零配置:打包时在 MANIFEST 写入 J2QQ-Server: 主机:端口,
-     * 客户端用它覆盖默认服务器地址,用户打开即用。
+     * 零配置:打包时在 MANIFEST 写入 J2QQ-OneBot: ws://host:port/path
+     * (可再加 J2QQ-Token),客户端用它覆盖默认地址,用户装上就能连。
+     * 这条机制是从旧的 applyServerProperty 升级来的。
      */
-    private void applyServerProperty() {
+    private void applyUpstreamProperty() {
         try {
-            String srv = getAppProperty("J2QQ-Server");
-            if (srv == null || srv.trim().length() == 0) {
-                return;
+            String url = getAppProperty("J2QQ-OneBot");
+            if (url != null && url.trim().length() > 0) {
+                Settings.forcedUrl = url.trim();
             }
-            srv = srv.trim();
-            int c = srv.indexOf(':');
-            if (c < 0) {
-                Settings.forcedServer = srv;
-                Settings.server = srv;
-            } else {
-                Settings.forcedServer = srv.substring(0, c);
-                Settings.forcedPort = srv.substring(c + 1);
-                Settings.server = Settings.forcedServer;
-                Settings.port = Settings.forcedPort;
+            String tk = getAppProperty("J2QQ-Token");
+            if (tk != null) {
+                Settings.forcedToken = tk.trim();
+            }
+            if (Settings.forcedUrl != null && Settings.forcedUrl.length() > 0) {
+                Settings.upstreamUrl = Settings.forcedUrl;
+                Settings.token = Settings.forcedToken == null ? "" : Settings.forcedToken;
             }
         } catch (Exception ignored) {
         }
@@ -78,49 +85,13 @@ public class QQMidlet extends MIDlet implements CommandListener {
         }
     }
 
-    /** 填充演示数据:好友/群/聊天记录,全部本地,不连网络 */
-    private void seedDemo() {
-        session.demoMode = true;
-        session.user = "演示账号";
-        session.status = Protocol.ST_ONLINE;
-
-        Friend f1 = new Friend("小明");
-        f1.status = Protocol.ST_ONLINE;
-        f1.unread = 3;
-        Friend f2 = new Friend("小红");
-        f2.status = Protocol.ST_BUSY;
-        Friend f3 = new Friend("阿强");
-        f3.status = Protocol.ST_AWAY;
-        Friend g1 = new Friend("技术交流群");
-        g1.kind = 1;
-        session.friends.addElement(f1);
-        session.friends.addElement(f2);
-        session.friends.addElement(f3);
-        session.friends.addElement(g1);
-
-        long t = System.currentTimeMillis() / 1000;
-
-        ChatScreen c1 = session.getChat("小明");
-        c1.addMessageEx("小明", "你好!这是 J2QQ 的离线演示模式", true, t - 600, "D1");
-        c1.addMessageEx("演示账号", "不连服务器,所有界面都可以随便点", false, t - 540, "D2");
-        c1.addMessageEx("小明", "气泡、时间戳、表情面板、撤回都在这里", true, t - 480, "D3");
-        c1.addSystemLine("小明 戳了戳你");
-        c1.addMessageEx("演示账号", "试试输入框发送,长按自己的气泡还能撤回", false, t - 300, "D4");
-        c1.addMessageEx("小明", "[img]demo", true, t - 240, "D5");
-        c1.addMessageEx("演示账号", "图片消息会显示在气泡里,真实聊天中会下载网络图片", false, t - 200, "D6");
-
-        ChatScreen cg = session.getChat("技术交流群");
-        cg.addMessageEx("技术交流群", "欢迎加入本群!", true, t - 900, "D7");
-        cg.addMessageEx("技术交流群", "群聊条目是紫色圆点 + 『群聊』标识", true, t - 800, "D8");
-    }
-
     public void pauseApp() {
-        // 挂起时无需特殊处理
+        // 挂起时保留连接;真正的断线由 OneBotWs 自己检测
     }
 
     public void destroyApp(boolean unconditional) {
         if (session != null) {
-            session.close();
+            session.disconnect();
         }
         notifyDestroyed();
     }
@@ -148,11 +119,14 @@ public class QQMidlet extends MIDlet implements CommandListener {
 
     /**
      * 打开原生 TextBox 编辑器。
-     * 带键盘手机按确定键(或方向键选中输入框后按确定)时使用,
-     * 可享受系统输入法(拼音/T9);触屏设备则用自绘虚拟键盘。
+     * 带键盘手机按确定键(或点按输入框)时使用,可享受系统输入法。
      */
     public void openEditor(String title, String value, int maxLen, int constraints, Object tag) {
-        editor = new TextBox(title, value, maxLen, constraints);
+        String v = value == null ? "" : value;
+        if (v.length() > maxLen) {
+            v = v.substring(0, maxLen);
+        }
+        editor = new TextBox(title, v, maxLen, constraints);
         editor.addCommand(cmdOk);
         editor.setCommandListener(this);
         ui.setEditorTag(tag);

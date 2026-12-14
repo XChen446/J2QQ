@@ -3,14 +3,11 @@ package com.qq.client.ui.screens;
 import java.util.Vector;
 
 import javax.microedition.lcdui.Graphics;
-import javax.microedition.lcdui.TextField;
 
-import com.qq.client.Friend;
 import com.qq.client.Session;
-import com.qq.client.Settings;
-import com.qq.client.net.Protocol;
+import com.qq.client.model.Friend;
+import com.qq.client.model.Group;
 import com.qq.client.ui.AvatarView;
-import com.qq.client.ui.Field;
 import com.qq.client.ui.UI;
 
 /** 标签页基类 */
@@ -42,9 +39,6 @@ abstract class Tab {
     }
 
     void onSoftKey() {
-    }
-
-    void onMenuSelected(int index) {
     }
 
     void keyPressed(int keyCode) {
@@ -101,10 +95,6 @@ abstract class RowList {
 
     void add(Object o) {
         rows.addElement(o);
-    }
-
-    void addFirst(Object o) {
-        rows.insertElementAt(o, 0);
     }
 
     Object get(int i) {
@@ -192,7 +182,9 @@ abstract class RowList {
 // ==================== 消息 ====================
 
 class MsgRow {
-    Friend f;
+    String key;
+    String name;
+    boolean group;
     String preview;
     long time;
     int unread;
@@ -211,7 +203,10 @@ class MsgTab extends Tab {
             }
 
             void tapRow(Object row) {
-                home.push(session.getChat(((MsgRow) row).f.name));
+                MsgRow r = (MsgRow) row;
+                session.clearUnread(r.key);
+                home.push(session.getChat(r.key));
+                rebuild();
             }
         };
         list.rowH = 60;
@@ -230,43 +225,53 @@ class MsgTab extends Tab {
     }
 
     void onEvent(int evt, Object data) {
-        if (evt == Session.EVT_MSG || evt == Session.EVT_PRES || evt == Session.EVT_FL
-                || evt == Session.EVT_FR || evt == Session.EVT_POKE || evt == Session.EVT_RECALL) {
+        if (evt == Session.EVT_MSG || evt == Session.EVT_SEND_OK
+                || evt == Session.EVT_SEND_FAIL || evt == Session.EVT_RECALL
+                || evt == Session.EVT_FL || evt == Session.EVT_GL) {
             rebuild();
         }
     }
 
+    /**
+     * 只列出"真的聊过"的会话。
+     * 旧版是遍历整个好友列表给每个人建一个窗口,几百个好友就是几百个 Screen
+     * —— 在 CLDC 的堆里那是实打实的几十上百 KB。
+     */
     private void rebuild() {
         data.removeAllElements();
-        for (int i = 0; i < session.friends.size(); i++) {
-            Friend f = (Friend) session.friends.elementAt(i);
+        Vector keys = session.conversationKeys();
+        for (int i = 0; i < keys.size(); i++) {
+            String key = (String) keys.elementAt(i);
+            ChatScreen c = session.getChat(key);
             MsgRow r = new MsgRow();
-            r.f = f;
-            r.unread = f.unread;
-            ChatScreen c = session.getChat(f.name);
+            r.key = key;
+            r.name = session.displayName(key);
+            r.group = session.isGroup(key);
+            r.unread = session.getUnread(key);
             r.preview = c.getLastPreview();
             r.time = c.getLastTime();
             data.addElement(r);
         }
-        for (int i = 0; i < data.size(); i++) {
-            for (int j = i + 1; j < data.size(); j++) {
-                MsgRow a = (MsgRow) data.elementAt(i);
-                MsgRow b = (MsgRow) data.elementAt(j);
-                if (key(a) < key(b)) {
-                    data.setElementAt(b, i);
-                    data.setElementAt(a, j);
-                }
+        // 最近说话的排前面(会话数很小,插入排序足够)
+        for (int i = 1; i < data.size(); i++) {
+            MsgRow cur = (MsgRow) data.elementAt(i);
+            long ck = sortKey(cur);
+            int j = i - 1;
+            while (j >= 0 && sortKey((MsgRow) data.elementAt(j)) < ck) {
+                data.setElementAt(data.elementAt(j), j + 1);
+                j--;
             }
+            data.setElementAt(cur, j + 1);
         }
         list.clear();
         for (int i = 0; i < data.size(); i++) {
             list.add(data.elementAt(i));
         }
-        list.emptyText = "还没有会话,去『好友』开始聊天";
+        list.emptyText = "还没有会话,去『好友』或『群』发起一个";
         repaint();
     }
 
-    private static long key(MsgRow r) {
+    private static long sortKey(MsgRow r) {
         if (r.time > 0) {
             return r.time;
         }
@@ -282,16 +287,16 @@ class MsgTab extends Tab {
         int d = 40;
         int ax = x + 12;
         int ay = ry + (list.rowH - d) / 2;
-        int col = r.f.kind == 1 ? UI.C_QQ : UI.statusColor(r.f.status);
-        AvatarView.draw(g, ax, ay, d, col, r.f.name, r.f.qq);
+        int col = r.group ? UI.C_QQ : UI.nameColor(r.name);
+        AvatarView.draw(g, ax, ay, d, col, r.name, avatarQq(r.key, r.group));
         int tx = ax + d + 10;
         g.setFont(UI.F_MED);
         g.setColor(UI.C_TEXT);
-        g.drawString(UI.cut(r.f.name, 9), tx, ry + 10, Graphics.TOP | Graphics.LEFT);
+        g.drawString(UI.cut(r.name, 9), tx, ry + 10, Graphics.TOP | Graphics.LEFT);
         g.setFont(UI.F_SMALL);
         g.setColor(UI.C_DIM);
         String pv = r.preview.length() == 0
-                ? (r.f.kind == 1 ? "群聊" : "还没有消息") : r.preview;
+                ? (r.group ? "群聊" : "还没有消息") : r.preview;
         g.drawString(UI.cut(pv, 16), tx, ry + 31, Graphics.TOP | Graphics.LEFT);
         if (r.time > 0) {
             g.setColor(UI.C_DIM);
@@ -305,6 +310,11 @@ class MsgTab extends Tab {
         g.drawLine(tx, ry + list.rowH - 1, x + width - 12, ry + list.rowH - 1);
     }
 
+    /** 头像的网络图只对私聊有意义(QQ 头像接口只认 QQ 号) */
+    private static long avatarQq(String key, boolean group) {
+        return group ? 0 : Friend.idOf(key);
+    }
+
     void paint(Graphics g) {
         list.paint(g, home.uiMgr().getWidth(), home.uiMgr().getHeight());
     }
@@ -322,7 +332,7 @@ class MsgTab extends Tab {
     }
 
     void onSoftKey() {
-        session.sendReqFl();
+        session.refreshAll();
         rebuild();
     }
 }
@@ -331,7 +341,6 @@ class MsgTab extends Tab {
 
 class FriendsTab extends Tab {
 
-    private final Vector data = new Vector();
     private final RowList list;
     private int btnX, btnY, btnW, btnH;
 
@@ -343,7 +352,9 @@ class FriendsTab extends Tab {
             }
 
             void tapRow(Object row) {
-                home.push(session.getChat(((Friend) row).name));
+                Friend f = (Friend) row;
+                session.clearUnread(f.key());
+                home.push(session.getChat(f.key()));
             }
         };
         list.rowH = 56;
@@ -351,14 +362,14 @@ class FriendsTab extends Tab {
 
     void setBounds(int x, int y, int w, int h) {
         super.setBounds(x, y, w, h);
-        btnW = 96;
-        btnH = 32;
+        btnW = 72;
+        btnH = 30;
         btnX = x + width - btnW;
         btnY = y;
         list.x = x;
-        list.y = y + 42;
+        list.y = y + 40;
         list.width = width;
-        list.height = height - 42;
+        list.height = height - 40;
     }
 
     void onShow() {
@@ -366,21 +377,18 @@ class FriendsTab extends Tab {
     }
 
     void onEvent(int evt, Object data) {
-        if (evt == Session.EVT_FL || evt == Session.EVT_PRES) {
+        if (evt == Session.EVT_FL || evt == Session.EVT_CAPABILITY) {
             rebuild();
         }
     }
 
     private void rebuild() {
-        data.removeAllElements();
-        for (int i = 0; i < session.friends.size(); i++) {
-            data.addElement(session.friends.elementAt(i));
-        }
         list.clear();
-        for (int i = 0; i < data.size(); i++) {
-            list.add(data.elementAt(i));
+        for (int i = 0; i < session.friends.size(); i++) {
+            list.add(session.friends.elementAt(i));
         }
-        list.emptyText = "还没有好友,点右上角添加";
+        list.emptyText = session.connected() || session.demoMode
+                ? "还没有好友" : "未连接,点右上角『刷新』";
         repaint();
     }
 
@@ -393,15 +401,19 @@ class FriendsTab extends Tab {
         int d = 38;
         int ax = x + 12;
         int ay = ry + (list.rowH - d) / 2;
-        AvatarView.draw(g, ax, ay, d, f.kind == 1 ? UI.C_QQ : UI.statusColor(f.status), f.name, f.qq);
+        AvatarView.draw(g, ax, ay, d, UI.nameColor(f.name), f.name, f.id);
         int tx = ax + d + 10;
         g.setFont(UI.F_MED);
         g.setColor(UI.C_TEXT);
         g.drawString(UI.cut(f.name, 10), tx, ry + 10, Graphics.TOP | Graphics.LEFT);
         g.setFont(UI.F_SMALL);
         g.setColor(UI.C_DIM);
-        g.drawString(f.kind == 1 ? "群聊" : Protocol.statusName(f.status), tx, ry + 31,
-                Graphics.TOP | Graphics.LEFT);
+        // OneBot 的好友列表没有在线状态,能显示的只有分组(探测到才有)
+        String sub = f.category == null || f.category.length() == 0 ? "好友" : f.category;
+        if (f.remark != null && f.remark.length() > 0) {
+            sub = sub + " · " + Long.toString(f.id);
+        }
+        g.drawString(UI.cut(sub, 14), tx, ry + 31, Graphics.TOP | Graphics.LEFT);
         UI.drawChevron(g, x + width - 18, ry + list.rowH / 2 - 4, UI.C_OFF);
         g.setColor(UI.C_LINE);
         g.drawLine(tx, ry + list.rowH - 1, x + width - 12, ry + list.rowH - 1);
@@ -411,19 +423,18 @@ class FriendsTab extends Tab {
         g.setFont(UI.F_SMALL);
         g.setColor(UI.C_DIM);
         String head = "好友 " + session.friends.size() + " 位";
-        if (session.friends.size() == 0 && session.lastFlRaw.length() > 0) {
-            head = "FL:" + UI.cut(session.lastFlRaw, 22);
-        } else if (session.friends.size() == 0 && session.lastError.length() > 0) {
-            head = "E:" + UI.cut(session.lastError, 22);
+        if (session.capabilityNote.length() > 0) {
+            head = UI.cut(session.capabilityNote, 24);
         }
-        g.drawString(head, x + 4, y + 10, Graphics.TOP | Graphics.LEFT);
-        UI.pill(g, btnX, btnY, btnW, btnH, "添加好友");
+        g.drawString(head, x + 4, y + 8, Graphics.TOP | Graphics.LEFT);
+        UI.pillOutlined(g, btnX, btnY, btnW, btnH, "刷新");
         list.paint(g, home.uiMgr().getWidth(), home.uiMgr().getHeight());
     }
 
     void pointerPressed(int px, int py) {
         if (px >= btnX && px <= btnX + btnW && py >= btnY && py <= btnY + btnH) {
-            home.push(new AddFriendScreen());
+            session.refreshAll();
+            home.alert("已请求刷新");
             return;
         }
         list.pointerPressed(px, py);
@@ -438,47 +449,41 @@ class FriendsTab extends Tab {
     }
 
     void onSoftKey() {
-        session.sendReqFl();
+        session.refreshAll();
         rebuild();
     }
 }
 
-// ==================== 动态 ====================
+// ==================== 群 ====================
 
-class MomentsTab extends Tab {
+class GroupsTab extends Tab {
 
     private final RowList list;
-    private final Field fPost = new Field("");
-    private int pubX, pubY, refX;
-    private static final int PUB_W = 76, BTN_H = 30, REF_W = 76;
-    private boolean loading = false;
+    private int btnX, btnY, btnW, btnH;
 
-    MomentsTab(HomeScreen h, Session s) {
+    GroupsTab(HomeScreen h, Session s) {
         super(h, s);
         list = new RowList(this) {
             void paintRow(Graphics g, Object row, int idx, int ry, boolean selected) {
-                paintMomentRow(g, row, ry, selected);
+                paintGroupRow(g, row, ry, selected);
             }
 
             void tapRow(Object row) {
-                like((SpaceScreen.Post) row);
+                Group g = (Group) row;
+                String key = g.toFriend().key();
+                session.clearUnread(key);
+                home.push(session.getChat(key));
             }
         };
-        list.rowH = 66;
-        fPost.maxLen = 200;
-        fPost.openNativeOnFire = false;
-        fPost.onEnter = new Runnable() {
-            public void run() {
-                doPost();
-            }
-        };
+        list.rowH = 56;
     }
 
     void setBounds(int x, int y, int w, int h) {
         super.setBounds(x, y, w, h);
-        pubX = x;
-        pubY = y;
-        refX = x + width - REF_W;
+        btnW = 72;
+        btnH = 30;
+        btnX = x + width - btnW;
+        btnY = y;
         list.x = x;
         list.y = y + 40;
         list.width = width;
@@ -486,335 +491,62 @@ class MomentsTab extends Tab {
     }
 
     void onShow() {
-        refresh();
+        rebuild();
     }
 
     void onEvent(int evt, Object data) {
-        if (evt == Session.EVT_FEED_BEGIN) {
-            list.clear();
-            loading = true;
-            repaint();
-        } else if (evt == Session.EVT_FEED) {
-            Object[] o = (Object[]) data;
-            SpaceScreen.Post p = new SpaceScreen.Post((String) o[0], ((Long) o[1]).longValue(),
-                    (String) o[2], ((Long) o[3]).intValue());
-            list.add(p);
-            repaint();
-        } else if (evt == Session.EVT_FEED_END) {
-            loading = false;
-            list.emptyText = "还没有说说,点『发布』来一条";
-            repaint();
-        } else if (evt == Session.EVT_SYS) {
-            // 动态请求失败(如网关未就绪)时给出提示,避免一直"正在加载"
-            if (loading) {
-                loading = false;
-                list.emptyText = (String) data;
-                repaint();
-            }
+        if (evt == Session.EVT_GL) {
+            rebuild();
         }
     }
 
-    private void refresh() {
+    private void rebuild() {
         list.clear();
-        loading = true;
-        list.emptyText = "正在加载动态...";
-        if (session.demoMode) {
-            long t = System.currentTimeMillis() / 1000;
-            list.add(new SpaceScreen.Post("小红", t - 600, "新买的手机壳到啦,手感很不错!", 1));
-            list.add(new SpaceScreen.Post("小明", t - 3600, "今天天气真好,出来走走~", 5));
-            list.add(new SpaceScreen.Post(session.user, t - 7200, "欢迎来到我的 QQ 空间!", 2));
-            loading = false;
-            list.emptyText = "还没有说说,点『发布』来一条";
-        } else {
-            session.sendFeed(null);
+        for (int i = 0; i < session.groups.size(); i++) {
+            list.add(session.groups.elementAt(i));
         }
+        list.emptyText = session.connected() || session.demoMode
+                ? "还没有群" : "未连接,点右上角『刷新』";
         repaint();
     }
 
-    private void paintMomentRow(Graphics g, Object rowObj, int ry, boolean selected) {
-        SpaceScreen.Post p = (SpaceScreen.Post) rowObj;
+    private void paintGroupRow(Graphics g, Object rowObj, int ry, boolean selected) {
+        Group grp = (Group) rowObj;
         if (selected) {
             g.setColor(UI.C_SEL_BG);
             g.fillRoundRect(x + 4, ry + 3, width - 8, list.rowH - 6, 10, 10);
         }
-        int d = 30;
-        int ax = x + 12;
-        int ay = ry + 10;
-        Friend pf = session.getFriend(p.user);
-        AvatarView.draw(g, ax, ay, d, UI.C_ACCENT, p.user, pf == null ? 0 : pf.qq);
-        g.setFont(UI.F_SMALL_B);
-        g.setColor(UI.C_TEXT);
-        g.drawString(UI.cut(p.user, 10), ax + d + 8, ry + 12, Graphics.TOP | Graphics.LEFT);
-        g.setFont(UI.F_SMALL);
-        g.setColor(UI.C_DIM);
-        g.drawString(UI.timeShort(p.time), x + width - 12, ry + 12, Graphics.TOP | Graphics.RIGHT);
-        g.setFont(UI.F_MED);
-        g.setColor(UI.C_TEXT);
-        g.drawString(UI.cut(p.text, 18), ax + d + 8, ry + 30, Graphics.TOP | Graphics.LEFT);
-        g.setFont(UI.F_SMALL);
-        g.setColor(UI.C_DIM);
-        g.drawString("赞 " + p.likes, ax + d + 8, ry + 51, Graphics.TOP | Graphics.LEFT);
-        g.setColor(UI.C_LINE);
-        g.drawLine(ax + d + 8, ry + list.rowH - 1, x + width - 12, ry + list.rowH - 1);
-    }
-
-    private void doPost() {
-        String text = fPost.trimValue();
-        if (text.length() == 0) {
-            return;
-        }
-        fPost.clear();
-        if (!session.demoMode) {
-            session.sendPost(text);
-        }
-        list.addFirst(new SpaceScreen.Post(session.user, System.currentTimeMillis() / 1000, text, 0));
-        list.emptyText = "还没有说说,点『发布』来一条";
-        repaint();
-    }
-
-    private void like(SpaceScreen.Post p) {
-        if (p.likedByMe) {
-            return;
-        }
-        p.likedByMe = true;
-        p.likes++;
-        if (!session.demoMode) {
-            session.sendLike(p.user, p.time);
-        }
-        repaint();
-    }
-
-    void paint(Graphics g) {
-        UI.pillOutlined(g, pubX, pubY, PUB_W, BTN_H, "发布");
-        UI.pillOutlined(g, refX, pubY, REF_W, BTN_H, "刷新");
-        list.paint(g, home.uiMgr().getWidth(), home.uiMgr().getHeight());
-    }
-
-    void pointerPressed(int px, int py) {
-        if (py >= pubY && py <= pubY + BTN_H) {
-            if (px >= pubX && px <= pubX + PUB_W) {
-                fPost.clear();
-                home.uiMgr().getMidlet().openEditor("发布说说", "", 200, TextField.ANY, fPost);
-                return;
-            }
-            if (px >= refX && px <= refX + REF_W) {
-                refresh();
-                return;
-            }
-        }
-        list.pointerPressed(px, py);
-    }
-
-    void pointerDragged(int px, int py) {
-        list.drag(py);
-    }
-
-    void pointerReleased(int px, int py) {
-        list.release();
-    }
-}
-
-// ==================== 搜索 ====================
-
-class SearchItem {
-    String name;
-    int type; // 0=本地好友 1=远程用户(可加) 2=好友请求
-    boolean online;
-
-    SearchItem(String name, int type, boolean online) {
-        this.name = name;
-        this.type = type;
-        this.online = online;
-    }
-}
-
-class SearchTab extends Tab {
-
-    private final Field fQuery = new Field("");
-    private final RowList list;
-    private int sBtnX, sBtnY, sBtnW, sBtnH;
-    private int reqX, reqY, reqW, reqH;
-    private String pendingRequest;
-
-    SearchTab(HomeScreen h, Session s) {
-        super(h, s);
-        fQuery.showLabel = false;
-        fQuery.maxLen = 16;
-        fQuery.openNativeOnFire = false;
-        fQuery.onEnter = new Runnable() {
-            public void run() {
-                doSearch();
-            }
-        };
-        list = new RowList(this) {
-            void paintRow(Graphics g, Object row, int idx, int ry, boolean selected) {
-                paintItem(g, row, ry, selected);
-            }
-
-            void tapRow(Object row) {
-                SearchItem it = (SearchItem) row;
-                if (it.type == 3) {
-                    return; // 分组标题不可点
-                }
-                if (it.type == 0) {
-                    home.push(session.getChat(it.name));
-                } else if (it.type == 1) {
-                    session.sendAddFriend(it.name);
-                } else {
-                    pendingRequest = it.name;
-                    home.tabMenu(SearchTab.this, new String[] { "接受", "拒绝" });
-                }
-            }
-        };
-        list.rowH = 54;
-    }
-
-    Field queryField() {
-        return fQuery;
-    }
-
-    void setBounds(int x, int y, int w, int h) {
-        super.setBounds(x, y, w, h);
-        sBtnW = 84;
-        sBtnH = 36;
-        sBtnX = x + width - sBtnW;
-        sBtnY = y;
-        reqX = x;
-        reqY = y;
-        reqW = width - sBtnW - 8;
-        reqH = 36;
-        fQuery.x = x;
-        fQuery.y = y;
-        fQuery.width = width - sBtnW - 8;
-        fQuery.height = 36;
-        list.x = x;
-        list.y = y + 46;
-        list.width = width;
-        list.height = height - 46;
-    }
-
-    void onShow() {
-        rebuildRequests();
-    }
-
-    private void rebuildRequests() {
-        list.clear();
-        for (int i = 0; i < session.pendingRequests.size(); i++) {
-            list.add(new SearchItem((String) session.pendingRequests.elementAt(i), 2, true));
-        }
-        list.emptyText = "输入账号搜索,或点『好友』开始聊天";
-        if (list.size() > 0) {
-            list.addFirst(new SearchItem("好友请求", 3, false));
-            list.emptyText = "好友请求";
-        }
-        repaint();
-    }
-
-    private void doSearch() {
-        String q = fQuery.trimValue();
-        if (q.length() == 0) {
-            home.alert("请输入要搜索的账号");
-            return;
-        }
-        list.clear();
-        home.setFocus(fQuery);
-        if (session.demoMode) {
-            for (int i = 0; i < session.friends.size(); i++) {
-                Friend f = (Friend) session.friends.elementAt(i);
-                if (f.name.indexOf(q) >= 0) {
-                    list.add(new SearchItem(f.name, 0, f.status == Protocol.ST_ONLINE));
-                }
-            }
-            list.emptyText = "没有匹配的好友";
-        } else {
-            list.emptyText = "正在搜索 " + q + " ...";
-            session.sendSearch(q);
-        }
-        repaint();
-    }
-
-    private void paintItem(Graphics g, Object rowObj, int ry, boolean selected) {
-        SearchItem it = (SearchItem) rowObj;
-        if (selected) {
-            g.setColor(UI.C_SEL_BG);
-            g.fillRoundRect(x + 4, ry + 3, width - 8, list.rowH - 6, 10, 10);
-        }
-        if (it.type == 3) {
-            g.setFont(UI.F_SMALL_B);
-            g.setColor(UI.C_DIM);
-            g.drawString(it.name, x + 14, ry + 18, Graphics.TOP | Graphics.LEFT);
-            return;
-        }
-        int d = 32;
+        int d = 38;
         int ax = x + 12;
         int ay = ry + (list.rowH - d) / 2;
-        Friend lf = session.getFriend(it.name);
-        long qq = lf == null ? 0 : lf.qq;
-        if (it.type == 2) {
-            AvatarView.draw(g, ax, ay, d, UI.C_AWAY, it.name, 0);
-        } else {
-            AvatarView.draw(g, ax, ay, d, UI.C_ACCENT, it.name, qq);
-        }
+        AvatarView.draw(g, ax, ay, d, UI.C_QQ, grp.groupName, 0);
         int tx = ax + d + 10;
         g.setFont(UI.F_MED);
         g.setColor(UI.C_TEXT);
-        g.drawString(UI.cut(it.name, 10), tx, ry + 10, Graphics.TOP | Graphics.LEFT);
+        g.drawString(UI.cut(grp.groupName, 10), tx, ry + 10, Graphics.TOP | Graphics.LEFT);
         g.setFont(UI.F_SMALL);
         g.setColor(UI.C_DIM);
-        if (it.type == 0) {
-            g.drawString(it.online ? "好友 · 在线" : "好友", tx, ry + 30, Graphics.TOP | Graphics.LEFT);
-        } else if (it.type == 1) {
-            g.drawString("发送好友请求", tx, ry + 30, Graphics.TOP | Graphics.LEFT);
-        } else {
-            g.drawString("点击处理", tx, ry + 30, Graphics.TOP | Graphics.LEFT);
-        }
+        String sub = grp.memberCount > 0 ? grp.memberCount + " 人" : "群聊";
+        g.drawString(sub + " · " + Long.toString(grp.groupId), tx, ry + 31,
+                Graphics.TOP | Graphics.LEFT);
         UI.drawChevron(g, x + width - 18, ry + list.rowH / 2 - 4, UI.C_OFF);
         g.setColor(UI.C_LINE);
         g.drawLine(tx, ry + list.rowH - 1, x + width - 12, ry + list.rowH - 1);
     }
 
-    void onEvent(int evt, Object data) {
-        if (evt == Session.EVT_SEARCH) {
-            Object[] o = (Object[]) data;
-            String name = (String) o[0];
-            int found = ((Integer) o[1]).intValue();
-            if (found == 1) {
-                list.add(new SearchItem(name, 1, ((Integer) o[2]).intValue() == 1));
-                list.emptyText = "";
-            } else {
-                home.alert("未找到用户 " + name);
-            }
-            repaint();
-        } else if (evt == Session.EVT_FR) {
-            rebuildRequests();
-        } else if (evt == Session.EVT_SYS) {
-            home.alert((String) data);
-        }
-    }
-
-    void onMenuSelected(int index) {
-        if (pendingRequest != null) {
-            session.sendFrAck(pendingRequest, index == 0);
-            session.pendingRequests.removeElement(pendingRequest);
-            pendingRequest = null;
-            rebuildRequests();
-        }
-    }
-
     void paint(Graphics g) {
-        fQuery.paint(g);
-        UI.pill(g, sBtnX, sBtnY, sBtnW, sBtnH, "搜索");
+        g.setFont(UI.F_SMALL);
+        g.setColor(UI.C_DIM);
+        g.drawString("群 " + session.groups.size() + " 个", x + 4, y + 8,
+                Graphics.TOP | Graphics.LEFT);
+        UI.pillOutlined(g, btnX, btnY, btnW, btnH, "刷新");
         list.paint(g, home.uiMgr().getWidth(), home.uiMgr().getHeight());
     }
 
     void pointerPressed(int px, int py) {
-        if (px >= sBtnX && px <= sBtnX + sBtnW && py >= sBtnY && py <= sBtnY + sBtnH) {
-            doSearch();
-            return;
-        }
-        if (fQuery.pointerHit(px, py)) {
-            home.setFocus(fQuery);
-            home.uiMgr().getMidlet().openEditor("搜索账号", fQuery.getValue(), 16, TextField.ANY, fQuery);
+        if (px >= btnX && px <= btnX + btnW && py >= btnY && py <= btnY + btnH) {
+            session.requestGroups();
+            home.alert("已请求刷新群列表");
             return;
         }
         list.pointerPressed(px, py);
@@ -826,6 +558,11 @@ class SearchTab extends Tab {
 
     void pointerReleased(int px, int py) {
         list.release();
+    }
+
+    void onSoftKey() {
+        session.requestGroups();
+        rebuild();
     }
 }
 
@@ -834,42 +571,45 @@ class SearchTab extends Tab {
 class MeTab extends Tab {
 
     private static final int ROW_H = 46;
-    private final String[] rows = { "我的资料", "我的空间", "设置", "关于", "诊断", "退出登录" };
+    private static final String[] ROWS = { "我的资料", "设置", "诊断", "关于", "退出登录" };
+
     private int scrollPx = 0;
     private int pressY = -1;
     private int pressScroll = 0;
     private boolean dragged = false;
-    private long regTime = 0;
-    private int friendCount = -1;
+    private int pendingRow = -1;
 
     MeTab(HomeScreen h, Session s) {
         super(h, s);
     }
 
     void onShow() {
-        friendCount = session.friends.size();
-        if (session.demoMode) {
-            regTime = System.currentTimeMillis() / 1000 - 30L * 24 * 3600;
-        } else {
-            session.sendProf(session.user);
-        }
         scrollPx = 0;
     }
 
     void onEvent(int evt, Object data) {
-        if (evt == Session.EVT_PROF) {
-            Object[] o = (Object[]) data;
-            String name = (String) o[0];
-            if (name.equals(session.user)) {
-                friendCount = ((Integer) o[2]).intValue();
-                regTime = ((Long) o[3]).longValue();
-                repaint();
-            }
+        if (evt == Session.EVT_OPEN || evt == Session.EVT_BYE
+                || evt == Session.EVT_LOGIN_OK || evt == Session.EVT_STATUS) {
+            repaint();
         }
     }
 
     private int contentHeight() {
-        return 4 + 104 + 12 + rows.length * ROW_H + 8;
+        return 4 + 104 + 12 + ROWS.length * ROW_H + 8;
+    }
+
+    private String connectionText() {
+        if (session.demoMode) {
+            return "演示模式";
+        }
+        if (session.isConnecting()) {
+            return "正在连接…";
+        }
+        if (session.connected()) {
+            return "已连接" + (session.versionInfo.length() > 0
+                    ? " · " + UI.cut(session.versionInfo, 18) : "");
+        }
+        return "未连接";
     }
 
     void paint(Graphics g) {
@@ -882,28 +622,24 @@ class MeTab extends Tab {
             scrollPx = maxScroll;
         }
         int cardTop = y + 4 - scrollPx;
-        // 资料卡
         UI.card(g, x, cardTop, width, 104);
-        AvatarView.draw(g, x + 16, cardTop + 24, 56, UI.C_ACCENT, session.user, session.qq);
+        String me = session.user == null ? "" : session.user;
+        AvatarView.draw(g, x + 16, cardTop + 24, 56, UI.nameColor(me), me, session.qq);
         g.setFont(UI.F_LARGE);
         g.setColor(UI.C_TEXT);
-        g.drawString(UI.cut(session.user == null ? "" : session.user, 8), x + 86, cardTop + 26,
+        g.drawString(UI.cut(me.length() == 0 ? "未登录" : me, 8), x + 86, cardTop + 26,
                 Graphics.TOP | Graphics.LEFT);
         g.setFont(UI.F_SMALL);
         g.setColor(UI.C_DIM);
-        g.drawString(Protocol.statusName(session.status)
-                + (friendCount >= 0 ? " · " + friendCount + " 位好友" : ""),
-                x + 86, cardTop + 52, Graphics.TOP | Graphics.LEFT);
-        if (regTime > 0) {
-            g.setColor(UI.C_DIM);
-            g.drawString("注册于 " + UI.dateText(regTime), x + 86, cardTop + 70,
-                    Graphics.TOP | Graphics.LEFT);
-        }
-        // 功能行
+        String line = session.qq > 0 ? Long.toString(session.qq) : "—";
+        g.drawString(line, x + 86, cardTop + 50, Graphics.TOP | Graphics.LEFT);
+        g.setColor(session.connected() ? UI.C_ONLINE : UI.C_DIM);
+        g.drawString(connectionText(), x + 86, cardTop + 70, Graphics.TOP | Graphics.LEFT);
+
         int listTop = cardTop + 104 + 12;
-        UI.card(g, x, listTop, width, rows.length * ROW_H);
+        UI.card(g, x, listTop, width, ROWS.length * ROW_H);
         g.clipRect(x + 1, y, width - 2, height);
-        for (int i = 0; i < rows.length; i++) {
+        for (int i = 0; i < ROWS.length; i++) {
             int ry = listTop + i * ROW_H;
             if (ry > y + height) {
                 break;
@@ -912,10 +648,10 @@ class MeTab extends Tab {
                 continue;
             }
             g.setFont(UI.F_MED);
-            g.setColor(i == rows.length - 1 ? UI.C_RED : UI.C_TEXT);
-            g.drawString(rows[i], x + 16, ry + (ROW_H - UI.F_MED.getHeight()) / 2,
+            g.setColor(i == ROWS.length - 1 ? UI.C_RED : UI.C_TEXT);
+            g.drawString(ROWS[i], x + 16, ry + (ROW_H - UI.F_MED.getHeight()) / 2,
                     Graphics.TOP | Graphics.LEFT);
-            if (i < rows.length - 1) {
+            if (i < ROWS.length - 1) {
                 UI.drawChevron(g, x + width - 20, ry + ROW_H / 2 - 4, UI.C_OFF);
                 g.setColor(UI.C_LINE);
                 g.drawLine(x + 16, ry + ROW_H - 1, x + width - 16, ry + ROW_H - 1);
@@ -928,21 +664,17 @@ class MeTab extends Tab {
         pressY = py;
         pressScroll = scrollPx;
         dragged = false;
+        pendingRow = -1;
         if (px < x || px > x + width) {
             return;
         }
         int cardTop = y + 4 - scrollPx;
         int listTop = cardTop + 104 + 12;
         int idx = (py - listTop) / ROW_H;
-        if (py >= listTop && idx >= 0 && idx < rows.length) {
-            // 记录待点按的行,松手时执行(拖动则取消)
+        if (py >= listTop && idx >= 0 && idx < ROWS.length) {
             pendingRow = idx;
-        } else {
-            pendingRow = -1;
         }
     }
-
-    private int pendingRow = -1;
 
     void pointerDragged(int px, int py) {
         if (pressY < 0) {
@@ -953,8 +685,7 @@ class MeTab extends Tab {
             dragged = true;
             pendingRow = -1;
         }
-        int contentH = contentHeight();
-        int maxScroll = contentH - height;
+        int maxScroll = contentHeight() - height;
         if (maxScroll < 0) {
             maxScroll = 0;
         }
@@ -978,24 +709,34 @@ class MeTab extends Tab {
 
     private void act(int idx) {
         if (idx == 0) {
-            home.push(new ProfileScreen(null));
+            if (session.qq > 0) {
+                home.push(new ProfileScreen(Friend.key(session.qq, Friend.KIND_PRIVATE)));
+            } else {
+                home.alert("还没连上协议端,拿不到自己的资料");
+            }
         } else if (idx == 1) {
-            home.push(new SpaceScreen(null));
-        } else if (idx == 2) {
             home.push(new SettingsScreen());
+        } else if (idx == 2) {
+            home.alert(diagnostics());
         } else if (idx == 3) {
-            home.alert("J2QQ 即时通讯 v" + home.uiMgr().getMidlet().getVersion()
-                    + "\nJ2ME 自绘触屏界面\nMIDP 2.0 / CLDC 1.1\n仅供学习交流使用");
-        } else if (idx == 4) {
-            // 诊断:把协议层真实状态摊开看
-            home.alert("好友数: " + session.friends.size()
-                    + "\nQQ: " + session.qq
-                    + "\n事件序列: " + (session.debugTrace.length() == 0 ? "-" : session.debugTrace)
-                    + "\n末行: " + (session.lastLine.length() == 0 ? "-" : session.lastLine)
-                    + "\n异常: " + (session.lastError.length() == 0 ? "-" : session.lastError));
+            home.alert("J2QQ v" + home.uiMgr().getMidlet().getVersion()
+                    + "\nJ2ME 客户端 / OneBot 11 应用端"
+                    + "\nMIDP 2.0 · CLDC 1.1"
+                    + "\n仅供学习交流使用");
         } else {
             home.showLogoutConfirm();
         }
         repaint();
+    }
+
+    private String diagnostics() {
+        return "好友: " + session.friends.size()
+                + " / 群: " + session.groups.size()
+                + "\nself_id: " + (session.qq == 0 ? "—" : Long.toString(session.qq))
+                + "\n连接: " + connectionText()
+                + "\n重连次数: " + session.reconnectCount()
+                + "\n上游: " + UI.cut(com.qq.client.Settings.upstreamUrl, 22)
+                + "\n事件序列: " + (session.debugTrace.length() == 0 ? "-" : session.debugTrace)
+                + "\n异常: " + (session.lastError.length() == 0 ? "-" : UI.cut(session.lastError, 40));
     }
 }

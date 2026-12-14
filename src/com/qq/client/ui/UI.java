@@ -7,7 +7,7 @@ import java.util.Vector;
 import javax.microedition.lcdui.Font;
 import javax.microedition.lcdui.Graphics;
 
-import com.qq.client.net.Protocol;
+import com.qq.client.model.Presence;
 
 /**
  * 主题与绘图工具(现代浅色风格):
@@ -184,7 +184,7 @@ public final class UI {
         g.drawLine(x + 4, y + 4, x, y + 8);
     }
 
-    /** 底部导航矢量图标:0=消息 1=好友 2=动态 3=搜索 4=我的 */
+    /** 底部导航矢量图标:0=消息 1=好友 2=群 3=我的 */
     public static void drawNavIcon(Graphics g, int index, int cx, int cy, int color) {
         g.setColor(color);
         if (index == 0) {
@@ -196,15 +196,11 @@ public final class UI {
             g.fillRoundRect(cx - 11, cy - 1, 14, 10, 7, 7);
             g.fillRoundRect(cx - 1, cy + 1, 12, 8, 6, 6);
         } else if (index == 2) {
-            g.fillTriangle(cx, cy - 10, cx + 3, cy - 2, cx - 3, cy - 2);
-            g.fillTriangle(cx, cy + 8, cx + 3, cy, cx - 3, cy);
-            g.fillTriangle(cx - 10, cy - 1, cx - 2, cy - 4, cx - 2, cy + 2);
-            g.fillTriangle(cx + 10, cy - 1, cx + 2, cy - 4, cx + 2, cy + 2);
-        } else if (index == 3) {
-            g.drawArc(cx - 9, cy - 10, 13, 13, 0, 360);
-            g.drawArc(cx - 8, cy - 9, 11, 11, 0, 360);
-            g.drawLine(cx + 2, cy + 3, cx + 8, cy + 9);
-            g.drawLine(cx + 3, cy + 2, cx + 9, cy + 8);
+            // 群:三个圆点围成一圈
+            g.fillArc(cx - 3, cy - 11, 6, 6, 0, 360);
+            g.fillArc(cx - 11, cy - 2, 6, 6, 0, 360);
+            g.fillArc(cx + 5, cy - 2, 6, 6, 0, 360);
+            g.fillRoundRect(cx - 8, cy + 5, 16, 6, 3, 3);
         } else {
             g.fillArc(cx - 7, cy - 11, 14, 14, 0, 360);
             g.fillRoundRect(cx - 11, cy + 4, 22, 12, 10, 10);
@@ -324,19 +320,42 @@ public final class UI {
     // ---------- 状态 ----------
 
     public static int statusColor(int st) {
-        if (st == Protocol.ST_ONLINE) {
+        if (st == Presence.ONLINE) {
             return C_ONLINE;
         }
-        if (st == Protocol.ST_BUSY) {
+        if (st == Presence.BUSY) {
             return C_BUSY;
         }
-        if (st == Protocol.ST_AWAY) {
+        if (st == Presence.AWAY) {
             return C_AWAY;
         }
-        if (st == Protocol.ST_QQ) {
-            return C_QQ;
+        if (st == Presence.UNKNOWN) {
+            return C_ACCENT;
         }
         return C_OFF;
+    }
+
+    /**
+     * 按名字取一个稳定的头像底色。
+     *
+     * OneBot 的好友列表没有在线状态(只有 user_id/nickname/remark),
+     * 所以头像颜色不能再由"在线/忙碌/离开"决定 —— 改成由名字散列,
+     * 同一个人每次进来颜色都一样,列表也不会一片灰。
+     */
+    public static int nameColor(String name) {
+        if (name == null || name.length() == 0) {
+            return C_OFF;
+        }
+        int h = 0;
+        for (int i = 0; i < name.length(); i++) {
+            h = h * 31 + name.charAt(i);
+        }
+        int[] palette = { 0x12B4F5, 0x2EC26C, 0x8E6FE8, 0xFF9500, 0xEC6C9E, 0x18B5A6 };
+        int idx = h % palette.length;
+        if (idx < 0) {
+            idx = -idx;
+        }
+        return palette[idx];
     }
 
     /** 自绘企鹅 Logo */

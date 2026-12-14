@@ -1,0 +1,517 @@
+package com.qq.client.net;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.Random;
+
+import javax.microedition.io.Connector;
+import javax.microedition.io.SocketConnection;
+
+/**
+ * OneBot 11 的 WebSocket 客户端:握手、心跳、重连,跑在 SocketConnection 上。
+ *
+ * 帧的编解码在 WsFrame 里(纯 java.io,可以在桌面 JDK 上自测);
+ * 这个类只负责"连接"这件事 —— 开 socket、写握手、维持心跳、断了重连。
+ *
+ * 三条硬决定(见 HANDOVER §3):
+ *   - 不校验 Sec-WebSocket-Accept。那个头是客户端用来验服务器的,忽略即可,
+ *     代价是省掉一整个 SHA-1 实现。
+ *   - 客户端掩码用 java.util.Random。RFC 只要求"随机",不要求密码学强度。
+ *   - 暴露 InputStream 而不是 byte[]。get_friend_list 没有分页,几百好友就是
+ *     几百 KB,整棵树进 CLDC 的几百 KB 堆会直接炸。所以 onMessage 拿到的是一个
+ *     绑定在帧上的 Reader,调用方一边解析一边丢。
+ */
+public class OneBotWs implements Runnable, Sender {
+
+    // 操作码的别名:调用方不必再引一层 WsFrame
+    public static final int OP_TEXT = WsFrame.OP_TEXT;
+    public static final int OP_BINARY = WsFrame.OP_BINARY;
+    public static final int OP_CLOSE = WsFrame.OP_CLOSE;
+    public static final int OP_PING = WsFrame.OP_PING;
+    public static final int OP_PONG = WsFrame.OP_PONG;
+    public static final int OP_CONTINUATION = WsFrame.OP_CONTINUATION;
+
+    /** 收到一条完整的应用消息(文本帧,已跨分片拼接) */
+    public interface Listener {
+
+        /** 握手成功,可以发请求了 */
+        void onOpen();
+
+        /**
+         * 一条完整的文本消息。Reader 直接读 socket,不回填内存 ——
+         * 回调返回前必须读干净(没读完的残料会被丢弃)。
+         */
+        void onMessage(Json.Reader r);
+
+        /** 连接断开(除非已经 stop(),随后会自动重连) */
+        void onClose(String reason);
+    }
+
+    private final String host;
+    private final int port;
+    private final String path;
+    private final String token;
+    private final Listener listener;
+    private final Random rnd = new Random();
+
+    private volatile boolean wantOpen;
+    private volatile boolean handshaked;
+    private volatile SocketConnection conn;
+    private InputStream in;
+    private OutputStream out;
+    private Thread thread;
+    private Thread heartbeat;
+    private volatile boolean hbAlive;
+
+    /** 诊断:最后一次异常/断线原因 */
+    public String lastError = "";
+    /** 诊断:握手时服务器回的 Sec-WebSocket-Protocol(多数协议端不回) */
+    public String negotiatedProtocol = "";
+    /** 诊断:重连次数 */
+    public int reconnectCount = 0;
+
+    private static final int HEARTBEAT_MS = 25000;
+
+    public OneBotWs(String host, int port, String path, String token, Listener l) {
+        this.host = host;
+        this.port = port;
+        this.path = (path == null || path.length() == 0) ? "/" : path;
+        this.token = token == null ? "" : token;
+        this.listener = l;
+    }
+
+    /**
+     * 从 ws://host:port/path 建一个客户端。
+     * wss:// 直接拒绝:J2ME 没有 TLS,与其握手失败后报个看不懂的错,
+     * 不如当场说清楚。
+     */
+    public static OneBotWs fromUrl(String url, String token, Listener l) throws IOException {
+        if (url == null) {
+            throw new IOException("上游地址为空");
+        }
+        String u = url.trim();
+        if (u.length() == 0) {
+            throw new IOException("上游地址为空");
+        }
+        String lower = u.toLowerCase();
+        if (lower.startsWith("wss://")) {
+            throw new IOException("J2ME 没有 TLS,无法连接 wss:// 。请让协议端开一个 ws:// 端口");
+        }
+        if (lower.startsWith("ws://")) {
+            u = u.substring(5);
+        } else if (lower.startsWith("http://")) {
+            u = u.substring(7);
+        } else if (u.indexOf("://") > 0) {
+            throw new IOException("只支持 ws:// 地址");
+        }
+        String pathPart = "/";
+        int slash = u.indexOf('/');
+        if (slash >= 0) {
+            pathPart = u.substring(slash);
+            u = u.substring(0, slash);
+        }
+        String hostPart = u;
+        int portPart = 80;
+        int colon = u.indexOf(':');
+        if (colon >= 0) {
+            hostPart = u.substring(0, colon);
+            String p = u.substring(colon + 1);
+            try {
+                portPart = Integer.parseInt(p);
+            } catch (NumberFormatException e) {
+                throw new IOException("端口不是数字: " + p);
+            }
+        }
+        if (hostPart.length() == 0) {
+            throw new IOException("地址里没有主机名");
+        }
+        if (portPart <= 0 || portPart > 65535) {
+            throw new IOException("端口越界: " + portPart);
+        }
+        return new OneBotWs(hostPart, portPart, pathPart, token, l);
+    }
+
+    // ---------------- 生命周期 ----------------
+
+    public void start() {
+        if (thread != null) {
+            return;
+        }
+        wantOpen = true;
+        thread = new Thread(this);
+        thread.start();
+    }
+
+    /** 主动断开,不再重连 */
+    public void stop() {
+        wantOpen = false;
+        hbAlive = false;
+        closeSocket();
+        Thread t = heartbeat;
+        if (t != null) {
+            t.interrupt();
+        }
+        heartbeat = null;
+    }
+
+    /** 握手完成且 socket 还活着 */
+    public boolean ready() {
+        return wantOpen && handshaked && conn != null;
+    }
+
+    private void closeSocket() {
+        handshaked = false;
+        SocketConnection c = conn;
+        conn = null;
+        if (c != null) {
+            try {
+                c.close();
+            } catch (Throwable ignored) {
+            }
+        }
+        in = null;
+        out = null;
+    }
+
+    // ---------------- 主循环(含重连) ----------------
+
+    public void run() {
+        int backoff = 1000;
+        while (wantOpen) {
+            try {
+                connectOnce();
+                backoff = 1000;
+                handshaked = true;
+                startHeartbeat();
+                try {
+                    listener.onOpen();
+                } catch (Throwable t) {
+                    lastError = "onOpen: " + describe(t);
+                }
+                readLoop();
+                if (!wantOpen) {
+                    break;
+                }
+                lastError = "连接被对端关闭";
+                safeOnClose("连接被对端关闭");
+            } catch (Throwable t) {
+                if (!wantOpen) {
+                    break;
+                }
+                lastError = describe(t);
+                safeOnClose(lastError);
+            } finally {
+                hbAlive = false;
+                Thread hb = heartbeat;
+                if (hb != null) {
+                    hb.interrupt();
+                }
+                heartbeat = null;
+                closeSocket();
+            }
+            if (!wantOpen) {
+                break;
+            }
+            try {
+                Thread.sleep(backoff);
+            } catch (InterruptedException e) {
+                // 被 stop() 打断
+            }
+            if (backoff < 30000) {
+                backoff = backoff * 2 > 30000 ? 30000 : backoff * 2;
+            }
+            reconnectCount++;
+        }
+        handshaked = false;
+    }
+
+    private void safeOnClose(String reason) {
+        try {
+            listener.onClose(reason);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void connectOnce() throws IOException {
+        String url = "socket://" + host + ":" + port;
+        SocketConnection c = (SocketConnection) Connector.open(url);
+        conn = c;
+        try {
+            // 关 Nagle:聊天消息都是小块,攒包只会加延迟
+            c.setSocketOption(SocketConnection.DELAY, 0);
+        } catch (Throwable ignored) {
+            // 个别设备不支持这个选项,不影响功能
+        }
+        in = c.openInputStream();
+        out = c.openOutputStream();
+        handshake();
+    }
+
+    // ---------------- 握手 ----------------
+
+    private void handshake() throws IOException {
+        byte[] keyBytes = new byte[16];
+        rnd.nextBytes(keyBytes);
+        String key = Base64.encode(keyBytes);
+
+        StringBuffer req = new StringBuffer(256);
+        req.append("GET ").append(path).append(" HTTP/1.1\r\n");
+        req.append("Host: ").append(host).append(':').append(port).append("\r\n");
+        req.append("Upgrade: websocket\r\n");
+        req.append("Connection: Upgrade\r\n");
+        req.append("Sec-WebSocket-Key: ").append(key).append("\r\n");
+        req.append("Sec-WebSocket-Version: 13\r\n");
+        req.append("User-Agent: J2QQ/2.0 (J2ME; CLDC-1.1)\r\n");
+        if (token.length() > 0) {
+            // OneBot 的 access_token 走标准 Bearer
+            req.append("Authorization: Bearer ").append(token).append("\r\n");
+        }
+        req.append("\r\n");
+
+        out.write(req.toString().getBytes("UTF-8"));
+        out.flush();
+
+        String statusLine = readLine(in);
+        if (statusLine == null || statusLine.length() == 0) {
+            throw new IOException("握手无响应");
+        }
+        int code = parseStatusCode(statusLine);
+        if (code != 101) {
+            // 把响应头也捞出来:401 基本就是 token 错了,403 是不许访问
+            StringBuffer extra = new StringBuffer();
+            for (int i = 0; i < 8; i++) {
+                String h = readLine(in);
+                if (h == null || h.length() == 0) {
+                    break;
+                }
+                extra.append(' ').append(h.trim());
+            }
+            String hint = "";
+            if (code == 401 || code == 403) {
+                hint = "(token 不对或未授权)";
+            }
+            throw new IOException("握手失败 HTTP " + code + hint + ":" + extra);
+        }
+
+        negotiatedProtocol = "";
+        for (int i = 0; i < 40; i++) {
+            String h = readLine(in);
+            if (h == null) {
+                throw new IOException("握手头被截断");
+            }
+            if (h.length() == 0) {
+                return; // 空行 = 头结束
+            }
+            int c = h.indexOf(':');
+            if (c > 0) {
+                String name = h.substring(0, c).trim().toLowerCase();
+                String value = h.substring(c + 1).trim();
+                if ("sec-websocket-protocol".equals(name)) {
+                    negotiatedProtocol = value;
+                }
+                // Sec-WebSocket-Accept 故意不校验(见类注释)
+            }
+        }
+        throw new IOException("握手头过长");
+    }
+
+    private static int parseStatusCode(String statusLine) {
+        // "HTTP/1.1 101 Switching Protocols"
+        int sp = statusLine.indexOf(' ');
+        if (sp < 0) {
+            return -1;
+        }
+        int p = sp + 1;
+        int e = p;
+        while (e < statusLine.length() && statusLine.charAt(e) >= '0' && statusLine.charAt(e) <= '9') {
+            e++;
+        }
+        if (e == p) {
+            return -1;
+        }
+        try {
+            return Integer.parseInt(statusLine.substring(p, e));
+        } catch (NumberFormatException ex) {
+            return -1;
+        }
+    }
+
+    /** 逐字节读到 CRLF。握手头只有几百字节,不能为它引入缓冲(会越过帧边界) */
+    private static String readLine(InputStream in) throws IOException {
+        StringBuffer sb = new StringBuffer(64);
+        int c;
+        while ((c = in.read()) != -1) {
+            if (c == '\n') {
+                int n = sb.length();
+                if (n > 0 && sb.charAt(n - 1) == '\r') {
+                    sb.setLength(n - 1);
+                }
+                return sb.toString();
+            }
+            sb.append((char) c);
+            if (sb.length() > 1024) {
+                throw new IOException("响应行过长");
+            }
+        }
+        return sb.length() == 0 ? null : sb.toString();
+    }
+
+    // ---------------- 读循环 ----------------
+
+    private void readLoop() throws IOException {
+        WsFrame.FrameReader fr = new WsFrame.FrameReader(in);
+        while (wantOpen) {
+            WsFrame.Frame f = fr.next();
+            if (f == null) {
+                return; // 对端正常关闭
+            }
+            if (f.opcode == OP_PING) {
+                byte[] p = readAll(f.payload, 125);
+                writeFrame(OP_PONG, p, 0, p.length, true);
+                continue;
+            }
+            if (f.opcode == OP_PONG) {
+                drain(f.payload);
+                continue;
+            }
+            if (f.opcode == OP_CLOSE) {
+                byte[] p = readAll(f.payload, 125);
+                try {
+                    writeFrame(OP_CLOSE, p, 0, p.length, true);
+                } catch (Throwable ignored) {
+                }
+                return;
+            }
+            if (f.opcode == OP_TEXT) {
+                Json.Reader r = Json.reader(f.payload);
+                try {
+                    listener.onMessage(r);
+                } catch (Throwable t) {
+                    lastError = "onMessage: " + describe(t);
+                }
+                drain(f.payload);
+                continue;
+            }
+            // 二进制 / 孤立续帧 / 未知操作码:读干净后继续,
+            // 不要因为一个怪帧断开整条连接
+            drain(f.payload);
+        }
+    }
+
+    private static byte[] readAll(InputStream in, int limit) throws IOException {
+        byte[] buf = new byte[limit];
+        int off = 0;
+        while (off < limit) {
+            int n = in.read(buf, off, limit - off);
+            if (n <= 0) {
+                break;
+            }
+            off += n;
+        }
+        if (off == limit) {
+            return buf;
+        }
+        byte[] r = new byte[off];
+        System.arraycopy(buf, 0, r, 0, off);
+        return r;
+    }
+
+    private static void drain(InputStream in) {
+        try {
+            byte[] buf = new byte[512];
+            while (in.read(buf, 0, buf.length) > 0) {
+                // 读到 EOF 为止
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // ---------------- 心跳 ----------------
+
+    private void startHeartbeat() {
+        hbAlive = true;
+        final OneBotWs self = this;
+        Thread t = new Thread(new Runnable() {
+            public void run() {
+                while (hbAlive) {
+                    try {
+                        Thread.sleep(HEARTBEAT_MS);
+                    } catch (InterruptedException e) {
+                        return;
+                    }
+                    if (!hbAlive) {
+                        return;
+                    }
+                    try {
+                        self.writeFrame(OP_PING, new byte[0], 0, 0, true);
+                    } catch (Throwable t2) {
+                        // 写失败说明连接已经断了,交给读循环去发现
+                        return;
+                    }
+                }
+            }
+        });
+        t.start();
+        heartbeat = t;
+    }
+
+    // ---------------- 写 ----------------
+
+    /** 发送一条文本消息 */
+    public void sendText(String text) throws IOException {
+        if (text == null) {
+            return;
+        }
+        byte[] data = text.getBytes("UTF-8");
+        writeFrame(OP_TEXT, data, 0, data.length, true);
+    }
+
+    /**
+     * 写一帧。头部由 WsFrame.header 构造(与自测共用同一份逻辑),
+     * 载荷按 4KB 窗口边掩码边写 —— 大图片不额外复制一份。
+     */
+    public synchronized void writeFrame(int opcode, byte[] data, int off, int len, boolean mask)
+            throws IOException {
+        OutputStream o = out;
+        if (o == null) {
+            throw new IOException("连接未建立");
+        }
+        byte[] key = null;
+        if (mask) {
+            key = new byte[4];
+            rnd.nextBytes(key);
+        }
+        byte[] head = WsFrame.header(opcode, len, key);
+        o.write(head, 0, head.length);
+
+        int pos = 0;
+        int chunkSize = len < 4096 ? (len == 0 ? 1 : len) : 4096;
+        byte[] chunk = new byte[chunkSize];
+        while (pos < len) {
+            int n = len - pos;
+            if (n > chunk.length) {
+                n = chunk.length;
+            }
+            for (int i = 0; i < n; i++) {
+                byte v = data[off + pos + i];
+                if (mask) {
+                    v = (byte) (v ^ key[(pos + i) & 3]);
+                }
+                chunk[i] = v;
+            }
+            o.write(chunk, 0, n);
+            pos += n;
+        }
+        o.flush();
+    }
+
+    /** 统一的异常描述(诊断用;跨包调用,所以是 public) */
+    public static String describe(Throwable t) {
+        String m = t.getClass().getName();
+        if (t.getMessage() != null) {
+            m = m + ": " + t.getMessage();
+        }
+        return m;
+    }
+}

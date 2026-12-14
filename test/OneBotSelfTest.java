@@ -1,0 +1,261 @@
+import com.qq.client.model.Friend;
+import com.qq.client.model.Group;
+import com.qq.client.model.Message;
+import com.qq.client.model.Presence;
+import com.qq.client.net.Json;
+import com.qq.client.onebot.EventParser;
+import com.qq.client.onebot.Segment;
+
+import java.util.Hashtable;
+import java.util.Vector;
+
+/**
+ * OneBot 语义层的离线自测:消息段翻译、事件归一、持久化编解码。
+ *
+ * 这三块都是纯数据变换,不碰网络也不碰 MIDP,所以全部可以在桌面 JDK 上验证。
+ * 最值得测的是 message_sent 的归属(HANDOVER §6-1 的坑):
+ * 按 post_type == "message" 分发会把别的终端发的消息吞掉。
+ */
+public class OneBotSelfTest {
+
+    private static int passed = 0;
+    private static int failed = 0;
+
+    public static void main(String[] args) throws Exception {
+        testSegments();
+        testMedia();
+        testOutgoingSegments();
+        testPrivateMessage();
+        testGroupMessage();
+        testMessageSent();
+        testRecall();
+        testPoke();
+        testHeartbeat();
+        testHistoryEntry();
+        testFriendCodec();
+        testGroupCodec();
+        testKeys();
+
+        System.out.println();
+        System.out.println("passed=" + passed + " failed=" + failed);
+        if (failed > 0) {
+            System.exit(1);
+        }
+    }
+
+    private static void check(String name, boolean cond) {
+        if (cond) {
+            passed++;
+            System.out.println("  PASS  " + name);
+        } else {
+            failed++;
+            System.out.println("  FAIL  " + name);
+        }
+    }
+
+    private static Hashtable parse(String s) {
+        return Json.map(Json.parse(s));
+    }
+
+    // ---- 1. 消息段 -> 文本 ----
+    private static void testSegments() {
+        System.out.println("[1] 消息段数组 -> 显示文本");
+        String s = "[{\"type\":\"at\",\"data\":{\"qq\":\"10001\"}},"
+                + "{\"type\":\"text\",\"data\":{\"text\":\"你好\"}},"
+                + "{\"type\":\"face\",\"data\":{\"id\":\"178\"}},"
+                + "{\"type\":\"image\",\"data\":{\"file\":\"a.jpg\","
+                + "\"url\":\"http://x/a.jpg\"}}]";
+        Vector segs = Json.vec(Json.parse(s));
+        String text = Segment.toText(segs);
+        check("at 渲染为 @号", text.indexOf("@10001") >= 0);
+        check("text 原文保留", text.indexOf("你好") >= 0);
+        check("face 渲染为 [表情]", text.indexOf("[表情]") >= 0);
+        check("image 渲染为 [图片]", text.indexOf("[图片]") >= 0);
+    }
+
+    // ---- 2. 媒体提取 ----
+    private static void testMedia() {
+        System.out.println("[2] 媒体 URL 与类型");
+        String s = "[{\"type\":\"text\",\"data\":{\"text\":\"看这个\"}},"
+                + "{\"type\":\"image\",\"data\":{\"file\":\"a.jpg\","
+                + "\"url\":\"http://x/a.jpg\"}}]";
+        Vector segs = Json.vec(Json.parse(s));
+        check("媒体类型 = image", "image".equals(Segment.mediaType(segs)));
+        check("媒体 URL 取 url 字段",
+                "http://x/a.jpg".equals(Segment.mediaUrl(segs)));
+
+        String s2 = "[{\"type\":\"image\",\"data\":{\"file\":\"b.jpg\"}}]";
+        Vector segs2 = Json.vec(Json.parse(s2));
+        check("没有 url 时退化到 file",
+                "b.jpg".equals(Segment.mediaUrl(segs2)));
+
+        String s3 = "[{\"type\":\"text\",\"data\":{\"text\":\"纯文本\"}}]";
+        check("纯文本没有媒体", Segment.mediaType(Json.vec(Json.parse(s3))) == null);
+    }
+
+    // ---- 3. 发送用的消息段 ----
+    private static void testOutgoingSegments() {
+        System.out.println("[3] 文本 -> 发送段 -> 序列化");
+        Vector segs = Segment.textSegments("你好 \"世界\"");
+        check("一段", segs.size() == 1);
+        Hashtable seg = Json.map(segs.elementAt(0));
+        check("type = text", "text".equals(Json.str(seg, "type")));
+        String json = Json.stringify(segs);
+        check("序列化里有转义引号", json.indexOf("\\\"世界\\\"") > 0);
+
+        Vector img = Segment.imageSegment("base64://AAAA");
+        check("图片段 type = image",
+                "image".equals(Json.str(Json.map(img.elementAt(0)), "type")));
+        check("图片段 file 保留 base64 前缀",
+                "base64://AAAA".equals(Json.str(Json.map(Json.map(img.elementAt(0)), "data"),
+                        "file")));
+    }
+
+    // ---- 4. 私聊消息 ----
+    private static void testPrivateMessage() {
+        System.out.println("[4] 私聊消息事件");
+        String s = "{\"post_type\":\"message\",\"message_type\":\"private\","
+                + "\"time\":1735000000,\"self_id\":10001,\"message_id\":999,"
+                + "\"user_id\":20002,"
+                + "\"sender\":{\"user_id\":20002,\"nickname\":\"Tom\"},"
+                + "\"message\":[{\"type\":\"text\",\"data\":{\"text\":\"在吗\"}}]}";
+        EventParser.Parsed p = EventParser.parse(parse(s), 10001L);
+        check("kind = MESSAGE", p.kind == EventParser.KIND_MESSAGE);
+        check("会话键 = u20002", "u20002".equals(p.key));
+        check("不是自己发的", !p.self);
+        check("文本 = 在吗", "在吗".equals(p.message.text));
+        check("message_id 保留", "999".equals(p.message.id));
+        check("时间保留", p.message.time == 1735000000L);
+        check("群聊 sender 为空(私聊不显示)", p.message.sender == null);
+    }
+
+    // ---- 5. 群聊消息 ----
+    private static void testGroupMessage() {
+        System.out.println("[5] 群聊消息事件(要标出发言者)");
+        String s = "{\"post_type\":\"message\",\"message_type\":\"group\","
+                + "\"self_id\":10001,\"message_id\":1000,\"group_id\":55501,"
+                + "\"user_id\":20002,"
+                + "\"sender\":{\"user_id\":20002,\"nickname\":\"Tom\",\"card\":\"群名片\"},"
+                + "\"message\":[{\"type\":\"text\",\"data\":{\"text\":\"大家好\"}}]}";
+        EventParser.Parsed p = EventParser.parse(parse(s), 10001L);
+        check("会话键 = g55501", "g55501".equals(p.key));
+        check("发言者取群名片", "群名片".equals(p.senderName));
+        check("Message 带 sender", "群名片".equals(p.message.sender));
+        check("Message 带 senderId", p.message.senderId == 20002L);
+        check("不是自己发的", !p.self);
+    }
+
+    // ---- 6. message_sent(别的终端发的) ----
+    private static void testMessageSent() {
+        System.out.println("[6] message_sent 不能被吞掉(HANDOVER §6-1)");
+        String s = "{\"post_type\":\"message_sent\",\"message_type\":\"private\","
+                + "\"self_id\":10001,\"user_id\":10001,\"target_id\":20002,"
+                + "\"message_id\":1001,"
+                + "\"sender\":{\"user_id\":10001,\"nickname\":\"我\"},"
+                + "\"message\":[{\"type\":\"text\",\"data\":{\"text\":\"电脑上发的\"}}]}";
+        EventParser.Parsed p = EventParser.parse(parse(s), 10001L);
+        check("被识别为消息事件", p.kind == EventParser.KIND_MESSAGE);
+        check("标记为自己发的", p.self);
+        check("会话键跟的是 target_id,不是自己",
+                "u20002".equals(p.key));
+        check("文本保留", "电脑上发的".equals(p.message.text));
+    }
+
+    // ---- 7. 撤回 ----
+    private static void testRecall() {
+        System.out.println("[7] 撤回通知");
+        String s = "{\"post_type\":\"notice\",\"notice_type\":\"group_recall\","
+                + "\"group_id\":55501,\"user_id\":20002,\"message_id\":999}";
+        EventParser.Parsed p = EventParser.parse(parse(s), 10001L);
+        check("kind = NOTICE", p.kind == EventParser.KIND_NOTICE);
+        check("撤回的 message_id = 999", "999".equals(p.recallId));
+        check("会话键 = g55501", "g55501".equals(p.key));
+    }
+
+    // ---- 8. 戳一戳 ----
+    private static void testPoke() {
+        System.out.println("[8] 戳一戳/通知");
+        String s = "{\"post_type\":\"notice\",\"notice_type\":\"notify\","
+                + "\"sub_type\":\"poke\",\"group_id\":55501,"
+                + "\"user_id\":20002,\"target_id\":10001,"
+                + "\"sender\":{\"user_id\":20002,\"nickname\":\"Tom\"}}";
+        EventParser.Parsed p = EventParser.parse(parse(s), 10001L);
+        check("kind = NOTICE", p.kind == EventParser.KIND_NOTICE);
+        check("有系统行文案", p.noticeText != null && p.noticeText.length() > 0);
+        check("文案里点出是谁", p.noticeText != null && p.noticeText.indexOf("Tom") >= 0);
+        check("文案说明是戳", p.noticeText != null && p.noticeText.indexOf("戳") >= 0);
+    }
+
+    // ---- 9. 心跳 ----
+    private static void testHeartbeat() {
+        System.out.println("[9] meta_event 心跳");
+        String s = "{\"post_type\":\"meta_event\",\"meta_event_type\":\"heartbeat\","
+                + "\"interval\":30000,"
+                + "\"status\":{\"online\":true,\"good\":true}}";
+        EventParser.Parsed p = EventParser.parse(parse(s), 10001L);
+        check("kind = META", p.kind == EventParser.KIND_META);
+        check("interval = 30000", p.heartbeatMs == 30000);
+        check("online = true", p.metaOnline);
+        check("good = true", p.metaGood);
+        check("Presence 推导为 ONLINE",
+                Presence.fromStatus(p.metaOnline, p.metaGood) == Presence.ONLINE);
+    }
+
+    // ---- 9b. 历史条目(没有 post_type) ----
+    private static void testHistoryEntry() {
+        System.out.println("[9b] get_group_msg_history 的历史条目");
+        // 历史条目没有 post_type,只有 message_type + sender + message
+        String s = "{\"message_type\":\"group\",\"self_id\":10001,"
+                + "\"message_id\":555,\"group_id\":55501,\"user_id\":20002,"
+                + "\"time\":1700000000,"
+                + "\"sender\":{\"user_id\":20002,\"nickname\":\"Tom\"},"
+                + "\"message\":[{\"type\":\"text\",\"data\":{\"text\":\"旧消息\"}}]}";
+        EventParser.Parsed p = EventParser.parse(parse(s), 10001L);
+        check("仍被识别为消息", p.kind == EventParser.KIND_MESSAGE);
+        check("会话键 = g55501", "g55501".equals(p.key));
+        check("文本 = 旧消息", p.message != null && "旧消息".equals(p.message.text));
+        check("message_id 保留", p.message != null && "555".equals(p.message.id));
+        check("时间保留", p.message != null && p.message.time == 1700000000L);
+    }
+
+    // ---- 10. 好友持久化 ----
+    private static void testFriendCodec() {
+        System.out.println("[10] Friend 行编解码(含制表符/换行注入)");
+        Friend f = new Friend(2147483648L, Friend.KIND_PRIVATE, "带\t制表符的昵称");
+        f.remark = "备注\n带换行";
+        f.category = "同事";
+        String line = f.toLine();
+        check("行里不含裸制表符造成多列", line.split("\t").length == 5);
+        Friend back = Friend.fromLine(line);
+        check("往返 id", back != null && back.id == 2147483648L);
+        check("往返 kind", back != null && back.kind == Friend.KIND_PRIVATE);
+        check("往返名字(制表符还原)", back != null
+                && "带\t制表符的昵称".equals(back.name));
+        check("往返备注(换行还原)", back != null && "备注\n带换行".equals(back.remark));
+        check("往返分组", back != null && "同事".equals(back.category));
+    }
+
+    // ---- 11. 群持久化 ----
+    private static void testGroupCodec() {
+        System.out.println("[11] Group 行编解码");
+        Group g = new Group(300000001L, "技术\t交流群", 12);
+        Group back = Group.fromLine(g.toLine());
+        check("往返群号", back != null && back.groupId == 300000001L);
+        check("往返群名", back != null && "技术\t交流群".equals(back.groupName));
+        check("往返人数", back != null && back.memberCount == 12);
+        check("转成 Friend 后 kind = GROUP",
+                back != null && back.toFriend().kind == Friend.KIND_GROUP);
+    }
+
+    // ---- 12. 会话键 ----
+    private static void testKeys() {
+        System.out.println("[12] 会话键 u/g");
+        check("私聊键", "u123".equals(Friend.key(123L, Friend.KIND_PRIVATE)));
+        check("群键", "g456".equals(Friend.key(456L, Friend.KIND_GROUP)));
+        check("解析 id", Friend.idOf("g456") == 456L);
+        check("解析 kind", Friend.kindOf("g456") == Friend.KIND_GROUP);
+        check("私聊 kind", Friend.kindOf("u456") == Friend.KIND_PRIVATE);
+        check("越界键不炸", Friend.idOf("uabc") == 0L);
+        check("占位名带出号", Friend.placeholderName("g789").indexOf("789") >= 0);
+    }
+}

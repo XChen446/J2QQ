@@ -3,24 +3,25 @@ package com.qq.client;
 import javax.microedition.rms.RecordStore;
 
 /**
- * 登录设置持久化(记录存储 RMS):
- * 记住服务器地址、端口、账号,可选记住密码。
+ * 上游配置:协议端的 ws:// 地址与 access_token。
+ *
+ * 和旧版的区别:以前存服务器地址/端口/账号/密码/扫码凭证五件套(私有行协议的东西),
+ * 现在只剩两个字段 —— 手机端自己就是 OneBot 应用端,它需要的全部上下文
+ * 就是"连到哪个协议端、用什么 token"。
  */
 public class Settings {
 
-    private static final String RS_NAME = "j2qq_settings";
+    private static final String RS_NAME = "j2qq_upstream";
 
-    public static String server = "127.0.0.1";
-    public static String port = "5933";
-    public static String user = "";
-    public static String pass = "";
-    /** 扫码登录后网关下发的凭证,存了就免密自动登录 */
+    /** 协议端地址,形如 ws://192.168.1.10:3001 */
+    public static String upstreamUrl = "";
+    /** OneBot access_token,可空 */
     public static String token = "";
-    /** 扫码登录邀请码(服务器 provision.code 一致时校验) */
-    public static String code = "";
-    /** 打包时写进 MANIFEST 的地址:非空则强制优先于 RMS 里的旧值 */
-    public static String forcedServer = "";
-    public static String forcedPort = "";
+
+    /** 打包时写进 MANIFEST 的 J2QQ-OneBot:地址,非空则优先级最高(零配置) */
+    public static String forcedUrl = "";
+    /** 打包时写进 MANIFEST 的 J2QQ-Token */
+    public static String forcedToken = "";
 
     private Settings() {
     }
@@ -33,42 +34,22 @@ public class Settings {
                 byte[] d = rs.getRecord(1);
                 String s = new String(d, "UTF-8");
                 String[] p = splitN(s);
-                if (p.length >= 4) {
-                    server = p[0].length() > 0 ? p[0] : server;
-                    port = p[1].length() > 0 ? p[1] : port;
-                    user = p[2];
-                    pass = p[3];
+                if (p.length >= 1 && p[0].length() > 0) {
+                    upstreamUrl = p[0];
                 }
-                if (p.length >= 5) {
-                    token = p[4];
-                }
-                if (p.length >= 6) {
-                    code = p[5];
-                }
-                // MANIFEST 里写死的地址优先级最高,防止旧 RMS 把新地址顶掉
-                if (forcedServer != null && forcedServer.length() > 0) {
-                    server = forcedServer;
-                }
-                if (forcedPort != null && forcedPort.length() > 0) {
-                    port = forcedPort;
+                if (p.length >= 2) {
+                    token = p[1];
                 }
             }
-        } catch (Exception e) {
-            // 首次运行,没有记录
+        } catch (Throwable t) {
+            // 首次运行没有记录
         } finally {
-            if (rs != null) {
-                try {
-                    rs.closeRecordStore();
-                } catch (Exception ignored) {
-                }
-            }
+            close(rs);
         }
-        // 无论有没有 RMS,MANIFEST 指定的地址都强制生效
-        if (forcedServer != null && forcedServer.length() > 0) {
-            server = forcedServer;
-        }
-        if (forcedPort != null && forcedPort.length() > 0) {
-            port = forcedPort;
+        // MANIFEST 里写死的地址优先级最高,防止旧 RMS 把新地址顶掉
+        if (forcedUrl != null && forcedUrl.length() > 0) {
+            upstreamUrl = forcedUrl;
+            token = forcedToken == null ? "" : forcedToken;
         }
     }
 
@@ -77,28 +58,28 @@ public class Settings {
         try {
             try {
                 RecordStore.deleteRecordStore(RS_NAME);
-            } catch (Exception ignored) {
+            } catch (Throwable ignored) {
             }
             rs = RecordStore.openRecordStore(RS_NAME, true);
-            byte[] d = (server + "\n" + port + "\n" + user + "\n" + pass + "\n" + token + "\n" + code).getBytes("UTF-8");
-            if (rs.getNumRecords() == 0) {
-                rs.addRecord(d, 0, d.length);
-            } else {
-                rs.setRecord(1, d, 0, d.length);
-            }
-        } catch (Exception e) {
-            // 存储失败不影响使用
+            byte[] d = (upstreamUrl + "\n" + token).getBytes("UTF-8");
+            rs.addRecord(d, 0, d.length);
+        } catch (Throwable t) {
+            // 存不下不影响本次使用
         } finally {
-            if (rs != null) {
-                try {
-                    rs.closeRecordStore();
-                } catch (Exception ignored) {
-                }
+            close(rs);
+        }
+    }
+
+    private static void close(RecordStore rs) {
+        if (rs != null) {
+            try {
+                rs.closeRecordStore();
+            } catch (Throwable ignored) {
             }
         }
     }
 
-    /** 按 \n 拆行(CLDC 无 String.split) */
+    /** 按 \n 拆行(CLDC 没有 String.split) */
     private static String[] splitN(String s) {
         java.util.Vector v = new java.util.Vector();
         int start = 0;

@@ -6,55 +6,111 @@ import java.util.Vector;
 
 import javax.microedition.lcdui.Display;
 
-import com.qq.client.net.NetThread;
-import com.qq.client.net.Protocol;
+import com.qq.client.model.Friend;
+import com.qq.client.model.Group;
+import com.qq.client.model.Message;
+import com.qq.client.model.Presence;
+import com.qq.client.net.Base64;
+import com.qq.client.net.Json;
+import com.qq.client.net.OneBotWs;
+import com.qq.client.onebot.Api;
+import com.qq.client.onebot.EventParser;
+import com.qq.client.onebot.Segment;
+import com.qq.client.store.Rms;
 import com.qq.client.ui.screens.ChatScreen;
 
 /**
- * 会话:持有登录状态、好友列表、待处理请求、聊天窗口,
- * 负责把网络线程收到的协议行调度到 UI 线程。
+ * 会话中枢:持有连接、联系人、会话窗口,把协议端的事件和响应调度到 UI 线程。
+ *
+ * 这一层是重写前后差别最大的地方:
+ * 旧版是"解析私有行协议 -> FL/MSG 等分支 -> 改 Session 状态";
+ * 新版是"OneBot 事件 -> EventParser 归一 -> 改 Session 状态"。
+ * UI 看到的事件号基本没变,但背后的语义从"某条行命令"变成了"某个 OneBot 事件"。
+ *
+ * 线程模型:
+ *   - WS 线程:读帧、解析 JSON、把大列表转成 model 对象(只在局部 Vector 里)
+ *   - UI 线程:所有对 friends/groups/chats 的改动、所有界面回调
+ * 两者之间只通过 postEvent(display.callSerially) 交接,不共享可变集合。
  */
-public class Session {
+public class Session implements OneBotWs.Listener {
 
-    // 会话事件(在 UI 线程派发)
-    public static final int EVT_LOGIN_OK  = 1;
+    // ---------------- 事件 ----------------
+
+    /** 登录成功(拿到 get_login_info),data: Object[]{Long selfId, String nick} */
+    public static final int EVT_LOGIN_OK = 1;
+    /** 连接/登录失败,data: String 原因 */
     public static final int EVT_LOGIN_FAIL = 2;
-    public static final int EVT_FL        = 3;   // data: Vector(Friend) 完整好友列表
-    public static final int EVT_FR        = 4;   // data: String 请求者
-    public static final int EVT_FR_RES    = 5;   // data: Object[]{对方, Integer(1/0)}
-    public static final int EVT_SEARCH    = 6;   // data: Object[]{账号, Integer(存在), Integer(在线)}
-    public static final int EVT_MSG       = 7;   // data: Object[]{from, to, text, Long(时间戳), String(消息ID)}
-    public static final int EVT_PRES      = 8;   // data: Object[]{账号, Integer(状态)}
-    public static final int EVT_SYS       = 9;   // data: String 系统提示
-    public static final int EVT_BYE       = 10;  // data: String 断开原因
-    public static final int EVT_REG_OK    = 11;
-    public static final int EVT_REG_FAIL  = 12;  // data: String 原因
-    public static final int EVT_RECALL    = 13;  // data: String[]{会话, 消息ID}(桥接 v2)
-    public static final int EVT_POKE      = 14;  // data: String[]{会话, 发起者}(桥接 v2)
-    public static final int EVT_FEED_BEGIN = 15; // 空间:开始接收动态
-    public static final int EVT_FEED       = 16; // data: Object[]{用户, Long(时间), 内容, Long(赞数)}
-    public static final int EVT_FEED_END   = 17; // 空间:动态接收完毕
-    public static final int EVT_PROF       = 18; // data: Object[]{账号, Integer(状态), Integer(好友数), Long(注册时间), Integer(在线), Integer(是否好友)}
-    public static final int EVT_QR_BEGIN   = 20; // 扫码登录:开始接收二维码,data=实例序号字符串
-    public static final int EVT_QR_DATA    = 21; // data: String base64 分片
-    public static final int EVT_QR_END     = 22; // 扫码登录:二维码接收完毕
-    public static final int EVT_QR_DONE    = 23; // data: Object[]{Long QQ号, String token}
-    public static final int EVT_QR_WAIT    = 24; // 还没扫码
-    public static final int EVT_QR_ERR     = 25; // data: String 原因
-    public static final int EVT_QR_BUSY    = 26; // data: String(实例已满等)
-    public static final int EVT_SEND_FAIL  = 27; // data: String[]{localId, 原因}
+    /** 好友列表已更新,data: Vector(Friend) */
+    public static final int EVT_FL = 3;
+    /** 收到一条消息,data: Object[]{String key, Message} */
+    public static final int EVT_MSG = 7;
+    /** 系统提示,data: String */
+    public static final int EVT_SYS = 9;
+    /** 连接断开,data: String 原因 */
+    public static final int EVT_BYE = 10;
+    /** 消息被撤回,data: String[]{key, messageId} */
+    public static final int EVT_RECALL = 13;
+    /** 通知/戳一戳,data: String[]{key, text} */
+    public static final int EVT_POKE = 14;
+    /** 资料返回,data: Object[]{Long id, Boolean isGroup, Object data, String err} */
+    public static final int EVT_PROF = 18;
+    /** 某条消息发送失败,data: String[]{localId, 原因} */
+    public static final int EVT_SEND_FAIL = 27;
+    /** 群列表已更新,data: Vector(Group) */
+    public static final int EVT_GL = 28;
+    /** 某条消息发送成功,data: String[]{localId, messageId} */
+    public static final int EVT_SEND_OK = 29;
+    /** 正在连接,data: String 地址 */
+    public static final int EVT_CONNECTING = 30;
+    /** 连接已建立(握手完成),data: null */
+    public static final int EVT_OPEN = 31;
+    /** 自身在线状态变化,data: Integer(Presence.*) */
+    public static final int EVT_STATUS = 32;
+    /** 能力探测结论,data: String 说明 */
+    public static final int EVT_CAPABILITY = 33;
+    /** 历史消息回填,data: Object[]{String key, Vector(Message)} */
+    public static final int EVT_HISTORY = 34;
+
+    /** 内部:探测到的好友分组名表(Long -> String) */
+    private static final int EVT_CAPABILITY_CATS = 90;
+
+    /** 单张图片上限。base64 会膨胀 4/3,CLDC 的堆经不起更大的了。 */
+    private static final int MAX_IMAGE_BYTES = 400 * 1024;
 
     private final QQMidlet midlet;
     private final Display display;
-    private volatile NetThread net;
 
-    public String user = null;                   // 登录后的账号
-    public long qq = 0;                          // 桥接模式下的本机 QQ 号,0=私服模式
-    public int status = Protocol.ST_OFFLINE;     // 自己的状态
-    public boolean demoMode = false;             // 离线演示模式(不连网络)
-    public final Vector friends = new Vector();  // Vector(Friend)
-    public final Vector pendingRequests = new Vector(); // Vector(String)
-    private final Hashtable chats = new Hashtable();    // 好友账号 -> ChatScreen
+    private OneBotWs ws;
+    private Api api;
+    private volatile boolean connecting;
+
+    /** 协议端返回的 self_id(我的 QQ 号) */
+    public long qq = 0;
+    /** 我的昵称 */
+    public String user = null;
+    /** 我的在线状态(Presence.*) */
+    public int status = Presence.OFFLINE;
+    /** 离线演示模式:不连网络,内置演示数据 */
+    public boolean demoMode = false;
+    /** 协议端版本(get_version_info) */
+    public String versionInfo = "";
+    /** 能力探测结论(降级说明),空表示全量能力 */
+    public String capabilityNote = "";
+
+    /** 好友(Vector<Friend>,只有私聊联系人) */
+    public final Vector friends = new Vector();
+    /** 群(Vector<Group>) */
+    public final Vector groups = new Vector();
+
+    /** key -> ChatScreen */
+    private final Hashtable chats = new Hashtable();
+    /** key -> Integer 未读数 */
+    private final Hashtable unreads = new Hashtable();
+
+    /** 诊断:最后一次异常 */
+    public String lastError = "";
+    /** 诊断:最近事件号序列 */
+    public String debugTrace = "";
 
     public Session(QQMidlet m) {
         midlet = m;
@@ -65,371 +121,623 @@ public class Session {
         return midlet;
     }
 
-    // ---------------- 动作 ----------------
+    // ---------------- 连接 ----------------
 
-    public void login(String host, int port, String user, String passHash) {
-        close();
-        pendingUser = user;
-        net = new NetThread(this, host, port, user, passHash, false);
-        net.start();
+    /**
+     * 连到协议端。地址形如 ws://host:port/path。
+     * 解析失败立刻回 EVT_LOGIN_FAIL,不让界面停在"一直在连"。
+     */
+    public void connect(String url, String token) {
+        disconnect();
+        try {
+            ws = OneBotWs.fromUrl(url, token, this);
+        } catch (Throwable t) {
+            postEvent(EVT_LOGIN_FAIL, OneBotWs.describe(t));
+            return;
+        }
+        api = new Api(ws);
+        connecting = true;
+        status = Presence.OFFLINE;
+        lastError = "";
+        postEvent(EVT_CONNECTING, url);
+        ws.start();
     }
 
-    public void register(String host, int port, String user, String passHash) {
-        close();
-        net = new NetThread(this, host, port, user, passHash, true);
-        net.start();
+    public void disconnect() {
+        connecting = false;
+        if (ws != null) {
+            ws.stop();
+            ws = null;
+        }
+        if (api != null) {
+            api.stop();
+            api = null;
+        }
+        status = Presence.OFFLINE;
     }
 
-    /** 只建立连接、不登录(扫码登录流程用) */
-    public void connectOnly(String host, int port) {
-        close();
-        net = new NetThread(this, host, port, "", "", false, true);
-        net.start();
-    }
-
-    /** 连接是否已就绪(可发送) */
+    /** 握手完成且可发送 */
     public boolean connected() {
-        NetThread n = net;
-        return n != null && n.ready();
+        OneBotWs w = ws;
+        return w != null && w.ready();
     }
 
-    /** 用扫码得到的凭证免密登录 */
-    public void loginByToken(String host, int port, String token) {
-        close();
-        net = new NetThread(this, host, port, "", "", false, false, token);
-        net.start();
+    public boolean isConnecting() {
+        return connecting;
     }
 
-    public void close() {
-        if (net != null) {
-            net.halt();
-            net = null;
+    /** 诊断:重连次数 */
+    public int reconnectCount() {
+        OneBotWs w = ws;
+        return w == null ? 0 : w.reconnectCount;
+    }
+
+    // ---------------- OneBotWs.Listener(WS 线程) ----------------
+
+    public void onOpen() {
+        connecting = false;
+        postEvent(EVT_OPEN, null);
+        Api a = api;
+        if (a == null) {
+            return;
         }
-    }
-
-    public void send(String line) {
-        NetThread n = net;
-        if (n != null) {
-            try {
-                n.send(line);
-            } catch (Exception e) {
-                n.halt();
+        a.getLoginInfo(new Api.Result() {
+            public void onResult(Object data, boolean ok, String message) {
+                if (!ok) {
+                    postEvent(EVT_LOGIN_FAIL, "get_login_info 失败: " + message);
+                    return;
+                }
+                Hashtable d = Json.map(data);
+                long id = Json.lng(d, "user_id");
+                String nick = Json.str(d, "nickname");
+                if (id == 0) {
+                    postEvent(EVT_LOGIN_FAIL, "协议端返回的 user_id 为 0");
+                    return;
+                }
+                postEvent(EVT_LOGIN_OK, new Object[] { new Long(id), nick });
+                requestStatus();
+                requestVersion();
+                requestFriends();
+                requestGroups();
             }
+        });
+    }
+
+    public void onMessage(Json.Reader r) {
+        Api a = api;
+        if (a == null) {
+            return;
+        }
+        try {
+            Api.Envelope env = a.readEnvelope(r);
+            if (env.isEvent()) {
+                handleEvent(env.fields);
+            } else {
+                a.finish(env);
+            }
+        } catch (Throwable t) {
+            lastError = OneBotWs.describe(t);
         }
     }
 
-    public void sendMsg(String to, String text) {
-        sendMsg(to, text, "");
+    public void onClose(String reason) {
+        connecting = false;
+        Api a = api;
+        if (a != null) {
+            a.reset("连接已断开");
+        }
+        postEvent(EVT_BYE, reason);
     }
 
-    /** localId 用于桥接模式撤回(私服 v1 会忽略该附加字段) */
-    public void sendMsg(String to, String text, String localId) {
-        send("SEND|" + Protocol.esc(to) + "|" + Protocol.esc(text) + "|" + localId);
+    /** 事件归一后分发(WS 线程,只做整理,不碰共享状态) */
+    private void handleEvent(Hashtable ev) {
+        EventParser.Parsed p = EventParser.parse(ev, qq);
+        if (p.kind == EventParser.KIND_MESSAGE && p.message != null) {
+            postEvent(EVT_MSG, new Object[] { p.key, p.message });
+            return;
+        }
+        if (p.kind == EventParser.KIND_NOTICE) {
+            if (p.recallId != null && p.key != null) {
+                postEvent(EVT_RECALL, new String[] { p.key, p.recallId });
+            } else if (p.noticeText != null && p.key != null) {
+                postEvent(EVT_POKE, new String[] { p.key, p.noticeText });
+            }
+            return;
+        }
+        if (p.kind == EventParser.KIND_META && p.heartbeatMs > 0) {
+            int st = Presence.fromStatus(p.metaOnline, p.metaGood);
+            postEvent(EVT_STATUS, new Integer(st));
+        }
     }
 
-    /** 请求撤回自己发出的消息(localId 为发送时的本地ID,仅桥接版支持) */
-    public void sendRecall(String localId) {
-        send("RECALL|" + localId);
+    // ---------------- 拉取数据 ----------------
+
+    public void requestFriends() {
+        Api a = api;
+        if (a == null) {
+            return;
+        }
+        final Vector acc = new Vector();
+        a.getFriendList(new Api.Sink() {
+            public void consume(Json.Reader r) throws java.io.IOException {
+                if (r.skipWs() != '[') {
+                    r.parseValue();
+                    return;
+                }
+                r.streamArray(new Json.ArrayVisitor() {
+                    public void onElement(Object v) throws java.io.IOException {
+                        Hashtable h = Json.map(v);
+                        if (h == null) {
+                            return;
+                        }
+                        long id = Json.lng(h, "user_id");
+                        if (id == 0) {
+                            return;
+                        }
+                        String nick = Json.str(h, "nickname");
+                        String remark = Json.str(h, "remark");
+                        Friend f = new Friend(id, Friend.KIND_PRIVATE,
+                                remark.length() > 0 ? remark : nick);
+                        f.remark = remark;
+                        acc.addElement(f);
+                    }
+                });
+            }
+
+            public void done(boolean ok, String message) {
+                if (!ok) {
+                    postEvent(EVT_SYS, "拉取好友列表失败: " + message);
+                    return;
+                }
+                postEvent(EVT_FL, acc);
+                probeCategory();
+            }
+        });
     }
 
-    /** 发送 QQ 原生表情(桥接模式,服务端转 OneBot face 段) */
-    public void sendFace(String to, int faceId) {
-        sendMsg(to, "[face]" + faceId);
+    public void requestGroups() {
+        Api a = api;
+        if (a == null) {
+            return;
+        }
+        final Vector acc = new Vector();
+        a.getGroupList(new Api.Sink() {
+            public void consume(Json.Reader r) throws java.io.IOException {
+                if (r.skipWs() != '[') {
+                    r.parseValue();
+                    return;
+                }
+                r.streamArray(new Json.ArrayVisitor() {
+                    public void onElement(Object v) throws java.io.IOException {
+                        Hashtable h = Json.map(v);
+                        if (h == null) {
+                            return;
+                        }
+                        long id = Json.lng(h, "group_id");
+                        if (id == 0) {
+                            return;
+                        }
+                        acc.addElement(new Group(id, Json.str(h, "group_name"),
+                                Json.integer(h, "member_count", 0)));
+                    }
+                });
+            }
+
+            public void done(boolean ok, String message) {
+                if (!ok) {
+                    postEvent(EVT_SYS, "拉取群列表失败: " + message);
+                    return;
+                }
+                postEvent(EVT_GL, acc);
+            }
+        });
     }
 
     /**
-     * 发送图片(桥接模式):base64 分块上传,成功返回 true。
-     * 上限 900KB,超过直接返回 false。
+     * 能力探测:get_friends_with_category 不在 OneBot 11 标准里。
+     * 调不通就降级为"无分组",并把结论写进 capabilityNote 让界面显示 ——
+     * 静默降级会让人以为是自己没设分组。
      */
-    public boolean sendImage(String to, byte[] data, String name) {
-        if (data == null || data.length == 0 || data.length > 900 * 1024) {
-            return false;
+    private void probeCategory() {
+        Api a = api;
+        if (a == null) {
+            return;
         }
-        String b64 = Protocol.b64(data, 0, data.length);
-        send("IMGBEGIN|" + Protocol.esc(to) + "|" + b64.length() + "|" + Protocol.esc(name));
-        int chunk = 700;
-        for (int i = 0; i < b64.length(); i += chunk) {
-            int end = Math.min(b64.length(), i + chunk);
-            send("IMGDATA|" + b64.substring(i, end));
+        final Hashtable catOf = new Hashtable();
+        a.getFriendsWithCategory(new Api.Sink() {
+            public void consume(Json.Reader r) throws java.io.IOException {
+                if (r.skipWs() != '[') {
+                    r.parseValue();
+                    return;
+                }
+                r.streamArray(new Json.ArrayVisitor() {
+                    public void onElement(Object v) throws java.io.IOException {
+                        Hashtable cat = Json.map(v);
+                        if (cat == null) {
+                            return;
+                        }
+                        String name = Json.str(cat, "categoryName");
+                        Vector list = Json.vec(cat, "friendList");
+                        if (list == null) {
+                            return;
+                        }
+                        for (int i = 0; i < list.size(); i++) {
+                            Hashtable fr = Json.map(list.elementAt(i));
+                            long uid = Json.lng(fr, "user_id");
+                            if (uid != 0 && name.length() > 0) {
+                                catOf.put(new Long(uid), name);
+                            }
+                        }
+                    }
+                });
+            }
+
+            public void done(boolean ok, String message) {
+                if (!ok) {
+                    postEvent(EVT_CAPABILITY,
+                            "协议端不支持 get_friends_with_category,好友不分分组");
+                    return;
+                }
+                postEvent(EVT_CAPABILITY_CATS, catOf);
+            }
+        });
+    }
+
+    private void requestStatus() {
+        Api a = api;
+        if (a == null) {
+            return;
         }
-        send("IMGEND");
-        return true;
+        a.getStatus(new Api.Result() {
+            public void onResult(Object data, boolean ok, String message) {
+                if (!ok) {
+                    return;
+                }
+                Hashtable d = Json.map(data);
+                boolean online = Boolean.TRUE.equals(Json.get(d, "online"));
+                boolean good = Boolean.TRUE.equals(Json.get(d, "good"));
+                postEvent(EVT_STATUS, new Integer(Presence.fromStatus(online, good)));
+            }
+        });
     }
 
-    /** 发布说说(QQ空间) */
-    public void sendPost(String text) {
-        send("POST|" + Protocol.esc(text));
-    }
-
-    /** 拉取动态流;target 为 null 表示我的动态(我+好友),否则某用户的空间 */
-    public void sendFeed(String target) {
-        if (target == null) {
-            send("FEED");
-        } else {
-            send("FEED|" + Protocol.esc(target));
+    private void requestVersion() {
+        Api a = api;
+        if (a == null) {
+            return;
         }
-    }
-
-    /** 点赞某条说说(poster+time 唯一标识一条说说) */
-    public void sendLike(String poster, long time) {
-        send("LIKE|" + Protocol.esc(poster) + "|" + time);
-    }
-
-    /** 请求个人信息 */
-    public void sendProf(String target) {
-        send("PROF|" + Protocol.esc(target));
-    }
-
-    public void setStatus(int st) {
-        send("STATUS|" + st);
-    }
-
-    public void sendAddFriend(String name) {
-        send("ADDF|" + Protocol.esc(name));
-    }
-
-    public void sendFrAck(String from, boolean ok) {
-        send("FR_ACK|" + Protocol.esc(from) + "|" + (ok ? "1" : "0"));
-    }
-
-    public void sendSearch(String name) {
-        send("SEARCH|" + Protocol.esc(name));
-    }
-
-    public void sendReqFl() {
-        send("REQFL");
-    }
-
-    public void logout() {
-        send("LOGOUT");
+        a.getVersionInfo(new Api.Result() {
+            public void onResult(Object data, boolean ok, String message) {
+                if (!ok) {
+                    return;
+                }
+                Hashtable d = Json.map(data);
+                final String text = (Json.str(d, "app_name") + " "
+                        + Json.str(d, "app_version")).trim();
+                try {
+                    display.callSerially(new Runnable() {
+                        public void run() {
+                            versionInfo = text;
+                        }
+                    });
+                } catch (Throwable ignored) {
+                }
+            }
+        });
     }
 
     // ---------------- 查询 ----------------
 
-    public Friend getFriend(String name) {
+    public boolean isGroup(String key) {
+        return Friend.kindOf(key) == Friend.KIND_GROUP;
+    }
+
+    /** 按会话键取私聊好友;群返回 null(群用 getGroup) */
+    public Friend getFriend(String key) {
+        if (key == null) {
+            return null;
+        }
         for (int i = 0; i < friends.size(); i++) {
             Friend f = (Friend) friends.elementAt(i);
-            if (f.name.equals(name)) {
+            if (key.equals(f.key())) {
                 return f;
             }
         }
         return null;
     }
 
-    /** 取得(或创建)与某好友的聊天窗口 */
-    public ChatScreen getChat(String friend) {
-        ChatScreen c = (ChatScreen) chats.get(friend);
+    public Group getGroup(long groupId) {
+        for (int i = 0; i < groups.size(); i++) {
+            Group g = (Group) groups.elementAt(i);
+            if (g.groupId == groupId) {
+                return g;
+            }
+        }
+        return null;
+    }
+
+    /** 会话显示名:好友名 / 群名 / 占位 */
+    public String displayName(String key) {
+        Friend f = getFriend(key);
+        if (f != null) {
+            return f.name;
+        }
+        if (isGroup(key)) {
+            Group g = getGroup(Friend.idOf(key));
+            if (g != null && g.groupName.length() > 0) {
+                return g.groupName;
+            }
+        }
+        return Friend.placeholderName(key);
+    }
+
+    /** 取得(或创建)与会话键对应的聊天窗口 */
+    public ChatScreen getChat(String key) {
+        ChatScreen c = (ChatScreen) chats.get(key);
         if (c == null) {
-            c = new ChatScreen(friend);
+            c = new ChatScreen(key);
             c.init(midlet.getUI());
-            chats.put(friend, c);
+            chats.put(key, c);
         }
         return c;
+    }
+
+    /** 已经建立过会话的键。没聊过的好友不该出现在"消息"里。 */
+    public Vector conversationKeys() {
+        Vector out = new Vector();
+        for (Enumeration e = chats.keys(); e.hasMoreElements();) {
+            out.addElement(e.nextElement());
+        }
+        return out;
     }
 
     public Enumeration chatsElements() {
         return chats.elements();
     }
 
+    public int getUnread(String key) {
+        Object v = unreads.get(key);
+        return v == null ? 0 : ((Integer) v).intValue();
+    }
+
+    public void clearUnread(String key) {
+        unreads.remove(key);
+    }
+
+    private void addUnread(String key) {
+        unreads.put(key, new Integer(getUnread(key) + 1));
+    }
+
+    public int totalUnread() {
+        int n = 0;
+        for (Enumeration e = unreads.elements(); e.hasMoreElements();) {
+            n += ((Integer) e.nextElement()).intValue();
+        }
+        return n;
+    }
+
+    // ---------------- 发送 ----------------
+
+    public void sendMsg(String key, String text) {
+        sendMsg(key, text, "");
+    }
+
+    /**
+     * 发一条文本。localId 是本地气泡的标识,发送结果通过 EVT_SEND_OK /
+     * EVT_SEND_FAIL 回来 —— 这样"发送中"能真的变成"已发送"或"失败",
+     * 而不是靠超时猜。
+     */
+    public void sendMsg(final String key, String text, final String localId) {
+        Api a = api;
+        if (a == null) {
+            postEvent(EVT_SEND_FAIL, new String[] { localId, "未连接" });
+            return;
+        }
+        sendVia(a, key, Segment.textSegments(text), localId);
+    }
+
+    /** 发一张图片。超过上限直接回失败,不把堆撑爆。 */
+    public boolean sendImage(String key, byte[] data, String name) {
+        if (data == null || data.length == 0) {
+            return false;
+        }
+        if (data.length > MAX_IMAGE_BYTES) {
+            return false;
+        }
+        Api a = api;
+        if (a == null) {
+            postEvent(EVT_SEND_FAIL, new String[] { "", "未连接" });
+            return false;
+        }
+        String b64 = Base64.encode(data);
+        sendVia(a, key, Segment.imageSegment("base64://" + b64), "");
+        return true;
+    }
+
+    /** 发一个 QQ 原生表情 */
+    public void sendFace(String key, int faceId) {
+        Api a = api;
+        if (a == null) {
+            return;
+        }
+        sendVia(a, key, Segment.faceSegment(faceId), "");
+    }
+
+    private void sendVia(Api a, final String key, Vector segs, final String localId) {
+        Api.Sink sink = Api.collect(new Api.Result() {
+            public void onResult(Object data, boolean ok, String message) {
+                if (!ok) {
+                    postEvent(EVT_SEND_FAIL, new String[] { localId, message });
+                    return;
+                }
+                Hashtable d = Json.map(data);
+                String mid = "";
+                if (d != null) {
+                    long id = Json.lng(d, "message_id");
+                    if (id != 0) {
+                        mid = Long.toString(id);
+                    }
+                }
+                postEvent(EVT_SEND_OK, new String[] { localId, mid });
+            }
+        });
+        long id = Friend.idOf(key);
+        if (isGroup(key)) {
+            a.sendGroup(id, segs, sink);
+        } else {
+            a.sendPrivate(id, segs, sink);
+        }
+    }
+
+    /** 撤回一条消息(messageId 为 OneBot 的 message_id 字符串) */
+    public void sendRecall(String messageId) {
+        Api a = api;
+        if (a == null || messageId == null) {
+            return;
+        }
+        long id;
+        try {
+            id = Long.parseLong(messageId);
+        } catch (NumberFormatException e) {
+            return;
+        }
+        a.deleteMsg(id, new Api.Result() {
+            public void onResult(Object data, boolean ok, String message) {
+                if (!ok) {
+                    postEvent(EVT_SYS, "撤回失败: " + message);
+                }
+            }
+        });
+    }
+
+    /** 请求资料(好友或群) */
+    public void requestProfile(String key) {
+        Api a = api;
+        if (a == null) {
+            return;
+        }
+        final long id = Friend.idOf(key);
+        final Boolean group = isGroup(key) ? Boolean.TRUE : Boolean.FALSE;
+        Api.Result cb = new Api.Result() {
+            public void onResult(Object data, boolean ok, String message) {
+                if (!ok) {
+                    postEvent(EVT_PROF, new Object[] { new Long(id), group, null, message });
+                    return;
+                }
+                postEvent(EVT_PROF, new Object[] { new Long(id), group, data, "" });
+            }
+        };
+        if (group.booleanValue()) {
+            a.getGroupInfo(id, cb);
+        } else {
+            a.getStrangerInfo(id, cb);
+        }
+    }
+
+    /**
+     * 往回翻历史消息。
+     *
+     * OneBot 不补断线期间的消息,也不保存本地历史,所以"离线缓冲"这条路不存在;
+     * get_*_msg_history 是唯一能把上下文补回来的接口(而且是非标准接口,
+     * 协议端不支持时静默失败,聊天页只显示新消息 —— 不装作有历史)。
+     */
+    public void requestHistory(final String key, int count) {
+        Api a = api;
+        if (a == null) {
+            return;
+        }
+        Api.Result cb = new Api.Result() {
+            public void onResult(Object data, boolean ok, String message) {
+                if (!ok) {
+                    return;
+                }
+                Vector list = Json.vec(Json.map(data), "messages");
+                if (list == null) {
+                    return;
+                }
+                Vector acc = new Vector();
+                for (int i = 0; i < list.size(); i++) {
+                    Hashtable ev = Json.map(list.elementAt(i));
+                    if (ev == null) {
+                        continue;
+                    }
+                    EventParser.Parsed p = EventParser.parse(ev, qq);
+                    if (p.kind == EventParser.KIND_MESSAGE && p.message != null) {
+                        acc.addElement(p.message);
+                    }
+                }
+                postEvent(EVT_HISTORY, new Object[] { key, acc });
+            }
+        };
+        long id = Friend.idOf(key);
+        if (isGroup(key)) {
+            a.getGroupMsgHistory(id, count, Api.collect(cb));
+        } else {
+            a.getFriendMsgHistory(id, count, Api.collect(cb));
+        }
+    }
+
+    /** 重新拉一遍联系人 */
+    public void refreshAll() {
+        requestFriends();
+        requestGroups();
+    }
+
+    // ---------------- 复位 ----------------
+
     public void reset() {
-        user = null;
+        disconnect();
         qq = 0;
-        pendingUser = null;
-        status = Protocol.ST_OFFLINE;
+        user = null;
+        status = Presence.OFFLINE;
         friends.removeAllElements();
-        pendingRequests.removeAllElements();
+        groups.removeAllElements();
         chats.clear();
+        unreads.clear();
+        versionInfo = "";
+        capabilityNote = "";
+        demoMode = false;
     }
 
-    /** 网络断线时用:保留聊天记录,重连后历史不丢(显式登出才用 reset()) */
+    /** 断开时用:保留聊天记录,重连后历史不丢(显式退出才用 reset()) */
     public void resetKeepChats() {
-        user = null;
         qq = 0;
-        pendingUser = null;
-        status = Protocol.ST_OFFLINE;
+        user = null;
+        status = Presence.OFFLINE;
         friends.removeAllElements();
-        pendingRequests.removeAllElements();
+        groups.removeAllElements();
     }
 
-    /** 把所有会话里"发送中"的气泡标为失败(断线时调用) */
+    /** 把缓存里的联系人先摆上界面,别让用户对着空列表等网络 */
+    public void loadCached() {
+        try {
+            Vector f = Rms.loadFriends();
+            for (int i = 0; i < f.size(); i++) {
+                friends.addElement(f.elementAt(i));
+            }
+            Vector g = Rms.loadGroups();
+            for (int i = 0; i < g.size(); i++) {
+                groups.addElement(g.elementAt(i));
+            }
+            Object[] self = Rms.loadSelf();
+            if (self != null) {
+                qq = ((Long) self[0]).longValue();
+                user = (String) self[1];
+            }
+        } catch (Throwable t) {
+            lastError = "读取缓存失败: " + OneBotWs.describe(t);
+        }
+    }
+
+    /** 把所有会话里"发送中"的气泡标为失败 */
     public void markAllPendingFailed() {
         for (Enumeration e = chats.elements(); e.hasMoreElements();) {
             ((ChatScreen) e.nextElement()).markAllPendingFailed();
         }
     }
 
-    // ---------------- 网络线程回调 ----------------
+    // ---------------- 线程交接 ----------------
 
-    /** 诊断用:最近一次解析异常 */
-    public String lastError = "";
-    /** 诊断用:最近一次收到的 FL 原始行(供界面显示) */
-    public String lastFlRaw = "";
-
-    /** 网络层错误文本:让登录页用单行状态栏显示出来 */
-    public void netErrorText(String text) {
-        if (user == null) {
-            postEvent(EVT_LOGIN_FAIL, text);
-        }
-    }
-
-    /** 网络线程收到一行协议;返回 true 表示服务端已主动断开(BYE) */
-    public boolean handleLine(String line) {
-        lastLine = line == null ? "" : line;
-        try {
-            return handleLine0(line);
-        } catch (Throwable t) {
-            String m = t.getClass().getName();
-            if (t.getMessage() != null) {
-                m = m + ":" + t.getMessage();
-            }
-            lastError = m;
-            return false;
-        }
-    }
-
-    private boolean handleLine0(String line) {
-        String[] p = Protocol.split(line);
-        if (p.length == 0) {
-            return false;
-        }
-        String cmd = p[0];
-        boolean bye = false;
-        if ("LOGIN_OK".equals(cmd)) {
-            if (p.length > 2) {
-                postEvent(EVT_LOGIN_OK, new Object[] {
-                        p.length > 1 ? Protocol.unesc(p[1]) : "",
-                        new Long(parseLong(p[2])) });
-            } else {
-                postEvent(EVT_LOGIN_OK, p.length > 1 ? Protocol.unesc(p[1]) : "");
-            }
-        } else if ("LOGIN_FAIL".equals(cmd)) {
-            postEvent(EVT_LOGIN_FAIL, p.length > 1 ? Protocol.unesc(p[1]) : "登录失败");
-        } else if ("REG_OK".equals(cmd)) {
-            postEvent(EVT_REG_OK, null);
-        } else if ("REG_FAIL".equals(cmd)) {
-            postEvent(EVT_REG_FAIL, p.length > 1 ? Protocol.unesc(p[1]) : "注册失败");
-        } else if ("FL".equals(cmd)) {
-            lastFlRaw = line;
-            Vector fl = new Vector();            if (p.length > 1 && p[1].length() > 0) {
-                String[] ents = splitSemi(p[1]);
-                for (int i = 0; i < ents.length; i++) {
-                    int c = ents[i].indexOf(',');
-                    if (c < 0) {
-                        continue;
-                    }
-                    // 名字用 unescName:FL 条目里 ',' 和 ';' 已被网关转义成 \c \s
-                    Friend f = new Friend(Protocol.unescName(ents[i].substring(0, c)));
-                    String rest = ents[i].substring(c + 1);
-                    int c2 = rest.indexOf(',');
-                    if (c2 < 0) {
-                        f.status = parseInt(rest);
-                    } else {
-                        f.status = parseInt(rest.substring(0, c2));
-                        String rest2 = rest.substring(c2 + 1);
-                        int c3 = rest2.indexOf(',');
-                        if (c3 < 0) {
-                            f.kind = parseInt(rest2);
-                        } else {
-                            f.kind = parseInt(rest2.substring(0, c3));
-                            f.qq = parseLong(rest2.substring(c3 + 1));
-                        }
-                    }
-                    fl.addElement(f);
-                }
-            }
-            postEvent(EVT_FL, fl);
-        } else if ("FR".equals(cmd)) {
-            postEvent(EVT_FR, p.length > 1 ? Protocol.unesc(p[1]) : "");
-        } else if ("FR_RES".equals(cmd)) {
-            postEvent(EVT_FR_RES, new Object[] {
-                    p.length > 1 ? Protocol.unesc(p[1]) : "",
-                    new Integer(p.length > 2 && "1".equals(p[2]) ? 1 : 0) });
-        } else if ("SEARCH_RES".equals(cmd)) {
-            postEvent(EVT_SEARCH, new Object[] {
-                    p.length > 1 ? Protocol.unesc(p[1]) : "",
-                    new Integer(p.length > 2 ? parseInt(p[2]) : 0),
-                    new Integer(p.length > 3 ? parseInt(p[3]) : 0) });
-        } else if ("MSG".equals(cmd)) {
-            if (p.length >= 4) {
-                postEvent(EVT_MSG, new Object[] {
-                        Protocol.unesc(p[1]), Protocol.unesc(p[2]), Protocol.unesc(p[3]),
-                        new Long(p.length >= 5 ? parseLong(p[4]) : 0L),
-                        p.length >= 6 ? p[5] : null });
-            }
-        } else if ("RECALL".equals(cmd)) {
-            if (p.length >= 3) {
-                postEvent(EVT_RECALL, new String[] { Protocol.unesc(p[1]), p[2] });
-            }
-        } else if ("POKE".equals(cmd)) {
-            if (p.length >= 3) {
-                postEvent(EVT_POKE, new String[] { Protocol.unesc(p[1]), Protocol.unesc(p[2]) });
-            }
-        } else if ("FEED_BEGIN".equals(cmd)) {
-            postEvent(EVT_FEED_BEGIN, null);
-        } else if ("FEED".equals(cmd)) {
-            if (p.length >= 5) {
-                postEvent(EVT_FEED, new Object[] {
-                        Protocol.unesc(p[1]), new Long(parseLong(p[2])),
-                        Protocol.unesc(p[3]), new Long(parseLong(p[4])) });
-            }
-        } else if ("FEED_END".equals(cmd)) {
-            postEvent(EVT_FEED_END, null);
-        } else if ("PROF_RES".equals(cmd)) {
-            if (p.length >= 7) {
-                postEvent(EVT_PROF, new Object[] {
-                        Protocol.unesc(p[1]), new Integer(parseInt(p[2])), new Integer(parseInt(p[3])),
-                        new Long(parseLong(p[4])), new Integer(parseInt(p[5])), new Integer(parseInt(p[6])) });
-            }
-        } else if ("PRES".equals(cmd)) {
-            if (p.length >= 3) {
-                postEvent(EVT_PRES, new Object[] { Protocol.unesc(p[1]), new Integer(parseInt(p[2])) });
-            }
-        } else if ("SYS".equals(cmd)) {
-            postEvent(EVT_SYS, p.length > 1 ? Protocol.unesc(p[1]) : "");
-        } else if ("BYE".equals(cmd)) {
-            postEvent(EVT_BYE, p.length > 1 ? Protocol.unesc(p[1]) : "连接已断开");
-            bye = true;
-        } else if ("QRBEGIN".equals(cmd)) {
-            postEvent(EVT_QR_BEGIN, p.length > 2 ? p[2] : "?");
-        } else if ("QRDATA".equals(cmd)) {
-            postEvent(EVT_QR_DATA, p.length > 1 ? p[1] : "");
-        } else if ("QREND".equals(cmd)) {
-            postEvent(EVT_QR_END, null);
-        } else if ("QRDONE".equals(cmd)) {
-            long qq = p.length > 1 ? parseLong(p[1]) : 0L;
-            String tk = p.length > 2 ? p[2] : "";
-            postEvent(EVT_QR_DONE, new Object[] { new Long(qq), tk });
-        } else if ("AUTH_FAIL".equals(cmd)) {
-            postEvent(EVT_LOGIN_FAIL, p.length > 1 ? Protocol.unesc(p[1]) : "凭证已失效,请重新扫码");
-        } else if ("QRWAIT".equals(cmd)) {
-            postEvent(EVT_QR_WAIT, null);
-        } else if ("QREMPTY".equals(cmd)) {
-            postEvent(EVT_QR_ERR, p.length > 1 ? Protocol.unesc(p[1]) : "获取二维码失败");
-        } else if ("QRBUSY".equals(cmd)) {
-            postEvent(EVT_QR_BUSY, p.length > 1 ? Protocol.unesc(p[1]) : "实例已满,请稍后重试");
-        } else if ("SENDFAIL".equals(cmd)) {
-            // 网关明确告知某条消息没发出去(OneBot 未连接 / QQ 侧拒绝)
-            postEvent(EVT_SEND_FAIL, new String[] {
-                    p.length > 1 ? p[1] : "",
-                    p.length > 2 ? Protocol.unesc(p[2]) : "发送失败" });
-        }
-        // PONG 忽略
-        return bye;
-    }
-
-    /** 网络线程断开;只允许当前连接触发事件,避免旧连接干扰新会话 */
-    public void netDead(NetThread t, String reason) {
-        if (net == t) {
-            postEvent(EVT_BYE, reason);
-        }
-    }
-
-    /** 诊断用:已收到的事件序号串(界面线程可见) */
-    public String debugTrace = "";
-    /** 诊断用:最后一条收到的原始协议行 */
-    public String lastLine = "";
-
-    /** 直接弹一个系统提示(用于网络层诊断,不依赖当前界面类型) */
     public void uiAlert(final String msg) {
         try {
             display.callSerially(new Runnable() {
@@ -441,145 +749,208 @@ public class Session {
         }
     }
 
-    private void postEvent(final int evt, final Object data) {
-        display.callSerially(new Runnable() {
-            public void run() {
-                dispatch(evt, data);
-            }
-        });
-    }
-
-    /** 待确认的登录账号:若 LOGIN_OK 丢失但已收到好友列表,也能判定登录成功 */
-    private String pendingUser = null;
-
-    private void markLoggedInIfNeeded() {
-        if (user == null && pendingUser != null) {
-            user = pendingUser;
-            status = Protocol.ST_ONLINE;
-            postEvent(EVT_LOGIN_OK, user);
-        }
-    }
-
-    /** UI 线程:先更新会话状态,再通知界面;异常记录到 lastError 供诊断页查看 */
-    private void dispatch(int evt, Object data) {
+    void postEvent(final int evt, final Object data) {
         try {
-            dispatch0(evt, data);
+            display.callSerially(new Runnable() {
+                public void run() {
+                    try {
+                        dispatch(evt, data);
+                    } catch (Throwable t) {
+                        lastError = "ui: " + OneBotWs.describe(t);
+                    }
+                }
+            });
         } catch (Throwable t) {
-            String m = t.getClass().getName();
-            if (t.getMessage() != null) {
-                m = m + ":" + t.getMessage();
-            }
-            lastError = "ui:" + m;
+            // 界面还没准备好(或已销毁),丢掉这条事件
         }
     }
 
-    private void dispatch0(int evt, Object data) {
+    /** UI 线程:先改会话状态,再通知界面 */
+    private void dispatch(int evt, Object data) {
         if (debugTrace.length() > 120) {
             debugTrace = "";
         }
         debugTrace = debugTrace + evt + ",";
-        if (evt == EVT_FL || evt == EVT_MSG || evt == EVT_PRES) {
-            markLoggedInIfNeeded();
-        }
-        if (evt == EVT_FL) {
-            friends.removeAllElements();
-            Vector fl = (Vector) data;
-            for (Enumeration e = fl.elements(); e.hasMoreElements();) {
-                friends.addElement(e.nextElement());
-            }
-        } else if (evt == EVT_FR) {
-            String from = (String) data;
-            if (!pendingRequests.contains(from)) {
-                pendingRequests.addElement(from);
-            }
-        } else if (evt == EVT_PRES) {
+
+        if (evt == EVT_LOGIN_OK) {
             Object[] o = (Object[]) data;
-            String n = (String) o[0];
-            int st = ((Integer) o[1]).intValue();
-            if (n.equals(user)) {
-                status = st;
-            } else {
-                Friend f = getFriend(n);
-                if (f != null) {
-                    f.status = st;
-                }
+            qq = ((Long) o[0]).longValue();
+            user = (String) o[1];
+            status = Presence.ONLINE;
+            saveSelfLater();
+        } else if (evt == EVT_FL) {
+            friends.removeAllElements();
+            Vector v = (Vector) data;
+            for (int i = 0; i < v.size(); i++) {
+                friends.addElement(v.elementAt(i));
             }
-        } else if (evt == EVT_LOGIN_OK) {
-            if (data instanceof Object[]) {
-                Object[] o = (Object[]) data;
-                user = (String) o[0];
-                qq = ((Long) o[1]).longValue();
-            } else {
-                user = (String) data;
-                qq = 0;
+            saveFriendsLater();
+        } else if (evt == EVT_GL) {
+            groups.removeAllElements();
+            Vector v = (Vector) data;
+            for (int i = 0; i < v.size(); i++) {
+                groups.addElement(v.elementAt(i));
             }
-            pendingUser = null;
-            status = Protocol.ST_ONLINE;
-        } else if (evt == EVT_BYE) {
-            String reason = data == null ? "" : String.valueOf(data);
-            markAllPendingFailed();   // 发送中的气泡全部标失败,别让用户以为发出去了
-            close();
-            // 显式登出才清空会话;网络断线保留聊天记录,重连后历史还在
-            if (reason.indexOf("退出") >= 0) {
-                reset();
-            } else {
-                resetKeepChats();
-            }
+            saveGroupsLater();
+        } else if (evt == EVT_CAPABILITY_CATS) {
+            applyCategories((Hashtable) data);
+        } else if (evt == EVT_CAPABILITY) {
+            capabilityNote = (String) data;
+        } else if (evt == EVT_STATUS) {
+            status = ((Integer) data).intValue();
         } else if (evt == EVT_MSG) {
-            Object[] m = (Object[]) data;
-            String from = (String) m[0];
-            String text = (String) m[2];
-            long time = m[3] == null ? 0L : ((Long) m[3]).longValue();
-            String id = (String) m[4];
-            ChatScreen c = getChat(from);
-            c.addMessageEx(from, text, true, time, id);
+            Object[] o = (Object[]) data;
+            String key = (String) o[0];
+            Message m = (Message) o[1];
+            ChatScreen c = getChat(key);
+            c.addMessage(m);
+            if (!m.me && midlet.getUI().getCurrent() != c) {
+                addUnread(key);
+            }
         } else if (evt == EVT_RECALL) {
             String[] o = (String[]) data;
             getChat(o[0]).markRecalled(o[1]);
         } else if (evt == EVT_POKE) {
             String[] o = (String[]) data;
-            getChat(o[0]).addSystemLine(o[1] + " 戳了戳你");
+            getChat(o[0]).addSystemLine(o[1]);
+        } else if (evt == EVT_HISTORY) {
+            Object[] o = (Object[]) data;
+            getChat((String) o[0]).prependHistory((Vector) o[1]);
+        } else if (evt == EVT_SEND_OK) {
+            String[] o = (String[]) data;
+            if (o[0] != null && o[0].length() > 0) {
+                markSentEverywhere(o[0], o[1]);
+            }
         } else if (evt == EVT_SEND_FAIL) {
             String[] o = (String[]) data;
-            for (Enumeration e = chats.elements(); e.hasMoreElements();) {
-                ((ChatScreen) e.nextElement()).markSendFailed(o[0], o[1]);
+            if (o[0] != null && o[0].length() > 0) {
+                markFailedEverywhere(o[0], o[1]);
+            } else {
+                uiAlert(o[1]);
             }
+        } else if (evt == EVT_BYE) {
+            String reason = data == null ? "" : String.valueOf(data);
+            markAllPendingFailed();
+            status = Presence.OFFLINE;
+            // 自动重连由 OneBotWs 负责,这里只清联系人,聊天记录保留
+            resetKeepChats();
+            postEvent(EVT_SYS, "连接断开: " + reason);
         }
         midlet.getUI().dispatchEvent(evt, data);
     }
 
-    // ---------------- 小工具 ----------------
-
-    private static int parseInt(String s) {
-        try {
-            return Integer.parseInt(s.trim());
-        } catch (Exception e) {
-            return 0;
-        }
-    }
-
-    private static long parseLong(String s) {
-        try {
-            return Long.parseLong(s.trim());
-        } catch (Exception e) {
-            return 0L;
-        }
-    }
-
-    private static String[] splitSemi(String s) {
-        Vector v = new Vector();
-        int start = 0;
-        for (int i = 0; i < s.length(); i++) {
-            if (s.charAt(i) == ';') {
-                v.addElement(s.substring(start, i));
-                start = i + 1;
+    private void applyCategories(Hashtable catOf) {
+        for (int i = 0; i < friends.size(); i++) {
+            Friend f = (Friend) friends.elementAt(i);
+            Object c = catOf.get(new Long(f.id));
+            if (c != null) {
+                f.category = (String) c;
             }
         }
-        v.addElement(s.substring(start));
-        String[] r = new String[v.size()];
-        for (int i = 0; i < r.length; i++) {
-            r[i] = (String) v.elementAt(i);
+        saveFriendsLater();
+    }
+
+    private void markSentEverywhere(String localId, String messageId) {
+        for (Enumeration e = chats.elements(); e.hasMoreElements();) {
+            ((ChatScreen) e.nextElement()).markSent(localId, messageId);
         }
-        return r;
+    }
+
+    private void markFailedEverywhere(String localId, String why) {
+        for (Enumeration e = chats.elements(); e.hasMoreElements();) {
+            ((ChatScreen) e.nextElement()).markSendFailed(localId, why);
+        }
+    }
+
+    // ---------------- 落盘(放后台线程,别卡 UI) ----------------
+
+    private void saveSelfLater() {
+        final long id = qq;
+        final String nick = user;
+        spawnWriter(new Runnable() {
+            public void run() {
+                Rms.saveSelf(id, nick);
+            }
+        });
+    }
+
+    private void saveFriendsLater() {
+        final Vector copy = new Vector();
+        for (int i = 0; i < friends.size(); i++) {
+            copy.addElement(friends.elementAt(i));
+        }
+        spawnWriter(new Runnable() {
+            public void run() {
+                Rms.saveFriends(copy);
+            }
+        });
+    }
+
+    private void saveGroupsLater() {
+        final Vector copy = new Vector();
+        for (int i = 0; i < groups.size(); i++) {
+            copy.addElement(groups.elementAt(i));
+        }
+        spawnWriter(new Runnable() {
+            public void run() {
+                Rms.saveGroups(copy);
+            }
+        });
+    }
+
+    private void spawnWriter(final Runnable job) {
+        try {
+            new Thread(job).start();
+        } catch (Throwable t) {
+            try {
+                job.run();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    // ---------------- 演示模式 ----------------
+
+    /**
+     * 离线演示数据:不连协议端也能把界面走一遍。
+     * 由 MANIFEST 的 J2QQ-Demo: true 触发。
+     */
+    public void seedDemo() {
+        demoMode = true;
+        user = "演示账号";
+        qq = 100000001L;
+        status = Presence.ONLINE;
+
+        Friend f1 = new Friend(200000001L, Friend.KIND_PRIVATE, "小明");
+        f1.unread = 3;
+        Friend f2 = new Friend(200000002L, Friend.KIND_PRIVATE, "小红");
+        Friend f3 = new Friend(200000003L, Friend.KIND_PRIVATE, "阿强");
+        Group g1 = new Group(300000001L, "技术交流群", 12);
+        friends.addElement(f1);
+        friends.addElement(f2);
+        friends.addElement(f3);
+        groups.addElement(g1);
+
+        long t = System.currentTimeMillis() / 1000;
+        ChatScreen c1 = getChat(f1.key());
+        Message m1 = new Message("你好!这是 J2QQ 的离线演示模式", false);
+        m1.time = t - 600;
+        m1.sender = "小明";
+        c1.addMessage(m1);
+        Message m2 = new Message("不连协议端,所有界面都可以随便点", true);
+        m2.time = t - 540;
+        c1.addMessage(m2);
+        Message m3 = new Message("气泡、时间戳、表情面板、撤回都在这里", false);
+        m3.time = t - 480;
+        m3.sender = "小明";
+        c1.addMessage(m3);
+        c1.addSystemLine("小明 戳了戳你");
+
+        ChatScreen cg = getChat(g1.toFriend().key());
+        Message gm = new Message("欢迎加入本群!", false);
+        gm.time = t - 900;
+        gm.sender = "群主";
+        gm.senderId = 200000009L;
+        cg.addMessage(gm);
     }
 }

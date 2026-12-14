@@ -69,6 +69,19 @@ public class UIManager extends Canvas {
         repaint();
     }
 
+    /** 清空界面栈并以 s 作为新的根(登录/登出切换用) */
+    public void reset(Screen s) {
+        while (stack.size() > 0) {
+            ((Screen) stack.lastElement()).onHide();
+            stack.removeElementAt(stack.size() - 1);
+        }
+        current = s;
+        s.init(this);
+        stack.addElement(s);
+        s.onShow();
+        repaint();
+    }
+
     public void popToRoot() {
         while (stack.size() > 1) {
             ((Screen) stack.lastElement()).onHide();
@@ -105,9 +118,10 @@ public class UIManager extends Canvas {
     /** 会话事件:先通知所有聊天窗口,再通知当前界面 */
     public void dispatchEvent(int evt, Object data) {
         if (evt == Session.EVT_BYE) {
-            // 断线:提示并回到登录界面
-            alert(data == null ? "连接已断开" : (String) data);
-            popToRoot();
+            // 断线:只提示,不弹栈。OneBotWs 会自动重连,把用户踢回登录页
+            // 反而会让他以为要重新配置。
+            alert("连接断开\n" + (data == null ? "" : String.valueOf(data))
+                    + "\n正在自动重连…");
             repaint();
             return;
         }

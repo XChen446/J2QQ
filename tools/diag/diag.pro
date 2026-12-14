@@ -1,0 +1,10 @@
+-injars classes
+-outjars verified
+-libraryjars ../stubs
+-dontshrink
+-dontoptimize
+-dontobfuscate
+-dontnote
+-dontwarn
+-microedition
+-target 1.5

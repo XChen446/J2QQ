@@ -1,0 +1,30 @@
+# ---- 构建输出 ----
+bin/
+out/
+*.class
+*.jar
+*.jad
+
+# 例外:ProGuard 是本仓库的可选混淆工具链,保留其 jar
+!tools/proguard/lib/*.jar
+
+# ---- 本机归档 ----
+# 旧私服/桥/部署脚本与历史产物。含历史凭据、内网地址与旧的签名材料,
+# 体积也远大于活代码。保留在磁盘上供查阅,但不进版本库。
+legacy/
+
+# ---- 密钥材料:任何情况都不入库 ----
+*.p12
+*.jks
+*.keystore
+*.pfx
+*.pem
+*.key
+*.crt
+
+# ---- 本机杂项 ----
+*.log
+.DS_Store
+Thumbs.db
+*.tmp
+.~lock.*

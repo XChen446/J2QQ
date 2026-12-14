@@ -1,0 +1,9 @@
+Manifest-Version: 1.0
+MIDlet-1: J2QQ, /icon.png, com.qq.client.QQMidlet
+MIDlet-Vendor: J2ME-Demo
+MicroEdition-Configuration: CLDC-1.1
+MIDlet-Name: J2QQ
+MIDlet-Version: 1.3.2
+Created-By: 1.8.0_504 (Temurin)
+MicroEdition-Profile: MIDP-2.0
+

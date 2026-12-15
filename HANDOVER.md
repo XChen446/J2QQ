@@ -86,7 +86,7 @@ MIDlet-Permissions: javax.microedition.io.Connector.socket,\
 
 | 项 | 决定 | 为什么 |
 |---|---|---|
-| 传输 | **WS over `SocketConnection`** | 老代码本来就裸 socket，加一层 WS 增量最小 |
+| 传输 | **WS + HTTP 分工**：WS 负责事件与发送，`onebot/HttpApi` 负责读取类低频动作 | WS 一条流里响应/事件混在一起，大列表会堵发送；HTTP 一问一答，响应天然对应请求 |
 | TLS | **自带 TLS 1.0–1.3 实现**（`tls/` 包）：ECDHE RSA/ECDSA + AES-CBC/GCM + SNI + 会话恢复 + 0-RTT | J2ME 无系统 TLS；Cloudflare 只接 ECDHE；实测连通过 CF 边缘 |
 | 证书校验 | **不校验证书链**（可选 SHA-256 指纹 pin） | J2ME 没有根证书库 |
 | `Sec-WebSocket-Accept` | **不校验** | 那个头是客户端验服务器的，忽略即可，省掉 SHA-1 实现 |
@@ -94,8 +94,9 @@ MIDlet-Permissions: javax.microedition.io.Connector.socket,\
 | 帧编解码 | 独立成 `net/WsFrame`（纯 java.io） | 帧错一个字节，报错会离原因很远；独立才能离线自测 |
 | JSON | 自写流式解析 | CLDC 无泛型无反射 |
 | 大响应 | **`data` 交给 Sink 边读边丢，不进 byte[]** | `get_friend_list` 没分页，几百好友就是几百 KB |
-| 请求并发 | **串行队列，同一时刻只有一条在飞** | JSON 没"先读类型再读内容"的便宜路；遇到 `data` 时 `echo` 还没读到，只能靠"当前请求唯一"来定 Sink |
-| 响应超时 | 看门狗 20s 判失败并放行队列 | 串行队列最怕某条响应永远不来 |
+| WS 请求并发 | **WS 上仍然串行队列，同一时刻只有一条在飞**；读取类动作走 HTTP，独立请求 | WS 的 JSON 没"先读类型再读内容"的便宜路；HTTP 不需要 echo，重试也独立 |
+| 响应超时 | WS 看门狗 20s；HTTP 独立 20s 看门狗 + 只读失败重试一次 | 任何一条永远不回来都不能把界面卡死 |
+| HTTP 端点 | **从 `ws/wss` 地址推导**（同 host:port + 路径前缀），不支持单独端口 | 协议端默认同一监听器同时开 HTTP/WS，少一个配置项 |
 | **扩展接口** | **当前提条件，不做兜底** | `get_friends_with_category` / `get_*_msg_history` 不在标准里，但主流协议端都有；不做降级分支，README 声明 |
 | **消息持久化** | **不做** | 服务端为唯一真相。本地留一份就会出现撤回不同步、双份去重问题。只存好友/群/自身 |
 | 历史 | 进会话拉最近 20 条 | 不补断线期间的消息是 OneBot 特性，历史接口是唯一补法 |
@@ -122,7 +123,8 @@ MIDlet-Permissions: javax.microedition.io.Connector.socket,\
 1. 上报格式必须是 `array`；
 2. 「上报自身消息」必须打开；
 3. WS 可达（独立 `websocketServers` 或 `httpServers.enableWebsocket`）；
-4. `ws://` 或 `wss://`（客户端自带 TLS，见 §8.1）。
+4. `ws://` 或 `wss://`（客户端自带 TLS，见 §8.1）；
+5. HTTP API 与 WS 在同一 host:port[/path]（读取类动作走 HTTP，见 §8.2）。
 
 ---
 
@@ -136,7 +138,7 @@ j2qq/
 │  ├─ Settings.java      上游地址与 token
 │  ├─ model/             Friend / Group / Message / Presence
 │  ├─ net/               OneBotWs(连接) WsFrame(帧) Json Base64 ImageLoader FileUtil Sender
-│  ├─ onebot/            Api(动作+echo) EventParser(事件归一) Segment(消息段)
+│  ├─ onebot/            Api(WS 发送+echo) HttpApi(HTTP 读取) EventParser(事件归一) Segment(消息段)
 │  ├─ store/Rms.java     好友/群/自身 持久化
 │  └─ ui/                UI Screen Widget Field Button ... + screens/ 7 个界面
 ├─ res/ test/ docs/ tools/
@@ -211,6 +213,9 @@ j2qq/
     客户端 Finished 的哈希覆盖服务端 Finished。
 24. **0-RTT 的 EndOfEarlyData 仍用 0-RTT 密钥加密**（RFC 8446 §4.5），发完才切回握手密钥
     发 Finished；`client_early_traffic_secret` 用完整 ClientHello（含 binder）的 transcript hash。
+25. **HTTP 响应必须按 Content-Length / chunked 严格分帧**：keep-alive 连接上少读一个字节，
+    下一条响应就会错位。`HttpApi.exchange` 解析完 JSON 后会把剩余 body drain 掉；
+    另外 HTTP 的 `data` 仍交给同一个 Sink 流式消费，不整棵进堆。
 
 ---
 
@@ -228,6 +233,7 @@ j2qq/
 | 7 | 删死界面 + 补权限 | jar 无 javax、jad 三条权限 |
 | 8 | **真机等价验证** | KEmulator + NapCat 实测通过（§8） |
 | 9 | TLS 客户端 | 1.0–1.3 + GCM/ECDHE_ECDSA + 会话恢复 + 0-RTT，TLS 自测 28 项（§8.1） |
+| 10 | `onebot/HttpApi` | HTTP 读取 20 项离线断言；KEmulator 实测 HTTP+WS 双连接（§8.2） |
 
 ### 剩下 / 可选
 | # | 任务 | 说明 |
@@ -242,7 +248,7 @@ j2qq/
 ## 8. 怎么验证
 
 ```bat
-check.bat     :: 语法 + 201 项断言（0-RTT 用例需要本机 openssl,没有则 SKIP）,应当几秒内退出 0
+check.bat     :: 语法 + 221 项断言（0-RTT 用例需要本机 openssl,没有则 SKIP）,应当几秒内退出 0
 build.bat     :: 产物 bin\J2QQ.jar + bin\J2QQ.jad（已含 ClassFixer）
 ```
 
@@ -312,11 +318,28 @@ src/com/qq/client/tls/
 不支持客户端证书、ALPN / HTTP/2。
 
 **Cloudflare 实测注意**：命名隧道的主机名受所在 zone 的安全策略约束。开了托管质询
-（Bot Fight Mode / Under Attack）时，请求必须带 `User-Agent`；`OneBotWs` 发
-`J2QQ/2.0 (J2ME; CLDC-1.1)`，能通过并拿到 101；不带 UA 的请求（如裸 curl）会被
+（Bot Fight Mode / Under Attack）时，请求必须带 `User-Agent`；`OneBotWs` / `HttpApi` 都发
+`J2QQ/2.0 (J2ME; CLDC-1.1)`，WS 能拿到 101、HTTP 能拿到 200；不带 UA 的请求（如裸 curl）会被
 403 challenge 挡在边缘，到不了 cloudflared。本机到 Cloudflare 边缘的直连被阻断
 （openssl 报 errno 113、Java 连接被 reset），端到端实测是经本地 7890 代理 + 临时
 hosts 覆盖完成，产品代码不依赖这一套。
+
+## 8.2 HTTP + WS 分工
+
+```
+src/com/qq/client/onebot/HttpApi.java    HTTP/1.1 客户端(keep-alive、chunked、Bearer、20s 超时)
+```
+
+- WS（`OneBotWs` + `Api`）：事件推送 + 发送/撤回；仍然串行队列，但不再被列表类请求堵住
+- HTTP（`HttpApi`）：`get_login_info` / `get_status` / `get_version_info` /
+  `get_friend_list` / `get_group_list` / `get_friends_with_category` /
+  `get_group_info` / `get_stranger_info` / `get_group_msg_history` /
+  `get_friend_msg_history`
+- 端点从上游地址推导（同 host:port，路径前缀沿用）；HTTP 与 WS 各一条连接，HTTP 用 keep-alive
+- 验证：`check.bat` 的 `HttpApiSelfTest` 20 项 —— 请求格式、定长/chunked、大数组流式、
+  retcode/HTTP 错误、keep-alive、路径前缀；KEmulator + Cloudflare 命名隧道实测：
+  启动后同时存在 HTTP/WS 两条 ESTABLISHED，HTTP 侧拉到 34 群/23 好友，WS 侧继续收事件
+- **不做 SSE**：事件已经有 WS；真要纯 HTTP 再另说。
 
 ---
 

@@ -15,6 +15,7 @@ import com.qq.client.net.Json;
 import com.qq.client.net.OneBotWs;
 import com.qq.client.onebot.Api;
 import com.qq.client.onebot.EventParser;
+import com.qq.client.onebot.HttpApi;
 import com.qq.client.onebot.Segment;
 import com.qq.client.store.Rms;
 import com.qq.client.ui.screens.ChatScreen;
@@ -28,9 +29,11 @@ import com.qq.client.ui.screens.ChatScreen;
  * UI 看到的事件号基本没变,但背后的语义从"某条行命令"变成了"某个 OneBot 事件"。
  *
  * 线程模型:
- *   - WS 线程:读帧、解析 JSON、把大列表转成 model 对象(只在局部 Vector 里)
+ *   - WS 线程:读帧、解析事件
+ *   - HTTP 线程(HttpApi):低频读取(登录信息/列表/资料/历史),
+ *     大列表在回调里转成 model 对象(只在局部 Vector 里)
  *   - UI 线程:所有对 friends/groups/chats 的改动、所有界面回调
- * 两者之间只通过 postEvent(display.callSerially) 交接,不共享可变集合。
+ * 线程之间只通过 postEvent(display.callSerially) 交接,不共享可变集合。
  */
 public class Session implements OneBotWs.Listener {
 
@@ -80,6 +83,8 @@ public class Session implements OneBotWs.Listener {
 
     private OneBotWs ws;
     private Api api;
+    /** 低频读取走 HTTP;事件和发送仍走 WS */
+    private HttpApi http;
     private volatile boolean connecting;
 
     /** 协议端返回的 self_id(我的 QQ 号) */
@@ -126,8 +131,18 @@ public class Session implements OneBotWs.Listener {
     public void connect(String url, String token) {
         disconnect();
         try {
+            http = HttpApi.fromUpstream(url, token);
+        } catch (Throwable t) {
+            postEvent(EVT_LOGIN_FAIL, OneBotWs.describe(t));
+            return;
+        }
+        try {
             ws = OneBotWs.fromUrl(url, token, this);
         } catch (Throwable t) {
+            if (http != null) {
+                http.stop();
+                http = null;
+            }
             postEvent(EVT_LOGIN_FAIL, OneBotWs.describe(t));
             return;
         }
@@ -148,6 +163,10 @@ public class Session implements OneBotWs.Listener {
         if (api != null) {
             api.stop();
             api = null;
+        }
+        if (http != null) {
+            http.stop();
+            http = null;
         }
         status = Presence.OFFLINE;
     }
@@ -173,7 +192,7 @@ public class Session implements OneBotWs.Listener {
     public void onOpen() {
         connecting = false;
         postEvent(EVT_OPEN, null);
-        Api a = api;
+        HttpApi a = http;
         if (a == null) {
             return;
         }
@@ -249,7 +268,7 @@ public class Session implements OneBotWs.Listener {
     // ---------------- 拉取数据 ----------------
 
     public void requestFriends() {
-        Api a = api;
+        HttpApi a = http;
         if (a == null) {
             return;
         }
@@ -292,7 +311,7 @@ public class Session implements OneBotWs.Listener {
     }
 
     public void requestGroups() {
-        Api a = api;
+        HttpApi a = http;
         if (a == null) {
             return;
         }
@@ -334,7 +353,7 @@ public class Session implements OneBotWs.Listener {
      * 拿不到就只是没有分组名 —— 不做兜底、不降级提示。
      */
     private void probeCategory() {
-        Api a = api;
+        HttpApi a = http;
         if (a == null) {
             return;
         }
@@ -379,7 +398,7 @@ public class Session implements OneBotWs.Listener {
     }
 
     private void requestStatus() {
-        Api a = api;
+        HttpApi a = http;
         if (a == null) {
             return;
         }
@@ -397,7 +416,7 @@ public class Session implements OneBotWs.Listener {
     }
 
     private void requestVersion() {
-        Api a = api;
+        HttpApi a = http;
         if (a == null) {
             return;
         }
@@ -607,7 +626,7 @@ public class Session implements OneBotWs.Listener {
 
     /** 请求资料(好友或群) */
     public void requestProfile(String key) {
-        Api a = api;
+        HttpApi a = http;
         if (a == null) {
             return;
         }
@@ -637,7 +656,7 @@ public class Session implements OneBotWs.Listener {
      * 协议端不支持时静默失败,聊天页只显示新消息 —— 不装作有历史)。
      */
     public void requestHistory(final String key, int count) {
-        Api a = api;
+        HttpApi a = http;
         if (a == null) {
             return;
         }

@@ -21,6 +21,7 @@
 | 打开 **「上报自身消息」** | 否则你在电脑 QQ 上发的消息不会推给手机，只能看到手机自己发的 |
 | 协议端要有可达的 **`ws://` 或 `wss://`** 端口 | 可以是独立的 `websocketServers`，也可以在 `httpServers` 上打开 `enableWebsocket` 复用端口 |
 | `wss://` 可用 | 客户端**自带 TLS 1.0–1.3**（ECDHE RSA/ECDSA，AES-CBC/GCM，带 SNI，支持会话恢复与 0-RTT）。Cloudflare Tunnel 这类只暴露 https/wss 的入口也能连 |
+| **HTTP API 与 WS 在同一 host:port（及路径前缀）** | 读取类动作走 HTTP（登录信息/列表/资料/历史），发送与事件走 WS；协议端默认在同一个监听器上同时开 HTTP 和 WS |
 
 ### 三个扩展接口
 
@@ -42,7 +43,7 @@
 需要 JDK（8 以上均可，本仓库在 JDK 25 上验证）。
 
 ```bat
-check.bat     :: 语法检查 + 全部离线自测（201 项断言；0-RTT 用例需要本机 openssl，没有则 SKIP）
+check.bat     :: 语法检查 + 全部离线自测（221 项断言；0-RTT 用例需要本机 openssl，没有则 SKIP）
 build.bat     :: 编译 + 打包 + 校验 + 生成 jad
 ```
 
@@ -102,8 +103,26 @@ src/com/qq/client/tls/
 不支持客户端证书、ALPN / HTTP/2。
 
 > 走 Cloudflare 命名隧道时，如果该主机名所在 zone 开了托管质询（Bot Fight Mode / Under Attack 等），
-> 请求必须带 `User-Agent`；`OneBotWs` 固定发 `J2QQ/2.0 (J2ME; CLDC-1.1)`，所以 WS Upgrade 能过。
-> 裸 curl（UA 是 `curl/x`）会被 403 challenge，换成浏览器 UA 即 200。
+> 请求必须带 `User-Agent`；`OneBotWs` 和 `HttpApi` 都固定发 `J2QQ/2.0 (J2ME; CLDC-1.1)`，
+> 所以 WS Upgrade 和 HTTP API 都能过。裸 curl（UA 是 `curl/x`）会被 403 challenge，换成浏览器 UA 即 200。
+
+---
+
+## 2.2 传输分工：HTTP + WS
+
+OneBot 的端口同时提供 HTTP API 与 WS，客户端按动作性质拆分：
+
+| 通道 | 用在哪 | 为什么 |
+|---|---|---|
+| **WS** | 事件推送（`message` / `notice` / `meta_event` / 心跳）、`send_private_msg` / `send_group_msg` / `delete_msg` | 高频、低延迟；事件和发送共用一条长连接 |
+| **HTTP POST** | `get_login_info`、`get_status`、`get_version_info`、好友/群列表、分组、群资料、陌生人资料、群/私聊历史 | 低频一问一答，响应天然对应请求；大列表不再堵 WS 的发送队列 |
+
+- HTTP 端点从 WS 地址推导：`ws://host:3001/onebot` → `http://host:3001/onebot/<action>`；
+  `wss://` → `https://`；端口沿用，缺省 80/443。**HTTP API 必须和 WS 在同一个 host:port（及路径前缀）**。
+- HTTP/1.1 keep-alive、单连接串行（低频足够）、Bearer token、`User-Agent: J2QQ/2.0 (J2ME; CLDC-1.1)`；
+  支持 Content-Length / chunked；`data` 仍用 `Sink` 流式消费。
+- 20s 超时看门狗；只读请求失败自动重试一次（幂等）。
+- 实现：`src/com/qq/client/onebot/HttpApi.java`；`Session` 里读取类动作走它，发送/撤回仍走 `Api`(WS)。
 
 ---
 

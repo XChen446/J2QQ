@@ -1,0 +1,335 @@
+import com.qq.client.net.Json;
+import com.qq.client.onebot.Api;
+import com.qq.client.onebot.HttpApi;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.util.Hashtable;
+
+/**
+ * HttpApi 的纯 HTTP 自测:请求格式、定长/chunked 响应、大数组流式消费、
+ * retcode/HTTP 错误、keep-alive 与 basePath。
+ * TLS 由 TlsSelfTest 覆盖,这里只喂裸流。
+ */
+public class HttpApiSelfTest {
+
+    private static int passed = 0;
+    private static int failed = 0;
+
+    public static void main(String[] args) throws Exception {
+        testRequestAndResponse();
+        testChunkedStreaming();
+        testErrors();
+        testKeepAliveAndBasePath();
+
+        System.out.println();
+        System.out.println("passed=" + passed + " failed=" + failed);
+        System.exit(failed > 0 ? 1 : 0);
+    }
+
+    // ---------------- 用例 ----------------
+
+    private static void testRequestAndResponse() throws Exception {
+        System.out.println("[1] 请求格式 + 定长响应");
+        final ServerSocket ss = new ServerSocket(0);
+        final String[] reqLine = new String[1];
+        final Hashtable[] req = new Hashtable[1];
+        Thread server = new Thread(new Runnable() {
+            public void run() {
+                try (Socket s = ss.accept()) {
+                    req[0] = readRequest(s.getInputStream());
+                    reqLine[0] = (String) req[0].get("request");
+                    byte[] body = "{\"status\":\"ok\",\"retcode\":0,\"data\":{\"user_id\":123,\"nickname\":\"n\"}}".getBytes("UTF-8");
+                    writeFixed(s.getOutputStream(), 200, body);
+                } catch (Throwable t) {
+                    t.printStackTrace();
+                }
+            }
+        });
+        server.start();
+        Socket sock = new Socket("127.0.0.1", ss.getLocalPort());
+        final Object[] data = new Object[1];
+        final boolean[] ok = new boolean[1];
+        final String[] msg = new String[1];
+        boolean keep = HttpApi.exchange(sock.getInputStream(), sock.getOutputStream(),
+                "localhost", ss.getLocalPort(), "", "get_login_info", "{}", "tok-1",
+                new Api.Sink() {
+                    public void consume(Json.Reader r) throws IOException {
+                        data[0] = r.parseValue();
+                    }
+
+                    public void done(boolean good, String why) {
+                        ok[0] = good;
+                        msg[0] = why;
+                    }
+                });
+        sock.close();
+        ss.close();
+        server.join(2000);
+
+        check("请求行是 POST /get_login_info", "POST /get_login_info HTTP/1.1".equals(reqLine[0]));
+        check("Authorization 头", "Bearer tok-1".equals(req[0].get("authorization")));
+        check("User-Agent 头", ((String) req[0].get("user-agent")).startsWith("J2QQ/2.0"));
+        check("Content-Type 头", "application/json".equals(req[0].get("content-type")));
+        check("请求体是参数对象", "{}".equals(req[0].get("body")));
+        check("Content-Length 正确", "2".equals(req[0].get("content-length")));
+        check("keep-alive = true", keep);
+        check("done(ok)", ok[0] && msg[0].length() == 0);
+        check("data.user_id = 123", Json.lng(data[0], "user_id") == 123);
+    }
+
+    private static void testChunkedStreaming() throws Exception {
+        System.out.println("[2] chunked 大数组流式消费");
+        final ServerSocket ss = new ServerSocket(0);
+        final StringBuffer json = new StringBuffer();
+        json.append("{\"status\":\"ok\",\"retcode\":0,\"data\":[");
+        for (int i = 0; i < 500; i++) {
+            if (i > 0) {
+                json.append(',');
+            }
+            json.append("{\"user_id\":").append(1000 + i).append(",\"nickname\":\"u").append(i).append("\"}");
+        }
+        json.append("]}");
+        Thread server = new Thread(new Runnable() {
+            public void run() {
+                try (Socket s = ss.accept()) {
+                    readRequest(s.getInputStream());
+                    writeChunked(s.getOutputStream(), json.toString(), 37);
+                } catch (Throwable t) {
+                    t.printStackTrace();
+                }
+            }
+        });
+        server.start();
+        Socket sock = new Socket("127.0.0.1", ss.getLocalPort());
+        final int[] count = new int[1];
+        final boolean[] ok = new boolean[1];
+        boolean keep = HttpApi.exchange(sock.getInputStream(), sock.getOutputStream(),
+                "localhost", ss.getLocalPort(), "", "get_friend_list", "{}", "",
+                new Api.Sink() {
+                    public void consume(Json.Reader r) throws IOException {
+                        r.streamArray(new Json.ArrayVisitor() {
+                            public void onElement(Object v) throws IOException {
+                                if (Json.lng(v, "user_id") != 0) {
+                                    count[0]++;
+                                }
+                            }
+                        });
+                    }
+
+                    public void done(boolean good, String why) {
+                        ok[0] = good;
+                    }
+                });
+        sock.close();
+        ss.close();
+        server.join(2000);
+        check("流式元素 = 500", count[0] == 500);
+        check("chunked 解析完成", ok[0]);
+        check("chunked 可复用连接", keep);
+    }
+
+    private static void testErrors() throws Exception {
+        System.out.println("[3] retcode 失败 / HTTP 错误");
+        final ServerSocket ss = new ServerSocket(0);
+        Thread server = new Thread(new Runnable() {
+            public void run() {
+                try (Socket s = ss.accept()) {
+                    readRequest(s.getInputStream());
+                    byte[] body = "{\"status\":\"failed\",\"retcode\":100,\"msg\":\"nope\"}".getBytes("UTF-8");
+                    writeFixed(s.getOutputStream(), 200, body);
+                } catch (Throwable t) {
+                    t.printStackTrace();
+                }
+            }
+        });
+        server.start();
+        Socket sock = new Socket("127.0.0.1", ss.getLocalPort());
+        final boolean[] ok = new boolean[1];
+        final String[] msg = new String[1];
+        HttpApi.exchange(sock.getInputStream(), sock.getOutputStream(),
+                "localhost", ss.getLocalPort(), "", "get_status", "{}", "",
+                new Api.Sink() {
+                    public void consume(Json.Reader r) throws IOException {
+                        r.parseValue();
+                    }
+
+                    public void done(boolean good, String why) {
+                        ok[0] = good;
+                        msg[0] = why;
+                    }
+                });
+        sock.close();
+        ss.close();
+        server.join(2000);
+        check("retcode!=0 -> done(false)", !ok[0]);
+        check("错误信息保留 msg", "nope".equals(msg[0]));
+
+        final ServerSocket ss2 = new ServerSocket(0);
+        Thread server2 = new Thread(new Runnable() {
+            public void run() {
+                try (Socket s = ss2.accept()) {
+                    readRequest(s.getInputStream());
+                    writeFixed(s.getOutputStream(), 401, "denied".getBytes("UTF-8"));
+                } catch (Throwable t) {
+                    t.printStackTrace();
+                }
+            }
+        });
+        server2.start();
+        Socket sock2 = new Socket("127.0.0.1", ss2.getLocalPort());
+        final boolean[] ok2 = new boolean[1];
+        final String[] msg2 = new String[1];
+        boolean keep = HttpApi.exchange(sock2.getInputStream(), sock2.getOutputStream(),
+                "localhost", ss2.getLocalPort(), "", "get_status", "{}", "",
+                new Api.Sink() {
+                    public void consume(Json.Reader r) throws IOException {
+                        r.parseValue();
+                    }
+
+                    public void done(boolean good, String why) {
+                        ok2[0] = good;
+                        msg2[0] = why;
+                    }
+                });
+        sock2.close();
+        ss2.close();
+        server2.join(2000);
+        check("HTTP 401 -> done(false)", !ok2[0]);
+        check("401 原因带状态码", msg2[0].indexOf("401") >= 0);
+        check("401 不复用连接", !keep);
+    }
+
+    private static void testKeepAliveAndBasePath() throws Exception {
+        System.out.println("[4] keep-alive + 路径前缀");
+        final ServerSocket ss = new ServerSocket(0);
+        final String[] lines = new String[2];
+        Thread server = new Thread(new Runnable() {
+            public void run() {
+                try (Socket s = ss.accept()) {
+                    lines[0] = (String) readRequest(s.getInputStream()).get("request");
+                    byte[] body = "{\"status\":\"ok\",\"retcode\":0,\"data\":{}}".getBytes("UTF-8");
+                    writeFixed(s.getOutputStream(), 200, body);
+                    lines[1] = (String) readRequest(s.getInputStream()).get("request");
+                    writeFixed(s.getOutputStream(), 200, body);
+                } catch (Throwable t) {
+                    t.printStackTrace();
+                }
+            }
+        });
+        server.start();
+        Socket sock = new Socket("127.0.0.1", ss.getLocalPort());
+        Api.Sink sink = new Api.Sink() {
+            public void consume(Json.Reader r) throws IOException {
+                r.parseValue();
+            }
+
+            public void done(boolean good, String why) {
+            }
+        };
+        boolean k1 = HttpApi.exchange(sock.getInputStream(), sock.getOutputStream(),
+                "localhost", ss.getLocalPort(), "/onebot", "get_status", "{}", "", sink);
+        boolean k2 = HttpApi.exchange(sock.getInputStream(), sock.getOutputStream(),
+                "localhost", ss.getLocalPort(), "/onebot", "get_status", "{}", "", sink);
+        sock.close();
+        ss.close();
+        server.join(2000);
+        check("第一次请求走 /onebot", "POST /onebot/get_status HTTP/1.1".equals(lines[0]));
+        check("第二次复用同一连接", "POST /onebot/get_status HTTP/1.1".equals(lines[1]));
+        check("两次都 keep-alive", k1 && k2);
+    }
+
+    // ---------------- 假服务器 ----------------
+
+    private static Hashtable readRequest(InputStream in) throws IOException {
+        Hashtable h = new Hashtable();
+        String line = readLine(in);
+        h.put("request", line == null ? "" : line);
+        int len = 0;
+        while (true) {
+            line = readLine(in);
+            if (line == null || line.length() == 0) {
+                break;
+            }
+            int c = line.indexOf(':');
+            if (c > 0) {
+                String k = line.substring(0, c).trim().toLowerCase();
+                String v = line.substring(c + 1).trim();
+                h.put(k, v);
+                if ("content-length".equals(k)) {
+                    len = Integer.parseInt(v);
+                }
+            }
+        }
+        byte[] b = new byte[len];
+        int off = 0;
+        while (off < len) {
+            int n = in.read(b, off, len - off);
+            if (n < 0) {
+                break;
+            }
+            off += n;
+        }
+        h.put("body", new String(b, 0, off, "UTF-8"));
+        return h;
+    }
+
+    private static String readLine(InputStream in) throws IOException {
+        StringBuffer sb = new StringBuffer();
+        int c;
+        while ((c = in.read()) >= 0) {
+            if (c == '\n') {
+                int n = sb.length();
+                if (n > 0 && sb.charAt(n - 1) == '\r') {
+                    sb.setLength(n - 1);
+                }
+                return sb.toString();
+            }
+            sb.append((char) c);
+        }
+        return sb.length() == 0 ? null : sb.toString();
+    }
+
+    private static void writeFixed(OutputStream out, int code, byte[] body) throws IOException {
+        String head = "HTTP/1.1 " + code + " X\r\n"
+                + "Content-Type: application/json\r\n"
+                + "Content-Length: " + body.length + "\r\n"
+                + "Connection: keep-alive\r\n\r\n";
+        out.write(head.getBytes("UTF-8"));
+        out.write(body);
+        out.flush();
+    }
+
+    private static void writeChunked(OutputStream out, String json, int chunkSize) throws IOException {
+        out.write(("HTTP/1.1 200 OK\r\n"
+                + "Content-Type: application/json\r\n"
+                + "Transfer-Encoding: chunked\r\n"
+                + "Connection: keep-alive\r\n\r\n").getBytes("UTF-8"));
+        byte[] b = json.getBytes("UTF-8");
+        int off = 0;
+        while (off < b.length) {
+            int n = Math.min(chunkSize, b.length - off);
+            out.write(Integer.toHexString(n).getBytes("UTF-8"));
+            out.write("\r\n".getBytes("UTF-8"));
+            out.write(b, off, n);
+            out.write("\r\n".getBytes("UTF-8"));
+            off += n;
+        }
+        out.write("0\r\n\r\n".getBytes("UTF-8"));
+        out.flush();
+    }
+
+    private static void check(String name, boolean cond) {
+        if (cond) {
+            passed++;
+            System.out.println("  PASS  " + name);
+        } else {
+            failed++;
+            System.out.println("  FAIL  " + name);
+        }
+    }
+}

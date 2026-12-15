@@ -1,0 +1,794 @@
+package com.qq.client.onebot;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.Hashtable;
+import java.util.Vector;
+
+import javax.microedition.io.Connector;
+import javax.microedition.io.SocketConnection;
+
+import com.qq.client.net.Json;
+import com.qq.client.tls.TlsConnection;
+
+/**
+ * OneBot 11 的 HTTP API 传输:只负责"低频、一问一答"的读取类动作
+ * (get_login_info / 列表 / 资料 / 历史),WS 继续负责事件和发送。
+ *
+ * 为什么单独一条连接:
+ *   - WS 的一条流里响应和事件混在一起,所有请求只能串行(见 Api 的注释);
+ *     列表类请求一旦很大,后面的发送就得排队。HTTP 一问一答,响应天然对应请求,
+ *     大列表也不再占用 WS。
+ *   - HTTP/1.1 keep-alive + 自带 TLS,低频调用不需要每次重开 TLS 握手。
+ *
+ * 地址从 ws:// 或 wss:// 推导:
+ *   ws://host:3001/onebot  ->  http://host:3001/onebot/<action>
+ *   wss://host/            ->  https://host/<action>
+ * 请求体是动作参数对象,响应按 OneBot 11 的 {status,retcode,data} 解析;
+ * data 仍然交给 Sink 流式消费,不整棵进堆。
+ */
+public final class HttpApi {
+
+    private static final int TIMEOUT_MS = 20000;
+
+    private static final String USER_AGENT = "J2QQ/2.0 (J2ME; CLDC-1.1)";
+
+    /** 连接(明文或 TLS 包装后的流) */
+    private static final class Conn {
+
+        final SocketConnection sc;
+        final InputStream in;
+        final OutputStream out;
+
+        Conn(SocketConnection sc, InputStream in, OutputStream out) {
+            this.sc = sc;
+            this.in = in;
+            this.out = out;
+        }
+
+        void close() {
+            try {
+                sc.close();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static final class Job {
+
+        String action;
+        Hashtable params;
+        Api.Sink sink;
+        boolean delivered;
+    }
+
+    /** 保证 done 只回调一次(HTTP 失败重试时尤其重要) */
+    private static final class JobSink implements Api.Sink {
+
+        private final Job job;
+
+        JobSink(Job job) {
+            this.job = job;
+        }
+
+        public void consume(Json.Reader r) throws IOException {
+            if (job.sink != null) {
+                job.sink.consume(r);
+            }
+        }
+
+        public void done(boolean ok, String message) {
+            HttpApi.done(job, ok, message);
+        }
+    }
+
+    private final String host;
+    private final int port;
+    private final boolean tls;
+    private final String basePath;
+    private final String token;
+
+    private final Vector queue = new Vector();
+    private volatile boolean running = true;
+    private Thread worker;
+    private Thread watchdog;
+    private volatile Conn conn;
+    private volatile SocketConnection rawConn;
+    private Job current;
+    private long currentSince;
+    private volatile boolean timedOut;
+
+    /** 诊断:最后一次异常 */
+    public String lastError = "";
+
+    private HttpApi(String host, int port, boolean tls, String basePath, String token) {
+        this.host = host;
+        this.port = port;
+        this.tls = tls;
+        this.basePath = basePath == null ? "" : basePath;
+        this.token = token == null ? "" : token;
+        start();
+    }
+
+    /**
+     * 从协议端的 ws/wss 地址推导 HTTP 端点。
+     * 路径前缀沿用 WS 地址里的路径(反向代理常把两者挂同一个前缀下)。
+     */
+    public static HttpApi fromUpstream(String url, String token) throws IOException {
+        if (url == null) {
+            throw new IOException("上游地址为空");
+        }
+        String u = url.trim();
+        if (u.length() == 0) {
+            throw new IOException("上游地址为空");
+        }
+        String lower = u.toLowerCase();
+        boolean secure = false;
+        if (lower.startsWith("wss://")) {
+            secure = true;
+            u = u.substring(6);
+        } else if (lower.startsWith("https://")) {
+            secure = true;
+            u = u.substring(8);
+        } else if (lower.startsWith("ws://")) {
+            u = u.substring(5);
+        } else if (lower.startsWith("http://")) {
+            u = u.substring(7);
+        } else if (u.indexOf("://") > 0) {
+            throw new IOException("只支持 ws:// / wss:// / http:// / https:// 地址");
+        }
+        String path = "";
+        int slash = u.indexOf('/');
+        if (slash >= 0) {
+            path = u.substring(slash);
+            u = u.substring(0, slash);
+        }
+        if (path.endsWith("/")) {
+            path = path.substring(0, path.length() - 1);
+        }
+        String hostPart = u;
+        int portPart = secure ? 443 : 80;
+        int colon = u.indexOf(':');
+        if (colon >= 0) {
+            hostPart = u.substring(0, colon);
+            try {
+                portPart = Integer.parseInt(u.substring(colon + 1));
+            } catch (NumberFormatException e) {
+                throw new IOException("端口不是数字");
+            }
+        }
+        if (hostPart.length() == 0) {
+            throw new IOException("上游地址没有 host");
+        }
+        return new HttpApi(hostPart, portPart, secure, path, token);
+    }
+
+    // ---------------- 生命周期 ----------------
+
+    private void start() {
+        worker = new Thread(new Runnable() {
+            public void run() {
+                loop();
+            }
+        });
+        worker.start();
+        watchdog = new Thread(new Runnable() {
+            public void run() {
+                watch();
+            }
+        });
+        watchdog.start();
+    }
+
+    public void stop() {
+        running = false;
+        synchronized (queue) {
+            queue.notifyAll();
+        }
+        closeConn();
+        Vector rest = new Vector();
+        synchronized (queue) {
+            for (int i = 0; i < queue.size(); i++) {
+                rest.addElement(queue.elementAt(i));
+            }
+            queue.removeAllElements();
+        }
+        for (int i = 0; i < rest.size(); i++) {
+            Job j = (Job) rest.elementAt(i);
+            done(j, false, "HTTP 已停止");
+        }
+    }
+
+    /** 还在队列里的请求数 */
+    public int inFlight() {
+        synchronized (queue) {
+            return queue.size() + (current == null ? 0 : 1);
+        }
+    }
+
+    // ---------------- 调用 ----------------
+
+    public String call(String action, Hashtable params, Api.Sink sink) {
+        if (!running) {
+            if (sink != null) {
+                sink.done(false, "HTTP 已停止");
+            }
+            return null;
+        }
+        Job j = new Job();
+        j.action = action;
+        j.params = params;
+        j.sink = sink;
+        synchronized (queue) {
+            queue.addElement(j);
+            queue.notifyAll();
+        }
+        return null;
+    }
+
+    public String call(String action, Hashtable params, Api.Result cb) {
+        return call(action, params, cb == null ? null : Api.collect(cb));
+    }
+
+    public String getLoginInfo(Api.Result cb) {
+        return call("get_login_info", Api.params(), cb);
+    }
+
+    public String getStatus(Api.Result cb) {
+        return call("get_status", Api.params(), cb);
+    }
+
+    public String getVersionInfo(Api.Result cb) {
+        return call("get_version_info", Api.params(), cb);
+    }
+
+    public String getFriendList(Api.Sink sink) {
+        return call("get_friend_list", Api.params(), sink);
+    }
+
+    public String getGroupList(Api.Sink sink) {
+        return call("get_group_list", Api.params(), sink);
+    }
+
+    public String getFriendsWithCategory(Api.Sink sink) {
+        return call("get_friends_with_category", Api.params(), sink);
+    }
+
+    public String getStrangerInfo(long userId, Api.Result cb) {
+        Hashtable p = Api.params();
+        Api.putLong(p, "user_id", userId);
+        Api.putBool(p, "no_cache", true);
+        return call("get_stranger_info", p, cb);
+    }
+
+    public String getGroupInfo(long groupId, Api.Result cb) {
+        Hashtable p = Api.params();
+        Api.putLong(p, "group_id", groupId);
+        return call("get_group_info", p, cb);
+    }
+
+    public String getGroupMsgHistory(long groupId, long count, Api.Sink sink) {
+        Hashtable p = Api.params();
+        Api.putLong(p, "group_id", groupId);
+        Api.putLong(p, "count", count);
+        return call("get_group_msg_history", p, sink);
+    }
+
+    public String getFriendMsgHistory(long userId, long count, Api.Sink sink) {
+        Hashtable p = Api.params();
+        Api.putLong(p, "user_id", userId);
+        Api.putLong(p, "count", count);
+        return call("get_friend_msg_history", p, sink);
+    }
+
+    // ---------------- 工作线程 ----------------
+
+    private void loop() {
+        while (running) {
+            Job j;
+            synchronized (queue) {
+                while (running && queue.size() == 0) {
+                    try {
+                        queue.wait();
+                    } catch (InterruptedException e) {
+                        return;
+                    }
+                }
+                if (!running) {
+                    return;
+                }
+                j = (Job) queue.elementAt(0);
+                queue.removeElementAt(0);
+            }
+            execute(j);
+        }
+    }
+
+    private void execute(Job job) {
+        timedOut = false;
+        synchronized (this) {
+            current = job;
+            currentSince = System.currentTimeMillis();
+        }
+        String body = Json.stringify(job.params == null ? new Hashtable() : job.params);
+        JobSink js = new JobSink(job);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                ensureConn();
+                boolean keep = exchange(conn.in, conn.out, host, port, basePath,
+                        job.action, body, token, js);
+                if (!keep) {
+                    closeConn();
+                }
+                finish(job);
+                return;
+            } catch (Throwable t) {
+                closeConn();
+                if (running && !timedOut && attempt == 0) {
+                    continue;
+                }
+                lastError = Api.describe(t);
+                done(job, false, timedOut ? "响应超时" : ("HTTP 请求失败: " + lastError));
+                finish(job);
+                return;
+            }
+        }
+    }
+
+    private void finish(Job job) {
+        synchronized (this) {
+            if (current == job) {
+                current = null;
+            }
+        }
+    }
+
+    private static void done(Job job, boolean ok, String message) {
+        synchronized (job) {
+            if (job.delivered) {
+                return;
+            }
+            job.delivered = true;
+        }
+        if (job.sink != null) {
+            job.sink.done(ok, message);
+        }
+    }
+
+    private void watch() {
+        while (running) {
+            try {
+                Thread.sleep(2000);
+            } catch (InterruptedException e) {
+                return;
+            }
+            boolean kill = false;
+            synchronized (this) {
+                if (current != null && !current.delivered
+                        && System.currentTimeMillis() - currentSince > TIMEOUT_MS) {
+                    timedOut = true;
+                    kill = true;
+                }
+            }
+            if (kill) {
+                closeConn();
+            }
+        }
+    }
+
+    private void ensureConn() throws IOException {
+        if (conn != null) {
+            return;
+        }
+        SocketConnection sc = null;
+        try {
+            sc = (SocketConnection) Connector.open("socket://" + host + ":" + port);
+            rawConn = sc;
+            try {
+                sc.setSocketOption(SocketConnection.DELAY, 0);
+            } catch (Throwable ignored) {
+            }
+            InputStream in = sc.openInputStream();
+            OutputStream out = sc.openOutputStream();
+            if (tls) {
+                TlsConnection tc = new TlsConnection(in, out, host);
+                tc.handshake();
+                in = tc.inputStream();
+                out = tc.outputStream();
+            }
+            synchronized (this) {
+                conn = new Conn(sc, in, out);
+            }
+            rawConn = null;
+        } catch (Throwable t) {
+            rawConn = null;
+            if (sc != null) {
+                try {
+                    sc.close();
+                } catch (Throwable ignored) {
+                }
+            }
+            throw new IOException("HTTP 连接失败: " + Api.describe(t));
+        }
+    }
+
+    /**
+     * 看门狗会在 worker 阻塞于 TCP/TLS 读时调用这里。不能让它等 worker 的锁，
+     * 所以连接对象在握手前后都要能被外部关掉(rawConn)。
+     */
+    private void closeConn() {
+        Conn c;
+        SocketConnection raw;
+        synchronized (this) {
+            c = conn;
+            conn = null;
+            raw = rawConn;
+            rawConn = null;
+        }
+        if (c != null) {
+            c.close();
+        }
+        if (raw != null) {
+            try {
+                raw.close();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    // ---------------- HTTP/1.1(纯逻辑,桌面自测用) ----------------
+
+    /**
+     * 在裸流上发一条 OneBot HTTP 动作并解析响应。
+     *
+     * @return true 表示连接可以继续复用(keep-alive);false 表示调用方应关闭
+     */
+    public static boolean exchange(InputStream in, OutputStream out,
+                                   String host, int port, String basePath,
+                                   String action, String body, String token,
+                                   Api.Sink sink) throws IOException {
+        byte[] payload = body == null ? new byte[0] : body.getBytes("UTF-8");
+        String path = (basePath == null || basePath.length() == 0)
+                ? ("/" + action) : (basePath + "/" + action);
+        StringBuffer req = new StringBuffer(256);
+        req.append("POST ").append(path).append(" HTTP/1.1\r\n");
+        req.append("Host: ").append(host);
+        if (port != 80 && port != 443) {
+            req.append(':').append(port);
+        }
+        req.append("\r\n");
+        req.append("User-Agent: ").append(USER_AGENT).append("\r\n");
+        req.append("Accept: application/json\r\n");
+        req.append("Content-Type: application/json\r\n");
+        if (token != null && token.length() > 0) {
+            req.append("Authorization: Bearer ").append(token).append("\r\n");
+        }
+        req.append("Connection: keep-alive\r\n");
+        req.append("Content-Length: ").append(payload.length).append("\r\n");
+        req.append("\r\n");
+        out.write(req.toString().getBytes("UTF-8"));
+        out.write(payload, 0, payload.length);
+        out.flush();
+
+        String statusLine = readLine(in);
+        if (statusLine == null) {
+            throw new IOException("HTTP 无响应");
+        }
+        int code = statusCode(statusLine);
+        boolean http11 = statusLine.startsWith("HTTP/1.1");
+
+        Hashtable headers = new Hashtable();
+        while (true) {
+            String line = readLine(in);
+            if (line == null) {
+                throw new IOException("HTTP 头被截断");
+            }
+            if (line.length() == 0) {
+                break;
+            }
+            int c = line.indexOf(':');
+            if (c > 0) {
+                headers.put(line.substring(0, c).trim().toLowerCase(),
+                        line.substring(c + 1).trim());
+            }
+        }
+
+        String te = (String) headers.get("transfer-encoding");
+        boolean chunked = te != null && te.toLowerCase().indexOf("chunked") >= 0;
+        int contentLength = -1;
+        String cl = (String) headers.get("content-length");
+        if (cl != null) {
+            try {
+                contentLength = Integer.parseInt(cl.trim());
+            } catch (NumberFormatException e) {
+                contentLength = -1;
+            }
+        }
+        boolean closeHeader = "close".equalsIgnoreCase((String) headers.get("connection"));
+        boolean framed = chunked || contentLength >= 0;
+
+        InputStream bodyIn;
+        if (chunked) {
+            bodyIn = new ChunkedInput(in);
+        } else if (contentLength >= 0) {
+            bodyIn = new FixedInput(in, contentLength);
+        } else {
+            bodyIn = in;
+        }
+
+        if (code != 200) {
+            String snippet = readSnippet(bodyIn, 256);
+            if (sink != null) {
+                String msg = "HTTP " + code;
+                if (snippet.length() > 0) {
+                    msg = msg + ": " + snippet;
+                }
+                sink.done(false, msg);
+            }
+            return false;
+        }
+
+        Hashtable fields = new Hashtable();
+        Json.Reader r = Json.reader(bodyIn);
+        r.expect('{');
+        if (!r.consume('}')) {
+            do {
+                String k = r.parseString();
+                r.expect(':');
+                if ("data".equals(k) && sink != null) {
+                    sink.consume(r);
+                } else {
+                    fields.put(k, r.parseValue());
+                }
+            } while (r.consume(','));
+            r.expect('}');
+        }
+
+        boolean drained = drain(bodyIn);
+
+        String status = Json.str(fields, "status");
+        int retcode = Json.integer(fields, "retcode", 0);
+        String msg = Json.str(fields, "msg");
+        if (msg.length() == 0) {
+            msg = Json.str(fields, "wording");
+        }
+        boolean ok = "ok".equals(status) || retcode == 0;
+        if ("failed".equals(status)) {
+            ok = false;
+        }
+        if (sink != null) {
+            if (ok) {
+                sink.done(true, "");
+            } else {
+                sink.done(false, msg.length() > 0 ? msg : ("retcode=" + retcode));
+            }
+        }
+        return http11 && framed && !closeHeader && drained;
+    }
+
+    private static int statusCode(String line) {
+        int sp = line.indexOf(' ');
+        if (sp < 0) {
+            return -1;
+        }
+        int sp2 = line.indexOf(' ', sp + 1);
+        String code = sp2 < 0 ? line.substring(sp + 1) : line.substring(sp + 1, sp2);
+        try {
+            return Integer.parseInt(code.trim());
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    private static String readSnippet(InputStream in, int max) {
+        StringBuffer sb = new StringBuffer();
+        byte[] buf = new byte[64];
+        int total = 0;
+        try {
+            while (total < max) {
+                int n = in.read(buf, 0, Math.min(buf.length, max - total));
+                if (n < 0) {
+                    break;
+                }
+                for (int i = 0; i < n; i++) {
+                    sb.append((char) (buf[i] & 0xFF));
+                }
+                total += n;
+            }
+        } catch (IOException ignored) {
+        }
+        return sb.toString();
+    }
+
+    private static boolean drain(InputStream in) {
+        byte[] buf = new byte[256];
+        try {
+            while (in.read(buf) >= 0) {
+                // 丢弃剩余的响应体,保持 keep-alive 连接干净
+            }
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    private static String readLine(InputStream in) throws IOException {
+        StringBuffer sb = new StringBuffer(64);
+        while (true) {
+            int c = in.read();
+            if (c < 0) {
+                return sb.length() == 0 ? null : sb.toString();
+            }
+            if (c == '\n') {
+                int n = sb.length();
+                if (n > 0 && sb.charAt(n - 1) == '\r') {
+                    sb.setLength(n - 1);
+                }
+                return sb.toString();
+            }
+            sb.append((char) c);
+            if (sb.length() > 4096) {
+                throw new IOException("HTTP 行过长");
+            }
+        }
+    }
+
+    // ---------------- 定长 / chunked 响应体 ----------------
+
+    private static final class FixedInput extends InputStream {
+
+        private final InputStream in;
+        private int left;
+
+        FixedInput(InputStream in, int len) {
+            this.in = in;
+            this.left = len;
+        }
+
+        public int read() throws IOException {
+            if (left <= 0) {
+                return -1;
+            }
+            int b = in.read();
+            if (b < 0) {
+                throw new IOException("HTTP 响应体被截断");
+            }
+            left--;
+            return b;
+        }
+
+        public int read(byte[] b, int off, int len) throws IOException {
+            if (len == 0) {
+                return 0;
+            }
+            if (left <= 0) {
+                return -1;
+            }
+            int n = in.read(b, off, Math.min(len, left));
+            if (n < 0) {
+                throw new IOException("HTTP 响应体被截断");
+            }
+            left -= n;
+            return n;
+        }
+    }
+
+    private static final class ChunkedInput extends InputStream {
+
+        private final InputStream in;
+        private int remaining;
+        private boolean eof;
+        private boolean needCrlf;
+
+        ChunkedInput(InputStream in) {
+            this.in = in;
+        }
+
+        public int read() throws IOException {
+            if (!ensureChunk()) {
+                return -1;
+            }
+            int b = in.read();
+            if (b < 0) {
+                throw new IOException("chunked 响应被截断");
+            }
+            remaining--;
+            if (remaining == 0) {
+                needCrlf = true;
+            }
+            return b;
+        }
+
+        public int read(byte[] b, int off, int len) throws IOException {
+            if (len == 0) {
+                return 0;
+            }
+            if (!ensureChunk()) {
+                return -1;
+            }
+            int n = in.read(b, off, Math.min(len, remaining));
+            if (n < 0) {
+                throw new IOException("chunked 响应被截断");
+            }
+            remaining -= n;
+            if (remaining == 0) {
+                needCrlf = true;
+            }
+            return n;
+        }
+
+        private boolean ensureChunk() throws IOException {
+            if (eof) {
+                return false;
+            }
+            if (remaining > 0) {
+                return true;
+            }
+            if (needCrlf) {
+                consumeCrlf();
+                needCrlf = false;
+            }
+            String line = readLine(in);
+            if (line == null) {
+                throw new IOException("chunked 缺少块长度");
+            }
+            int semi = line.indexOf(';');
+            if (semi >= 0) {
+                line = line.substring(0, semi);
+            }
+            line = line.trim();
+            if (line.length() == 0) {
+                throw new IOException("chunked 块长度为空");
+            }
+            int size = 0;
+            for (int i = 0; i < line.length(); i++) {
+                int d = hex(line.charAt(i));
+                if (d < 0) {
+                    throw new IOException("chunked 块长度非法: " + line);
+                }
+                size = (size << 4) | d;
+            }
+            if (size == 0) {
+                while (true) {
+                    String t = readLine(in);
+                    if (t == null || t.length() == 0) {
+                        break;
+                    }
+                }
+                eof = true;
+                return false;
+            }
+            remaining = size;
+            return true;
+        }
+
+        private void consumeCrlf() throws IOException {
+            int a = in.read();
+            if (a < 0) {
+                throw new IOException("chunked 缺少 CRLF");
+            }
+            if (a == '\r') {
+                int b = in.read();
+                if (b != '\n') {
+                    throw new IOException("chunked CRLF 非法");
+                }
+            } else if (a != '\n') {
+                throw new IOException("chunked CRLF 非法");
+            }
+        }
+
+        private static int hex(char c) {
+            if (c >= '0' && c <= '9') {
+                return c - '0';
+            }
+            if (c >= 'a' && c <= 'f') {
+                return c - 'a' + 10;
+            }
+            if (c >= 'A' && c <= 'F') {
+                return c - 'A' + 10;
+            }
+            return -1;
+        }
+    }
+}

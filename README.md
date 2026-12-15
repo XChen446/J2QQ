@@ -20,7 +20,7 @@
 | 上报格式必须是 **array**（`message` 字段是消息段数组） | 客户端只实现了数组解析，不做 CQ 码字符串解析 |
 | 打开 **「上报自身消息」** | 否则你在电脑 QQ 上发的消息不会推给手机，只能看到手机自己发的 |
 | 协议端要有可达的 **`ws://` 或 `wss://`** 端口 | 可以是独立的 `websocketServers`，也可以在 `httpServers` 上打开 `enableWebsocket` 复用端口 |
-| `wss://` 可用 | 客户端**自带 TLS 1.2**（ECDHE_RSA + AES-128-CBC，带 SNI）。Cloudflare Tunnel 这类只暴露 https/wss 的入口也能连 |
+| `wss://` 可用 | 客户端**自带 TLS 1.0–1.3**（ECDHE RSA/ECDSA，AES-CBC/GCM，带 SNI，支持会话恢复与 0-RTT）。Cloudflare Tunnel 这类只暴露 https/wss 的入口也能连 |
 
 ### 三个扩展接口
 
@@ -42,7 +42,7 @@
 需要 JDK（8 以上均可，本仓库在 JDK 25 上验证）。
 
 ```bat
-check.bat     :: 语法检查 + 全部离线自测（173 项断言）
+check.bat     :: 语法检查 + 全部离线自测（201 项断言；0-RTT 用例需要本机 openssl，没有则 SKIP）
 build.bat     :: 编译 + 打包 + 校验 + 生成 jad
 ```
 
@@ -68,28 +68,38 @@ build.bat     :: 编译 + 打包 + 校验 + 生成 jad
 ## 2.1 TLS / wss 支持
 
 CLDC 没有可用的系统 TLS（`HttpsConnection` 只有请求/响应语义，撑不起 WebSocket；
-`SecureConnection` 是可选包，KEmulator 没实现），所以客户端**自带一个 TLS 1.2 实现**：
+`SecureConnection` 是可选包，KEmulator 没实现），所以客户端**自带 TLS 客户端**，
+一个 ClientHello 同时给出 TLS 1.3 / 1.2 / 1.1 / 1.0，由服务端挑版本：
 
 ```
-src/com/qq/client/net/HttpFetch.java    HTTPS GET(复用下面的 TLS)
+src/com/qq/client/net/HttpFetch.java    HTTPS GET（复用下面的 TLS，支持 0-RTT）
 src/com/qq/client/tls/
-  TlsConnection.java   TLS 1.2 握手 + 记录层
-  P256.java            NIST P-256(ECDHE)
-  Aes.java             AES-128
-  Sha256/Sha1/Hmac.java
-  TlsPrf.java          TLS 1.2 PRF
-  TlsCert.java         从 X.509 取 RSA 公钥
+  TlsConnection.java       TLS 握手 + 记录层
+  TlsSession.java         可恢复会话（PSK / 1.2 主密钥 / session id / ticket）
+  TlsSessionCache.java    按主机的进程内会话缓存
+  P256.java                NIST P-256（ECDHE）
+  Ecdsa.java / Pss.java    ECDSA / RSA-PSS 验签
+  TlsCert.java             极简 DER：证书公钥与有效期
+  Aes.java / AesGcm.java   AES-128 分组与 GCM（AEAD）
+  Sha256/Sha1/Md5/Hmac/Hkdf/TlsPrf.java
 ```
 
-- 套件：`ECDHE_RSA_AES128_CBC_SHA256`(0xC027)、`ECDHE_RSA_AES128_CBC_SHA`(0xC013)
-- 带 **SNI**（虚拟主机必需）；`supported_groups`/`signature_algorithms` 都发了
+- 套件：
+  - TLS 1.3：`TLS_AES_128_GCM_SHA256`（0x1301）
+  - TLS 1.2/1.1/1.0：`ECDHE_{RSA,ECDSA}_AES128_{CBC_SHA256,CBC_SHA,GCM_SHA256}`
+    （0xC027 / 0xC013 / 0xC02F，0xC023 / 0xC009 / 0xC02B）
+- 带 **SNI**、ECDHE（P-256）、Extended Master Secret（RFC 7627）；签名 PKCS#1 v1.5 / RSA-PSS / ECDSA
+- **会话恢复**：TLS 1.3 PSK ticket、TLS 1.2 session id / ticket（RFC 5077），自动尝试
+- **0-RTT early data**：TLS 1.3 票据允许时，`HttpFetch` 把 HTTPS GET 请求提前发出；
+  没被接受就在握手完成后重发
 - 连接 `wss://host:port/path` 时自动启用，无需额外配置
 - 实测连通过 **Cloudflare 边缘**（cftunnel / trycloudflare 同一套 TLS 前端）
 - **图片/头像下载同样使用**：`ImageLoader` 遇到 `https://` 时走 `net/HttpFetch`（TLS + 极简 HTTP GET），
   `http://` 仍走平台 `HttpConnection`。旧的「https 失败就退回 http」已移除
 
-**限制**：不校验证书链（J2ME 没有根证书库）。`TlsConnection.setPinSha256()` 提供了
-指纹 pin 的入口（按需接 UI）。也不支持 TLS 1.3 / AES-GCM / 会话恢复。
+**限制**：不校验证书链，只校验证书有效期（notBefore/notAfter）——J2ME 没有根证书库。
+`TlsConnection.setPinSha256()` 提供了指纹 pin 的入口（按需接 UI）。
+不支持客户端证书、ALPN / HTTP/2。
 
 ---
 

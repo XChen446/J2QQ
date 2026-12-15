@@ -43,9 +43,14 @@ for %%T in (JsonSelfTest WsFrameSelfTest OneBotSelfTest ApiSelfTest) do (
 )
 if "%FAILED%"=="1" goto testfail
 
-echo [5/5] TLS handshake self test (needs a throwaway RSA keystore)
+echo [5/5] TLS handshake self test (needs throwaway RSA + EC keystores)
 if not exist bin\tls-test.p12 keytool -genkeypair -alias test -keyalg RSA -keysize 2048 -validity 3650 -dname CN=localhost -keystore bin\tls-test.p12 -storetype PKCS12 -storepass changeit -keypass changeit -noprompt >nul 2>&1
-java -cp "bin\stubcheck;bin\test" TlsSelfTest bin\tls-test.p12 changeit
+if not exist bin\tls-test-ec.p12 keytool -genkeypair -alias test -keyalg EC -groupname secp256r1 -validity 3650 -dname CN=localhost -keystore bin\tls-test-ec.p12 -storetype PKCS12 -storepass changeit -keypass changeit -noprompt >nul 2>&1
+set "OPENSSL="
+for /f "delims=" %%O in ('where openssl 2^>nul') do if not defined OPENSSL set "OPENSSL=%%O"
+if not defined OPENSSL if exist "D:\Program Files\Git\usr\bin\openssl.exe" set "OPENSSL=D:\Program Files\Git\usr\bin\openssl.exe"
+if not defined OPENSSL if exist "C:\Program Files\Git\usr\bin\openssl.exe" set "OPENSSL=C:\Program Files\Git\usr\bin\openssl.exe"
+java -cp "bin\stubcheck;bin\test" TlsSelfTest bin\tls-test.p12 changeit bin\tls-test-ec.p12 "%OPENSSL%"
 if errorlevel 1 goto testfail
 
 echo.

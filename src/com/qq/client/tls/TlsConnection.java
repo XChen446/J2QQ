@@ -15,12 +15,14 @@ import java.util.Random;
  * 而 Cloudflare 这类现代边缘只接 ECDHE 套件。
  *
  * 支持:
- *   TLS 1.2 完整握手(RSA / DHE_RSA / ECDHE_RSA),SNI,签名校验(PKCS#1 v1.5)
- *   套件: ECDHE_RSA_AES128_CBC_SHA256(0xC027) / ECDHE_RSA_AES128_CBC_SHA(0xC013)
- *         DHE_RSA_AES128_CBC_SHA256(0x0067) / RSA_AES128_CBC_SHA256(0x003C)
- *   记录层: AES-128-CBC + HMAC-SHA256(或 SHA-1)+ 显式 IV + 序列号 MAC
+ *   TLS 1.0 / 1.1 / 1.2 / 1.3(同一个 ClientHello 同时给出,由服务端选),SNI
+ *   1.2/1.1/1.0 套件: ECDHE_{RSA,ECDSA}_AES128_{CBC_SHA256,CBC_SHA,GCM_SHA256}
+ *     (0xC027/0xC013/0xC02F,0xC023/0xC009/0xC02B),签名 PKCS#1 v1.5 / PSS / ECDSA
+ *   1.3 套件: TLS_AES_128_GCM_SHA256(0x1301),P-256 ECDHE + HKDF + AEAD
+ *   记录层: AES-128-CBC+HMAC(显式/隐式 IV)、AES-128-GCM(AEAD)
+ *   会话恢复: TLS 1.3 PSK ticket(含 0-RTT early data)、TLS 1.2 session id / ticket
  *
- * 不做: 证书链校验、会话恢复、客户端证书、TLS 1.3、AES-GCM。
+ * 不做: 证书链校验、客户端证书。
  * 证书链校验需要根证书库,J2ME 上没有;需要鉴权时用指纹 pin(见 setPinSha256)。
  */
 public final class TlsConnection {
@@ -40,8 +42,16 @@ public final class TlsConnection {
 
     private static final int CS_ECDHE_RSA_AES128_CBC_SHA256 = 0xC027;
     private static final int CS_ECDHE_RSA_AES128_CBC_SHA = 0xC013;
+    private static final int CS_ECDHE_RSA_AES128_GCM_SHA256 = 0xC02F;
+    private static final int CS_ECDHE_ECDSA_AES128_CBC_SHA256 = 0xC023;
+    private static final int CS_ECDHE_ECDSA_AES128_CBC_SHA = 0xC009;
+    private static final int CS_ECDHE_ECDSA_AES128_GCM_SHA256 = 0xC02B;
     private static final int CS_DHE_RSA_AES128_CBC_SHA256 = 0x0067;
     private static final int CS_RSA_AES128_CBC_SHA256 = 0x003C;
+
+    private static final int HT_NEW_SESSION_TICKET = 4;
+    private static final int HT_END_OF_EARLY_DATA = 5;
+    private static final int HT_KEY_UPDATE = 24;
 
     private static final int HS_HELLO_REQUEST = 0;
 
@@ -61,6 +71,14 @@ public final class TlsConnection {
     private int keyLen = 16;
     private int ivLen = 16;
     private byte[] clientMacKey, serverMacKey, clientKey, serverKey, clientIV, serverIV;
+    /** TLS 1.2 的 AEAD(0xC02F/0xC02B)与 ECDSA 套件标记 */
+    private boolean aeadSuite;
+    private boolean ecdsaSuite;
+    private byte[] clientGcmKey, serverGcmKey, clientGcmSalt, serverGcmSalt;
+    private AesGcm readGcm12, writeGcm12;
+    private byte[] serverSessionId;
+    /** 服务端同意用 Extended Master Secret(RFC 7627) */
+    private boolean extendedMaster;
     private boolean readEnc, writeEnc;
     private long readSeq, writeSeq;
     /** 协商出的记录层版本(0x0301/0x0302/0x0303) */
@@ -77,6 +95,25 @@ public final class TlsConnection {
     /** TLS 1.0 的隐式 IV(链式,不是每记录随机) */
     private byte[] writeIv10, readIv10;
     private boolean eof;
+
+    // ---- 会话恢复 / 0-RTT ----
+    private TlsSession resume;
+    private byte[] offeredPsk;
+    private boolean pskAccepted;
+    private boolean earlyDataOffered;
+    private boolean earlyDataSent;
+    private boolean earlyDataAccepted;
+    private byte[] earlyData;
+    /** 0-RTT 写密钥与最后序号:EndOfEarlyData 仍用 0-RTT 密钥加密 */
+    private AesGcm earlyWriteGcm;
+    private byte[] earlyWriteIv;
+    private long earlyWriteSeq;
+    private byte[] resumptionMaster;
+    private int pskBindersOffset = -1;
+    private boolean resumed;
+    private boolean hsDone13;
+    private byte[] ticket12;
+    private long ticket12Lifetime;
 
     // 握手消息重装缓冲
     private byte[] hsStore = new byte[8192];
@@ -105,12 +142,42 @@ public final class TlsConnection {
         this.pinSha256 = hex;
     }
 
+    /** 0-RTT:下次握手时在 ClientHello 之后立即发送这段数据(仅 TLS 1.3 且票据允许) */
+    public void setEarlyData(byte[] data) {
+        this.earlyData = data;
+    }
+
+    /** 本次连接是否通过恢复握手完成(TLS 1.3 PSK 或 TLS 1.2 缩写握手) */
+    public boolean isResumed() {
+        return resumed;
+    }
+
+    /** 0-RTT 数据是否被服务端接受;没被接受时调用方要在握手完成后重发 */
+    public boolean isEarlyDataAccepted() {
+        return earlyDataAccepted;
+    }
+
     // ---------------- 入口 ----------------
 
     public void handshake() throws IOException {
         rnd.nextBytes(clientRandom);
+        TlsSession cand = TlsSessionCache.get(host);
+        if (cand != null && isUsable(cand)) {
+            resume = cand;
+            if (cand.version == 0x0304) {
+                offeredPsk = cand.psk;
+            }
+        }
+        pskBindersOffset = -1;
+        earlyDataOffered = false;
         byte[] ch = buildClientHello();
+        if (resume != null && resume.version == 0x0304) {
+            fillPskBinder(ch);
+        }
         sendHandshake(HT_CLIENT_HELLO, ch);
+        if (earlyDataOffered) {
+            writeEarlyData();
+        }
 
         byte[] msg = nextHandshake();
         if ((msg[0] & 0xFF) != HT_SERVER_HELLO) {
@@ -122,10 +189,61 @@ public final class TlsConnection {
             return;
         }
 
+        // TLS 1.2/1.1/1.0:缓存里有同版本同套件的会话就先试探恢复
+        byte[] pending = null;
+        boolean tried12 = resume != null && resume.version <= 0x0303
+                && recordVersion == resume.version && suite == resume.suite
+                && resume.master != null;
+        if (tried12) {
+            master = resume.master;
+            boolean sawCcs = false;
+            while (true) {
+                while (hsLen == 0 && !readEnc) {
+                    readRecordRaw();
+                    if (eof) {
+                        throw new IOException("握手期间连接被关闭");
+                    }
+                }
+                if (hsLen > 0) {
+                    byte[] mm = takeBuffered();
+                    if ((mm[0] & 0xFF) == HT_NEW_SESSION_TICKET) {
+                        // 恢复时服务端可能先续一张 ticket
+                        parse12Ticket(body(mm));
+                        continue;
+                    }
+                    pending = mm;
+                    break;
+                }
+                sawCcs = readEnc;
+                break;
+            }
+            if (pending == null && sawCcs) {
+                // 缩写握手:新随机数 + 旧主密钥重新导出密钥;服务端先 Finished,
+                // 客户端后 Finished(与完整握手的顺序相反)
+                deriveKeys();
+                finishServerFinished();
+                writeRecord(CT_CCS, new byte[] { 0x01 }, 0, 1);
+                writeEnc = true;
+                writeSeq = 0;
+                byte[] cv = prf(master, "client finished",
+                        transcriptHash(transcript.toByteArray()), 12);
+                sendHandshake(HT_FINISHED, cv);
+                remember12();
+                resumed = true;
+                return;
+            }
+        }
+
         byte[] cert = null;
         byte[] ske = null;
         while (true) {
-            byte[] m2 = nextHandshake();
+            byte[] m2;
+            if (pending != null) {
+                m2 = pending;
+                pending = null;
+            } else {
+                m2 = nextHandshake();
+            }
             int type = m2[0] & 0xFF;
             if (type == HT_CERTIFICATE) {
                 cert = body(m2);
@@ -151,7 +269,7 @@ public final class TlsConnection {
             }
         }
 
-        TlsCert.RsaKey rsa = TlsCert.rsaPublicKey(leaf);
+        TlsCert.RsaKey rsa = ecdsaSuite ? null : TlsCert.rsaPublicKey(leaf);
 
         byte[] premaster;
         byte[] clientPublicMsg = null;
@@ -188,7 +306,7 @@ public final class TlsConnection {
             } else {
                 // TLS 1.0/1.1 的 ServerKeyExchange 没有 SignatureAndHashAlgorithm
                 hashAlg = 2;
-                sigAlg = 1;
+                sigAlg = ecdsaSuite ? 3 : 1;
                 sigLen = ((ske[p] & 0xFF) << 8) | (ske[p + 1] & 0xFF);
                 p += 2;
             }
@@ -199,24 +317,7 @@ public final class TlsConnection {
             System.arraycopy(clientRandom, 0, signed, 0, 32);
             System.arraycopy(serverRandom, 0, signed, 32, 32);
             System.arraycopy(ske, 0, signed, 64, sigOff);
-            boolean sigOk;
-            if (recordVersion < 0x0303 && sigAlg == 1) {
-                // TLS 1.0/1.1 的老式 RSA 签名:PKCS#1 v1.5 填充里直接放
-                // MD5||SHA1(36 字节),没有 DigestInfo 结构
-                sigOk = verifyLegacyRsa(rsa, sig, signed);
-            } else if (sigAlg == 4) {
-                // rsa_pss_rsae_sha256(0x0804):TLS 1.2 里服务端也可能选这个
-                sigOk = Pss.verify(rsa, sig, signed);
-            } else if (sigAlg == 1) {
-                sigOk = verifyRsa(rsa, sig, signed, hashAlg);
-                if (!sigOk && hashAlg == 2) {
-                    // 有些实现对 TLS 1.0/1.1 的 SKE 仍用 SHA-256 签名
-                    sigOk = verifyRsa(rsa, sig, signed, 4);
-                }
-            } else {
-                sigOk = false;
-            }
-            if (!sigOk) {
+            if (!verifySkeSig(signed, sig, hashAlg, sigAlg, leaf, rsa)) {
                 throw new IOException("ServerKeyExchange 签名校验失败");
             }
 
@@ -276,7 +377,7 @@ public final class TlsConnection {
                 // TLS 1.0/1.1 的 ServerKeyExchange 没有 SignatureAndHashAlgorithm,
                 // 固定用 SHA1 + RSA PKCS#1 v1.5
                 hashAlg = 2;
-                sigAlg = 1;
+                sigAlg = ecdsaSuite ? 3 : 1;
                 sigLen = ((ske[p] & 0xFF) << 8) | (ske[p + 1] & 0xFF);
                 p += 2;
             }
@@ -286,24 +387,7 @@ public final class TlsConnection {
             System.arraycopy(clientRandom, 0, signed, 0, 32);
             System.arraycopy(serverRandom, 0, signed, 32, 32);
             System.arraycopy(ske, 0, signed, 64, sigOff);
-            boolean sigOk;
-            if (recordVersion < 0x0303 && sigAlg == 1) {
-                // TLS 1.0/1.1 的老式 RSA 签名:PKCS#1 v1.5 填充里直接放
-                // MD5||SHA1(36 字节),没有 DigestInfo 结构
-                sigOk = verifyLegacyRsa(rsa, sig, signed);
-            } else if (sigAlg == 4) {
-                // rsa_pss_rsae_sha256(0x0804):TLS 1.2 里服务端也可能选这个
-                sigOk = Pss.verify(rsa, sig, signed);
-            } else if (sigAlg == 1) {
-                sigOk = verifyRsa(rsa, sig, signed, hashAlg);
-                if (!sigOk && hashAlg == 2) {
-                    // 有些实现对 TLS 1.0/1.1 的 SKE 仍用 SHA-256 签名
-                    sigOk = verifyRsa(rsa, sig, signed, 4);
-                }
-            } else {
-                sigOk = false;
-            }
-            if (!sigOk) {
+            if (!verifySkeSig(signed, sig, hashAlg, sigAlg, leaf, rsa)) {
                 throw new IOException("ServerKeyExchange 签名校验失败");
             }
 
@@ -337,13 +421,18 @@ public final class TlsConnection {
             clientPublicMsg = rsaEncrypt(rsa, premaster);
         }
 
-        // TLS 1.2 的 PRF 对所有套件都是 P_SHA256;sha256Suite 只影响记录层 MAC
-        master = prf(premaster, "master secret",
-                concat(clientRandom, serverRandom), 48);
-        deriveKeys();
-
-        // ClientKeyExchange
+        // ClientKeyExchange 先进 transcript:EMS 的 session_hash 要覆盖到 CKE 为止
         sendHandshake(HT_CLIENT_KEY_EXCHANGE, clientPublicMsg);
+
+        // TLS 1.2 的 PRF 对所有套件都是 P_SHA256;sha256Suite 只影响记录层 MAC
+        if (extendedMaster) {
+            master = prf(premaster, "extended master secret",
+                    transcriptHash(transcript.toByteArray()), 48);
+        } else {
+            master = prf(premaster, "master secret",
+                    concat(clientRandom, serverRandom), 48);
+        }
+        deriveKeys();
 
         // ChangeCipherSpec
         writeRecord(CT_CCS, new byte[] { 0x01 }, 0, 1);
@@ -357,16 +446,79 @@ public final class TlsConnection {
         System.arraycopy(clientVerify, 0, fin, 0, 12);
         sendHandshake(HT_FINISHED, fin);
 
-        // 服务端 ChangeCipherSpec + Finished
-        byte[] serverFin = nextHandshake();
-        if ((serverFin[0] & 0xFF) != HT_FINISHED) {
-            throw new IOException("期望服务端 Finished,收到类型 " + (serverFin[0] & 0xFF));
+        finishServerFinished();
+        remember12();
+    }
+
+    /** 读完服务端 CCS 后的握手消息:可能夹一张 NewSessionTicket,最后是 Finished */
+    private void finishServerFinished() throws IOException {
+        while (true) {
+            byte[] serverFin = nextHandshake();
+            int type = serverFin[0] & 0xFF;
+            if (type == HT_NEW_SESSION_TICKET) {
+                parse12Ticket(body(serverFin));
+                continue;
+            }
+            if (type != HT_FINISHED) {
+                throw new IOException("期望服务端 Finished,收到类型 " + type);
+            }
+            byte[] expect = prf(master, "server finished",
+                    transcriptHash(transcriptBeforeServerFin), 12);
+            if (!constantTimeEquals(expect, body(serverFin))) {
+                throw new IOException("服务端 Finished 校验失败");
+            }
+            return;
         }
-        byte[] expect = prf(master, "server finished",
-                transcriptHash(transcriptBeforeServerFin), 12);
-        if (!constantTimeEquals(expect, body(serverFin))) {
-            throw new IOException("服务端 Finished 校验失败");
+    }
+
+    private void parse12Ticket(byte[] body) throws IOException {
+        if (body.length < 6) {
+            throw new IOException("NewSessionTicket 过短");
         }
+        long lifetime = readU32(body, 0);
+        int len = ((body[4] & 0xFF) << 8) | (body[5] & 0xFF);
+        if (6 + len > body.length) {
+            throw new IOException("NewSessionTicket 长度越界");
+        }
+        ticket12 = slice(body, 6, len);
+        ticket12Lifetime = lifetime;
+    }
+
+    private void remember12() {
+        TlsSession s = new TlsSession();
+        s.host = host;
+        s.version = recordVersion;
+        s.suite = suite;
+        s.master = master;
+        s.sessionId = serverSessionId;
+        s.ticket = ticket12 != null ? ticket12
+                : (resume != null && resume.version <= 0x0303 ? resume.ticket : null);
+        s.lifetime = ticket12 != null ? ticket12Lifetime
+                : (resume != null && resume.version <= 0x0303 ? resume.lifetime : 0);
+        s.receivedAt = System.currentTimeMillis();
+        TlsSessionCache.put(host, s);
+    }
+
+    private static boolean isUsable(TlsSession s) {
+        if (s.version == 0x0304) {
+            if (s.ticket == null || s.psk == null || s.lifetime <= 0) {
+                return false;
+            }
+            long age = (System.currentTimeMillis() - s.receivedAt) / 1000L;
+            return age >= 0 && age < s.lifetime;
+        }
+        if (s.master == null) {
+            return false;
+        }
+        return (s.ticket != null && s.ticket.length > 0)
+                || (s.sessionId != null && s.sessionId.length > 0);
+    }
+
+    private static long readU32(byte[] b, int off) {
+        return ((long) (b[off] & 0xFF) << 24)
+                | ((long) (b[off + 1] & 0xFF) << 16)
+                | ((long) (b[off + 2] & 0xFF) << 8)
+                | (long) (b[off + 3] & 0xFF);
     }
 
     /** nextHandshake 已经把服务端 Finished 写进 transcript,校验要用之前的那份 */
@@ -379,12 +531,22 @@ public final class TlsConnection {
         b.write(0x03);
         b.write(0x03);
         b.write(clientRandom, 0, 32);
-        b.write(0);
+        byte[] sid = (resume != null && resume.version <= 0x0303) ? resume.sessionId : null;
+        if (sid != null && sid.length > 0) {
+            b.write(sid.length);
+            b.write(sid, 0, sid.length);
+        } else {
+            b.write(0);
+        }
 
         int[] suites = {
             0x1301,                         // TLS_AES_128_GCM_SHA256
+            CS_ECDHE_RSA_AES128_GCM_SHA256,
+            CS_ECDHE_ECDSA_AES128_GCM_SHA256,
             CS_ECDHE_RSA_AES128_CBC_SHA256,
-            CS_ECDHE_RSA_AES128_CBC_SHA
+            CS_ECDHE_ECDSA_AES128_CBC_SHA256,
+            CS_ECDHE_RSA_AES128_CBC_SHA,
+            CS_ECDHE_ECDSA_AES128_CBC_SHA
         };
         b.write((suites.length * 2) >> 8);
         b.write((suites.length * 2) & 0xFF);
@@ -432,17 +594,18 @@ public final class TlsConnection {
         ext.write(0x00);
 
         // signature_algorithms: pss_rsae_sha256, ecdsa_secp256r1_sha256,
-        //                       rsa_pkcs1_sha256, rsa_pkcs1_sha1
+        //                       rsa_pkcs1_sha256, rsa_pkcs1_sha1, ecdsa_sha1
         ext.write(0x00);
         ext.write(0x0D);
         ext.write(0x00);
-        ext.write(0x0A);
+        ext.write(0x0C);
         ext.write(0x00);
-        ext.write(0x08);
+        ext.write(0x0A);
         ext.write(0x08); ext.write(0x04);
         ext.write(0x04); ext.write(0x03);
         ext.write(0x04); ext.write(0x01);
         ext.write(0x02); ext.write(0x01);
+        ext.write(0x02); ext.write(0x03);
 
         // supported_versions: TLS 1.3, 1.2, 1.1, 1.0
         ext.write(0x00); ext.write(0x2B);
@@ -477,6 +640,12 @@ public final class TlsConnection {
         ext.write(0x00); ext.write(0x02);
         ext.write(0x01); ext.write(0x01);
 
+        // extended_master_secret (RFC 7627):空扩展,服务端回显才生效
+        ext.write(0x00);
+        ext.write(0x17);
+        ext.write(0x00);
+        ext.write(0x00);
+
         // renegotiation_info (空)
         ext.write(0xFF);
         ext.write(0x01);
@@ -484,11 +653,111 @@ public final class TlsConnection {
         ext.write(0x01);
         ext.write(0x00);
 
+        // session_ticket (RFC 5077):扩展体就是票据原文;没有票据时发空扩展表示支持
+        byte[] t12 = (resume != null && resume.version <= 0x0303) ? resume.ticket : null;
+        int t12len = (t12 == null) ? 0 : t12.length;
+        ext.write(0x00);
+        ext.write(0x23);
+        ext.write((t12len >> 8) & 0xFF);
+        ext.write(t12len & 0xFF);
+        if (t12len > 0) {
+            ext.write(t12, 0, t12len);
+        }
+
+        // early_data(仅 TLS 1.3 恢复且票据允许时)
+        if (resume != null && resume.version == 0x0304 && earlyData != null
+                && earlyData.length > 0 && resume.maxEarlyData >= earlyData.length) {
+            ext.write(0x00);
+            ext.write(0x2A);
+            ext.write(0x00);
+            ext.write(0x00);
+            earlyDataOffered = true;
+        }
+
+        // pre_shared_key 必须是 ClientHello 的最后一个扩展
+        boolean withPsk = resume != null && resume.version == 0x0304
+                && resume.ticket != null && resume.ticket.length > 0;
+        if (withPsk) {
+            appendPskExtension(ext);
+        }
+
+        int beforeExt = b.size();
         byte[] e = ext.toByteArray();
         b.write((e.length >> 8) & 0xFF);
         b.write(e.length & 0xFF);
         b.write(e, 0, e.length);
+        if (withPsk) {
+            // 绑定器列表(2 字节向量长度 + 1 字节条目长度 + 32 字节 binder)在扩展末尾
+            pskBindersOffset = beforeExt + 2 + e.length - 35;
+        }
         return b.toByteArray();
+    }
+
+    private void appendPskExtension(ByteArrayOutputStream ext) throws IOException {
+        int tlen = resume.ticket.length;
+        int idLen = 2 + tlen + 4;
+        int extLen = 2 + idLen + 2 + 1 + 32;
+        ext.write(0x00);
+        ext.write(0x29);
+        ext.write((extLen >> 8) & 0xFF);
+        ext.write(extLen & 0xFF);
+        ext.write((idLen >> 8) & 0xFF);
+        ext.write(idLen & 0xFF);
+        ext.write((tlen >> 8) & 0xFF);
+        ext.write(tlen & 0xFF);
+        ext.write(resume.ticket, 0, tlen);
+        long age = (System.currentTimeMillis() - resume.receivedAt) + resume.ageAdd;
+        int obf = (int) (age & 0xFFFFFFFFL);
+        ext.write((obf >>> 24) & 0xFF);
+        ext.write((obf >>> 16) & 0xFF);
+        ext.write((obf >>> 8) & 0xFF);
+        ext.write(obf & 0xFF);
+        ext.write(0x00);
+        ext.write(33);
+        ext.write(32);
+        for (int i = 0; i < 32; i++) {
+            ext.write(0);
+        }
+    }
+
+    /** 填 binder:对截断到 identities 结尾的 ClientHello(仍是完整握手消息)做 HMAC */
+    private void fillPskBinder(byte[] ch) {
+        if (pskBindersOffset < 0 || offeredPsk == null) {
+            return;
+        }
+        byte[] prefix = new byte[4 + pskBindersOffset];
+        prefix[0] = (byte) HT_CLIENT_HELLO;
+        prefix[1] = (byte) ((ch.length >> 16) & 0xFF);
+        prefix[2] = (byte) ((ch.length >> 8) & 0xFF);
+        prefix[3] = (byte) (ch.length & 0xFF);
+        System.arraycopy(ch, 0, prefix, 4, pskBindersOffset);
+        byte[] zeros = new byte[32];
+        byte[] earlySecret = Hkdf.extract(zeros, offeredPsk);
+        byte[] binderKey = Hkdf.expandLabel(earlySecret, "res binder",
+                Sha256.digest(new byte[0]), 32);
+        byte[] finishedKey = Hkdf.expandLabel(binderKey, "finished", new byte[0], 32);
+        byte[] binder = Hmac.sha256(finishedKey, Sha256.digest(prefix));
+        System.arraycopy(binder, 0, ch, pskBindersOffset + 3, 32);
+    }
+
+    private void writeEarlyData() throws IOException {
+        byte[] zeros = new byte[32];
+        byte[] earlySecret = Hkdf.extract(zeros, offeredPsk);
+        byte[] th = Sha256.digest(transcript.toByteArray());
+        byte[] secret = Hkdf.expandLabel(earlySecret, "c e traffic", th, 32);
+        writeGcm = new AesGcm(Hkdf.expandLabel(secret, "key", new byte[0], 16));
+        writeIv13 = Hkdf.expandLabel(secret, "iv", new byte[0], 12);
+        writeSeq = 0;
+        int off = 0;
+        while (off < earlyData.length) {
+            int n = Math.min(16384, earlyData.length - off);
+            writeRecord13(CT_APP, earlyData, off, n);
+            off += n;
+        }
+        earlyWriteGcm = writeGcm;
+        earlyWriteIv = writeIv13;
+        earlyWriteSeq = writeSeq;
+        earlyDataSent = true;
     }
 
     private void parseServerHello(byte[] m) throws IOException {
@@ -502,6 +771,7 @@ public final class TlsConnection {
         System.arraycopy(m, p, serverRandom, 0, 32);
         p += 32;
         int sidLen = m[p++] & 0xFF;
+        serverSessionId = slice(m, p, sidLen);
         p += sidLen;
         suite = ((m[p] & 0xFF) << 8) | (m[p + 1] & 0xFF);
         int comp = m[p + 2] & 0xFF;
@@ -511,6 +781,8 @@ public final class TlsConnection {
         }
         tls13 = false;
         serverKeyShare = null;
+        extendedMaster = false;
+        boolean pskSelected = false;
         if (p + 2 <= m.length) {
             int extLen = ((m[p] & 0xFF) << 8) | (m[p + 1] & 0xFF);
             p += 2;
@@ -531,6 +803,12 @@ public final class TlsConnection {
                         serverKeyShare = new byte[kl];
                         System.arraycopy(m, p + 4, serverKeyShare, 0, kl);
                     }
+                } else if (type == 0x0029 && len >= 2) {
+                    // pre_shared_key: selected_identity(2)
+                    pskSelected = true;
+                } else if (type == 0x0017) {
+                    // extended_master_secret
+                    extendedMaster = true;
                 }
                 p += len;
             }
@@ -540,12 +818,30 @@ public final class TlsConnection {
                 throw new IOException("TLS 1.3 只支持 TLS_AES_128_GCM_SHA256,服务端选了 0x"
                         + Integer.toHexString(suite));
             }
+            pskAccepted = pskSelected;
             return;
         }
+        aeadSuite = false;
+        ecdsaSuite = false;
         if (suite == CS_ECDHE_RSA_AES128_CBC_SHA256) {
             sha256Suite = true;
             macLen = 32;
         } else if (suite == CS_ECDHE_RSA_AES128_CBC_SHA) {
+            sha256Suite = false;
+            macLen = 20;
+        } else if (suite == CS_ECDHE_RSA_AES128_GCM_SHA256) {
+            aeadSuite = true;
+            sha256Suite = true;
+        } else if (suite == CS_ECDHE_ECDSA_AES128_GCM_SHA256) {
+            aeadSuite = true;
+            ecdsaSuite = true;
+            sha256Suite = true;
+        } else if (suite == CS_ECDHE_ECDSA_AES128_CBC_SHA256) {
+            ecdsaSuite = true;
+            sha256Suite = true;
+            macLen = 32;
+        } else if (suite == CS_ECDHE_ECDSA_AES128_CBC_SHA) {
+            ecdsaSuite = true;
             sha256Suite = false;
             macLen = 20;
         } else {
@@ -554,11 +850,27 @@ public final class TlsConnection {
     }
 
     private boolean isEcdhe() {
-        return suite == CS_ECDHE_RSA_AES128_CBC_SHA256 || suite == CS_ECDHE_RSA_AES128_CBC_SHA;
+        return suite == CS_ECDHE_RSA_AES128_CBC_SHA256
+                || suite == CS_ECDHE_RSA_AES128_CBC_SHA
+                || suite == CS_ECDHE_RSA_AES128_GCM_SHA256
+                || suite == CS_ECDHE_ECDSA_AES128_CBC_SHA256
+                || suite == CS_ECDHE_ECDSA_AES128_CBC_SHA
+                || suite == CS_ECDHE_ECDSA_AES128_GCM_SHA256;
     }
 
 
     private void deriveKeys() {
+        if (aeadSuite) {
+            byte[] kb = prf(master, "key expansion",
+                    concat(serverRandom, clientRandom), 2 * keyLen + 2 * 4);
+            clientGcmKey = slice(kb, 0, 16);
+            serverGcmKey = slice(kb, 16, 16);
+            clientGcmSalt = slice(kb, 32, 4);
+            serverGcmSalt = slice(kb, 36, 4);
+            writeGcm12 = new AesGcm(clientGcmKey);
+            readGcm12 = new AesGcm(serverGcmKey);
+            return;
+        }
         int need = 2 * macLen + 2 * keyLen + 2 * ivLen;
         byte[] kb = prf(master, "key expansion",
                 concat(serverRandom, clientRandom), need);
@@ -621,6 +933,9 @@ public final class TlsConnection {
     }
 
     private byte[] encryptRecord(int type, byte[] data, int off, int len) throws IOException {
+        if (aeadSuite) {
+            return encryptRecordGcm(type, data, off, len);
+        }
         byte[] seq = new byte[8];
         for (int i = 0; i < 8; i++) {
             seq[7 - i] = (byte) (writeSeq >>> (8 * i));
@@ -676,6 +991,9 @@ public final class TlsConnection {
     }
 
     private byte[] decryptRecord(int type, byte[] data) throws IOException {
+        if (aeadSuite) {
+            return decryptRecordGcm(type, data);
+        }
         boolean implicit = recordVersion < 0x0302;
         byte[] iv;
         int ctOff;
@@ -739,6 +1057,55 @@ public final class TlsConnection {
         }
         readSeq++;
         return slice(plain, 0, fragLen);
+    }
+
+    /** TLS 1.2 的 AES-GCM:explicit_nonce(8) || ciphertext || tag(16),AAD 带序列号 */
+    private byte[] encryptRecordGcm(int type, byte[] data, int off, int len) {
+        byte[] explicit = new byte[8];
+        for (int i = 0; i < 8; i++) {
+            explicit[7 - i] = (byte) (writeSeq >>> (8 * i));
+        }
+        byte[] nonce = new byte[12];
+        System.arraycopy(clientGcmSalt, 0, nonce, 0, 4);
+        System.arraycopy(explicit, 0, nonce, 4, 8);
+        byte[] aad = new byte[13];
+        System.arraycopy(explicit, 0, aad, 0, 8);
+        aad[8] = (byte) type;
+        aad[9] = (byte) ((recordVersion >> 8) & 0xFF);
+        aad[10] = (byte) (recordVersion & 0xFF);
+        aad[11] = (byte) ((len >> 8) & 0xFF);
+        aad[12] = (byte) (len & 0xFF);
+        byte[] out = new byte[8 + len + 16];
+        System.arraycopy(explicit, 0, out, 0, 8);
+        writeGcm12.encrypt(nonce, aad, 0, 13, data, off, len, out, 8);
+        writeSeq++;
+        return out;
+    }
+
+    private byte[] decryptRecordGcm(int type, byte[] data) throws IOException {
+        if (data.length < 24) {
+            throw new IOException("TLS GCM 记录过短");
+        }
+        int len = data.length - 8 - 16;
+        byte[] explicit = slice(data, 0, 8);
+        byte[] nonce = new byte[12];
+        System.arraycopy(serverGcmSalt, 0, nonce, 0, 4);
+        System.arraycopy(explicit, 0, nonce, 4, 8);
+        byte[] aad = new byte[13];
+        for (int i = 0; i < 8; i++) {
+            aad[7 - i] = (byte) (readSeq >>> (8 * i));
+        }
+        aad[8] = (byte) type;
+        aad[9] = (byte) ((recordVersion >> 8) & 0xFF);
+        aad[10] = (byte) (recordVersion & 0xFF);
+        aad[11] = (byte) ((len >> 8) & 0xFF);
+        aad[12] = (byte) (len & 0xFF);
+        byte[] plain = new byte[len];
+        if (!readGcm12.decrypt(nonce, aad, 0, 13, data, 8, len, plain, 0)) {
+            throw new IOException("TLS GCM 记录认证失败");
+        }
+        readSeq++;
+        return plain;
     }
 
     private void readRecordRaw() throws IOException {
@@ -805,16 +1172,7 @@ public final class TlsConnection {
             if (hsLen >= 4) {
                 int bodyLen = ((hsStore[1] & 0xFF) << 16) | ((hsStore[2] & 0xFF) << 8) | (hsStore[3] & 0xFF);
                 if (hsLen >= 4 + bodyLen) {
-                    byte[] msg = new byte[4 + bodyLen];
-                    System.arraycopy(hsStore, 0, msg, 0, 4 + bodyLen);
-                    System.arraycopy(hsStore, 4 + bodyLen, hsStore, 0, hsLen - 4 - bodyLen);
-                    hsLen -= 4 + bodyLen;
-                    // 服务端 Finished 的 transcript 是"不含它自己"的那份
-                    if ((msg[0] & 0xFF) == HT_FINISHED) {
-                        transcriptBeforeServerFin = transcript.toByteArray();
-                    }
-                    transcript.write(msg, 0, msg.length);
-                    return msg;
+                    return takeBuffered();
                 }
             }
             readRecordRaw();
@@ -822,6 +1180,21 @@ public final class TlsConnection {
                 throw new IOException("握手期间连接被关闭");
             }
         }
+    }
+
+    /** 从缓冲里取出一条完整握手消息并记入 transcript */
+    private byte[] takeBuffered() {
+        int bodyLen = ((hsStore[1] & 0xFF) << 16) | ((hsStore[2] & 0xFF) << 8) | (hsStore[3] & 0xFF);
+        byte[] msg = new byte[4 + bodyLen];
+        System.arraycopy(hsStore, 0, msg, 0, 4 + bodyLen);
+        System.arraycopy(hsStore, 4 + bodyLen, hsStore, 0, hsLen - 4 - bodyLen);
+        hsLen -= 4 + bodyLen;
+        // 服务端 Finished 的 transcript 是"不含它自己"的那份
+        if ((msg[0] & 0xFF) == HT_FINISHED) {
+            transcriptBeforeServerFin = transcript.toByteArray();
+        }
+        transcript.write(msg, 0, msg.length);
+        return msg;
     }
 
     private void sendHandshake(int type, byte[] body) throws IOException {
@@ -860,7 +1233,18 @@ public final class TlsConnection {
 
         byte[] zeros = new byte[32];
         byte[] emptyHash = Sha256.digest(new byte[0]);
-        byte[] earlySecret = Hkdf.extract(zeros, zeros);
+        byte[] earlySecret;
+        if (pskAccepted) {
+            if (resume == null || offeredPsk == null) {
+                throw new IOException("服务端选择了未提供的 PSK");
+            }
+            if (suite != resume.suite) {
+                throw new IOException("会话恢复套件不一致: 0x" + Integer.toHexString(suite));
+            }
+            earlySecret = Hkdf.extract(zeros, offeredPsk);
+        } else {
+            earlySecret = Hkdf.extract(zeros, zeros);
+        }
         byte[] derived = Hkdf.expandLabel(earlySecret, "derived", emptyHash, 32);
         hsSecret = Hkdf.extract(derived, sharedSecret);
         byte[] thSh = Sha256.digest(transcript.toByteArray());
@@ -874,21 +1258,26 @@ public final class TlsConnection {
                 Hkdf.expandLabel(clientHsSecret, "iv", new byte[0], 12));
 
         // EncryptedExtensions
-        expectType(nextHandshake(), 8, "EncryptedExtensions");
-        // Certificate
-        byte[] certMsg = expectType(nextHandshake(), 11, "Certificate");
-        byte[] leaf = firstCert13(certMsg);
-        checkValidity(leaf);
-        if (pinSha256 != null && pinSha256.length() > 0) {
-            String got = hex(Sha256.digest(leaf));
-            if (!got.equalsIgnoreCase(pinSha256)) {
-                throw new IOException("证书指纹不匹配");
+        byte[] ee = expectType(nextHandshake(), 8, "EncryptedExtensions");
+        parseEarlyDataExt(ee);
+        if (pskAccepted) {
+            resumed = true;
+        } else {
+            // Certificate
+            byte[] certMsg = expectType(nextHandshake(), 11, "Certificate");
+            byte[] leaf = firstCert13(certMsg);
+            checkValidity(leaf);
+            if (pinSha256 != null && pinSha256.length() > 0) {
+                String got = hex(Sha256.digest(leaf));
+                if (!got.equalsIgnoreCase(pinSha256)) {
+                    throw new IOException("证书指纹不匹配");
+                }
             }
+            // CertificateVerify
+            byte[] thBeforeCv = Sha256.digest(transcript.toByteArray());
+            byte[] cv = expectType(nextHandshake(), 15, "CertificateVerify");
+            verifyCertVerify13(cv, leaf, thBeforeCv);
         }
-        // CertificateVerify
-        byte[] thBeforeCv = Sha256.digest(transcript.toByteArray());
-        byte[] cv = expectType(nextHandshake(), 15, "CertificateVerify");
-        verifyCertVerify13(cv, leaf, thBeforeCv);
 
         // server Finished
         byte[] thBeforeFin = Sha256.digest(transcript.toByteArray());
@@ -905,9 +1294,26 @@ public final class TlsConnection {
         clientAppSecret = Hkdf.expandLabel(masterSecret, "c ap traffic", thApp, 32);
         serverAppSecret = Hkdf.expandLabel(masterSecret, "s ap traffic", thApp, 32);
 
-        // 客户端 Finished(仍在握手密钥下)
+        // 0-RTT 被接受:EndOfEarlyData 仍用 0-RTT 密钥加密(RFC 8446 §4.5),
+        // 之后切回握手密钥发 Finished
+        if (earlyDataSent && earlyDataAccepted) {
+            AesGcm hsGcm = writeGcm;
+            byte[] hsIv = writeIv13;
+            long hsSeq = writeSeq;
+            writeGcm = earlyWriteGcm;
+            writeIv13 = earlyWriteIv;
+            writeSeq = earlyWriteSeq;
+            sendHandshake(HT_END_OF_EARLY_DATA, new byte[0]);
+            writeGcm = hsGcm;
+            writeIv13 = hsIv;
+            writeSeq = hsSeq;
+        }
+        byte[] thFin = Sha256.digest(transcript.toByteArray());
         byte[] cfk = Hkdf.expandLabel(clientHsSecret, "finished", new byte[0], 32);
-        sendHandshake(HT_FINISHED, Hmac.sha256(cfk, thApp));
+        sendHandshake(HT_FINISHED, Hmac.sha256(cfk, thFin));
+        // resumption_master_secret 覆盖到 client Finished 为止的 transcript
+        resumptionMaster = Hkdf.expandLabel(masterSecret, "res master",
+                Sha256.digest(transcript.toByteArray()), 32);
 
         // 切到应用密钥
         install13Keys(
@@ -915,6 +1321,110 @@ public final class TlsConnection {
                 Hkdf.expandLabel(serverAppSecret, "iv", new byte[0], 12),
                 Hkdf.expandLabel(clientAppSecret, "key", new byte[0], 16),
                 Hkdf.expandLabel(clientAppSecret, "iv", new byte[0], 12));
+        hsDone13 = true;
+    }
+
+    /** EncryptedExtensions 里有没有 early_data(0x002A)扩展 */
+    private void parseEarlyDataExt(byte[] ee) throws IOException {
+        if (ee.length < 2) {
+            return;
+        }
+        int end = Math.min(ee.length, 2 + (((ee[0] & 0xFF) << 8) | (ee[1] & 0xFF)));
+        int p = 2;
+        boolean seen = false;
+        while (p + 4 <= end) {
+            int type = ((ee[p] & 0xFF) << 8) | (ee[p + 1] & 0xFF);
+            int len = ((ee[p + 2] & 0xFF) << 8) | (ee[p + 3] & 0xFF);
+            p += 4;
+            if (type == 0x002A) {
+                seen = true;
+            }
+            p += len;
+        }
+        if (seen && !earlyDataOffered) {
+            throw new IOException("服务端接受了未提供的 0-RTT 数据");
+        }
+        if (seen && earlyDataOffered) {
+            earlyDataAccepted = true;
+        }
+    }
+
+    /** 应用阶段收到的握手消息:TLS 1.3 的 NewSessionTicket / KeyUpdate */
+    private void drain13PostHandshake() throws IOException {
+        while (hsLen >= 4) {
+            int bodyLen = ((hsStore[1] & 0xFF) << 16) | ((hsStore[2] & 0xFF) << 8) | (hsStore[3] & 0xFF);
+            if (hsLen < 4 + bodyLen) {
+                return;
+            }
+            byte[] msg = new byte[4 + bodyLen];
+            System.arraycopy(hsStore, 0, msg, 0, 4 + bodyLen);
+            System.arraycopy(hsStore, 4 + bodyLen, hsStore, 0, hsLen - 4 - bodyLen);
+            hsLen -= 4 + bodyLen;
+            int type = msg[0] & 0xFF;
+            if (type == HT_NEW_SESSION_TICKET) {
+                parseNewSessionTicket(body(msg));
+            } else if (type == HT_KEY_UPDATE) {
+                if (bodyLen < 1) {
+                    throw new IOException("KeyUpdate 消息为空");
+                }
+                serverAppSecret = Hkdf.expandLabel(serverAppSecret, "traffic upd",
+                        new byte[0], 32);
+                readGcm = new AesGcm(Hkdf.expandLabel(serverAppSecret, "key", new byte[0], 16));
+                readIv13 = Hkdf.expandLabel(serverAppSecret, "iv", new byte[0], 12);
+                readSeq = 0;
+            }
+        }
+    }
+
+    private void parseNewSessionTicket(byte[] body) throws IOException {
+        if (resumptionMaster == null || body.length < 8) {
+            return;
+        }
+        int p = 0;
+        long lifetime = readU32(body, p);
+        p += 4;
+        long ageAdd = readU32(body, p);
+        p += 4;
+        int nonceLen = body[p++] & 0xFF;
+        if (p + nonceLen + 2 > body.length) {
+            throw new IOException("NewSessionTicket 过短");
+        }
+        byte[] nonce = slice(body, p, nonceLen);
+        p += nonceLen;
+        int tlen = ((body[p] & 0xFF) << 8) | (body[p + 1] & 0xFF);
+        p += 2;
+        if (p + tlen > body.length) {
+            throw new IOException("NewSessionTicket 长度越界");
+        }
+        byte[] ticket = slice(body, p, tlen);
+        p += tlen;
+        int maxEarly = 0;
+        if (p + 2 <= body.length) {
+            int extLen = ((body[p] & 0xFF) << 8) | (body[p + 1] & 0xFF);
+            p += 2;
+            int end = Math.min(body.length, p + extLen);
+            while (p + 4 <= end) {
+                int type = ((body[p] & 0xFF) << 8) | (body[p + 1] & 0xFF);
+                int len = ((body[p + 2] & 0xFF) << 8) | (body[p + 3] & 0xFF);
+                p += 4;
+                if (type == 0x002A && len == 4 && p + 4 <= end) {
+                    long m = readU32(body, p);
+                    maxEarly = m > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) m;
+                }
+                p += len;
+            }
+        }
+        TlsSession s = new TlsSession();
+        s.host = host;
+        s.version = 0x0304;
+        s.suite = suite;
+        s.ticket = ticket;
+        s.lifetime = lifetime;
+        s.ageAdd = ageAdd;
+        s.receivedAt = System.currentTimeMillis();
+        s.psk = Hkdf.expandLabel(resumptionMaster, "resumption", nonce, 32);
+        s.maxEarlyData = maxEarly;
+        TlsSessionCache.put(host, s);
     }
 
     private static byte[] expectType(byte[] msg, int type, String what) throws IOException {
@@ -996,6 +1506,9 @@ public final class TlsConnection {
         int contentLen = last;
         if (innerType == CT_HS) {
             appendHs(plain, contentLen);
+            if (hsDone13) {
+                drain13PostHandshake();
+            }
         } else if (innerType == CT_ALERT) {
             if (contentLen >= 2 && plain[1] == 0) {
                 eof = true;
@@ -1207,6 +1720,44 @@ public final class TlsConnection {
     private static final byte[] SHA1_DI = {
         0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a, 0x05, 0x00, 0x04, 0x14
     };
+
+    /** ServerKeyExchange 的签名校验:RSA(PKCS#1 v1.5 / PSS / 1.0 老式)与 ECDSA */
+    private boolean verifySkeSig(byte[] signed, byte[] sig, int hashAlg, int sigAlg,
+                                 byte[] leaf, TlsCert.RsaKey rsa) throws IOException {
+        if (sigAlg == 3) {
+            BigInteger[] ec = TlsCert.ecPublicKey(leaf);
+            byte[] hash;
+            if (hashAlg == 4) {
+                hash = Sha256.digest(signed);
+            } else if (hashAlg == 2) {
+                hash = Sha1.digest(signed);
+            } else {
+                return false;
+            }
+            return Ecdsa.verify(hash, sig, ec[0], ec[1]);
+        }
+        if (rsa == null) {
+            return false;
+        }
+        if (recordVersion < 0x0303 && sigAlg == 1) {
+            // TLS 1.0/1.1 的老式 RSA 签名:PKCS#1 v1.5 填充里直接放
+            // MD5||SHA1(36 字节),没有 DigestInfo 结构
+            return verifyLegacyRsa(rsa, sig, signed);
+        }
+        if (sigAlg == 4) {
+            // rsa_pss_rsae_sha256(0x0804):TLS 1.2 里服务端也可能选这个
+            return Pss.verify(rsa, sig, signed);
+        }
+        if (sigAlg == 1) {
+            boolean ok = verifyRsa(rsa, sig, signed, hashAlg);
+            if (!ok && hashAlg == 2) {
+                // 有些实现对 TLS 1.0/1.1 的 SKE 仍用 SHA-256 签名
+                ok = verifyRsa(rsa, sig, signed, 4);
+            }
+            return ok;
+        }
+        return false;
+    }
 
     /** TLS 1.0/1.1 的老式 RSA 签名:EM = 00 01 FF..FF 00 || MD5(msg) || SHA1(msg) */
     private static boolean verifyLegacyRsa(TlsCert.RsaKey key, byte[] sig, byte[] data) {

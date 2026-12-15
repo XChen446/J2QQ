@@ -71,16 +71,21 @@ public final class HttpFetch {
     public static byte[] doGet(InputStream rawIn, OutputStream rawOut,
                                String host, int port, String path, int maxBytes) throws IOException {
         TlsConnection tls = new TlsConnection(rawIn, rawOut, host);
-        tls.handshake();
-
-        OutputStream out = tls.outputStream();
         String req = "GET " + path + " HTTP/1.1\r\n"
                 + "Host: " + host + "\r\n"
                 + "Connection: close\r\n"
                 + "User-Agent: J2QQ\r\n"
                 + "Accept: */*\r\n\r\n";
-        out.write(req.getBytes("UTF-8"));
-        out.flush();
+        byte[] reqBytes = req.getBytes("UTF-8");
+        // 有可恢复票据且服务端允许时,GET 请求作为 0-RTT early data 提前发出;
+        // 没被接受(首次连接/不支持)就在握手完成后再发一遍。GET 幂等,重放无害。
+        tls.setEarlyData(reqBytes);
+        tls.handshake();
+        if (!tls.isEarlyDataAccepted()) {
+            OutputStream out = tls.outputStream();
+            out.write(reqBytes);
+            out.flush();
+        }
 
         InputStream in = tls.inputStream();
         String status = readLine(in);

@@ -87,7 +87,7 @@ MIDlet-Permissions: javax.microedition.io.Connector.socket,\
 | 项 | 决定 | 为什么 |
 |---|---|---|
 | 传输 | **WS over `SocketConnection`** | 老代码本来就裸 socket，加一层 WS 增量最小 |
-| TLS | **自带 TLS 1.2 实现**（`tls/` 包）：ECDHE_RSA_AES128_CBC_SHA256/SHA1 + SNI | J2ME 无系统 TLS；Cloudflare 只接 ECDHE；实测连通过 CF 边缘 |
+| TLS | **自带 TLS 1.0–1.3 实现**（`tls/` 包）：ECDHE RSA/ECDSA + AES-CBC/GCM + SNI + 会话恢复 + 0-RTT | J2ME 无系统 TLS；Cloudflare 只接 ECDHE；实测连通过 CF 边缘 |
 | 证书校验 | **不校验证书链**（可选 SHA-256 指纹 pin） | J2ME 没有根证书库 |
 | `Sec-WebSocket-Accept` | **不校验** | 那个头是客户端验服务器的，忽略即可，省掉 SHA-1 实现 |
 | 客户端掩码 | `java.util.Random` | CLDC 无 `SecureRandom`；RFC 只要求随机 |
@@ -122,7 +122,7 @@ MIDlet-Permissions: javax.microedition.io.Connector.socket,\
 1. 上报格式必须是 `array`；
 2. 「上报自身消息」必须打开；
 3. WS 可达（独立 `websocketServers` 或 `httpServers.enableWebsocket`）；
-4. 只能 `ws://`，J2ME 没有 TLS。
+4. `ws://` 或 `wss://`（客户端自带 TLS，见 §8.1）。
 
 ---
 
@@ -201,6 +201,16 @@ j2qq/
     `Socket$SocketInputStream` 私有字段会被模块系统拒。
 20. **焦点会跑**：点过「发送/表情/+」后焦点在按钮上，键盘输入不再进输入框。
     已修：发送后、点表情后、点消息区后都 `setFocus(input)`。
+21. **TLS 1.2 会话恢复要求 Extended Master Secret**（RFC 7627）：JDK 服务端会以
+    "missing Extended Master Secret" 中止缩略握手。已实现
+    `master = PRF(premaster, "extended master secret", transcript 到 CKE)`。
+22. **TLS 1.2 的 session_ticket 扩展体就是票据原文**（没有内嵌长度，JDK 的
+    `SessionTicketSpec` 直接读偏移）；TLS 1.3 的 `pre_shared_key` 里 binders 向量长度
+    是 2 字节（少写 1 字节会让服务端报 extension 解析失败）。
+23. **缩写握手的 Finished 顺序与完整握手相反**：服务端先 Finished、客户端后 Finished；
+    客户端 Finished 的哈希覆盖服务端 Finished。
+24. **0-RTT 的 EndOfEarlyData 仍用 0-RTT 密钥加密**（RFC 8446 §4.5），发完才切回握手密钥
+    发 Finished；`client_early_traffic_secret` 用完整 ClientHello（含 binder）的 transcript hash。
 
 ---
 
@@ -217,6 +227,7 @@ j2qq/
 | 6 | UI 改造 | 4 标签 + 聊天页 + 资料 + 设置 + 连接页 |
 | 7 | 删死界面 + 补权限 | jar 无 javax、jad 三条权限 |
 | 8 | **真机等价验证** | KEmulator + NapCat 实测通过（§8） |
+| 9 | TLS 客户端 | 1.0–1.3 + GCM/ECDHE_ECDSA + 会话恢复 + 0-RTT，TLS 自测 28 项（§8.1） |
 
 ### 剩下 / 可选
 | # | 任务 | 说明 |
@@ -231,7 +242,7 @@ j2qq/
 ## 8. 怎么验证
 
 ```bat
-check.bat     :: 语法 + 173 项断言,应当几秒内退出 0
+check.bat     :: 语法 + 201 项断言（0-RTT 用例需要本机 openssl,没有则 SKIP）,应当几秒内退出 0
 build.bat     :: 产物 bin\J2QQ.jar + bin\J2QQ.jad（已含 ClassFixer）
 ```
 
@@ -239,7 +250,7 @@ build.bat     :: 产物 bin\J2QQ.jar + bin\J2QQ.jad（已含 ClassFixer）
 
 ```bat
 jar tf bin\J2QQ.jar | findstr javax      :: 应无输出
-type bin\J2QQ.jad                          :: 应有 MIDlet-Permissions 两行
+type bin\J2QQ.jad                          :: 应有 MIDlet-Permissions 三行
 ```
 
 ### KEmulator nnmod 端到端（实测路径）
@@ -271,24 +282,34 @@ type bin\J2QQ.jad                          :: 应有 MIDlet-Permissions 两行
 
 ```
 src/com/qq/client/tls/
-  TlsConnection.java  TLS 1.2 握手 + 记录层(显式 IV、CBC、HMAC、序列号)
-  P256.java           NIST P-256 ECDHE(雅可比坐标,CLDC 的 BigInteger)
-  Aes.java            AES-128 分组变换
-  Sha256/Sha1/Hmac.java
-  TlsPrf.java         P_SHA256
-  TlsCert.java        极简 DER:从 X.509 取 RSA 公钥
+  TlsConnection.java   TLS 1.0–1.3 握手 + 记录层（CBC/HMAC、GCM、HKDF、0-RTT）
+  TlsSession.java      可恢复会话
+  TlsSessionCache.java 按主机的进程内缓存
+  P256.java            NIST P-256 ECDHE（雅可比坐标，CLDC 的 BigInteger）
+  Ecdsa.java / Pss.java / TlsCert.java   证书公钥、验签、有效期
+  Aes.java / AesGcm.java                 AES-128 分组与 GCM
+  Sha256/Sha1/Md5/Hmac/Hkdf/TlsPrf.java
 ```
 
-- 套件：`ECDHE_RSA_AES128_CBC_SHA256`(0xC027)、`ECDHE_RSA_AES128_CBC_SHA`(0xC013)
-- 带 SNI、supported_groups、signature_algorithms(PKCS#1 v1.5)
+- 一个 ClientHello 同时给出 TLS 1.3 / 1.2 / 1.1 / 1.0，由服务端选版本
+- 套件：`TLS_AES_128_GCM_SHA256`、`ECDHE_RSA_AES128_{CBC_SHA256,CBC_SHA,GCM_SHA256}`、
+  `ECDHE_ECDSA_AES128_{CBC_SHA256,CBC_SHA,GCM_SHA256}`
+- 带 SNI、supported_groups、signature_algorithms（PSS / ECDSA / PKCS#1 v1.5）、
+  Extended Master Secret（RFC 7627）
+- **会话恢复**：TLS 1.3 PSK ticket（NewSessionTicket → PSK → binder）与 TLS 1.2
+  session id / RFC 5077 ticket；`TlsSessionCache` 按主机缓存，连接自动尝试恢复
+- **0-RTT**：票据带 `max_early_data_size` 时，`HttpFetch` 把 GET 当 early data 发出；
+  `TlsConnection.setEarlyData()` 是入口，`isEarlyDataAccepted()` 决定是否重发
 - `OneBotWs.fromUrl` 接受 `wss://`（默认 443），`connectOnce` 先做 TLS 再做 WS Upgrade
 - `net/HttpFetch`：HTTPS GET（TLS + 极简 HTTP，Content-Length/chunked/EOF）。
   `ImageLoader` 的 `https://` 走它，旧的「https 失败退回 http」已删
 - `HttpFetch.doGet` 接裸的 In/Out 流，不依赖 Connector —— 桌面可测
-- 验证：`check.bat` 的第 5 步（JDK SSLServerSocket，两个套件 + 大载荷）；
+- 验证：`check.bat` 第 5 步 —— JDK SSLServerSocket（RSA/ECDSA × CBC/GCM、版本矩阵
+  1.0/1.1/1.2/1.3、大载荷、TLS 1.3 与 TLS 1.2 会话恢复）+ OpenSSL `s_server`（0-RTT）；
   另实测 `TlsConnection` 直连 `cloudflare.com:443` 握手成功并拿到 HTTP 响应
 
-**限制**：不校验证书链（有 `setPinSha256` 入口，未接 UI）；不支持 TLS 1.3 / GCM / 会话恢复。
+**限制**：不校验证书链，只校验有效期（notBefore/notAfter；`setPinSha256` 入口未接 UI）。
+不支持客户端证书、ALPN / HTTP/2。
 
 ---
 

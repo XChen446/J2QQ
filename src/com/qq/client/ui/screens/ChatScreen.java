@@ -2,6 +2,7 @@ package com.qq.client.ui.screens;
 
 import java.util.Calendar;
 import java.util.Date;
+import java.util.Hashtable;
 import java.util.Vector;
 
 import javax.microedition.lcdui.Graphics;
@@ -32,24 +33,21 @@ import com.qq.client.ui.UIManager;
  */
 public class ChatScreen extends Screen {
 
-    private static final String[] EMO = {
-        ":) ", ":( ", ":D ", ";) ", ":P ", ":o ", ">_< ", "T_T ",
-        "[微笑]", "[大笑]", "[汗]", "[亲亲]"
-    };
-
-    /** 表情面板对应的 QQ 原生表情 ID */
-    private static final int[] FACE_IDS = { 14, 1, 13, 12, 20, 15, 19, 9, 14, 13, 18, 53 };
-
     /** 会话键 "u123" / "g456" */
     private final String friend;
     private final Vector msgs = new Vector();      // Message
     private final Vector msgLines = new Vector();  // 每条消息对应 Vector(String) 换行结果
     private final Field input = new Field("");
     private final Button btnSend = new Button("发送");
-    private final Button btnEmoji = new Button("表情");
+    private final Button btnEmoji = new Button("收藏");
     private final Button btnAttach = new Button("+");
 
     private boolean emojiOpen = false;
+    /** 收藏表情缩略图 URL -> Image(UI 线程读写) */
+    private final Hashtable favImgs = new Hashtable();
+    private static final int FAV_COLS = 6;
+    private static final int FAV_ROWS = 2;
+    private static final int FAV_KH = 44;
     private int scrollPx = 0;      // 0 = 底部
     private boolean atBottom = true;
     private int totalH = 0;
@@ -133,6 +131,9 @@ public class ChatScreen extends Screen {
         btnEmoji.action = new Runnable() {
             public void run() {
                 emojiOpen = !emojiOpen;
+                if (emojiOpen && !session.favoritesLoaded) {
+                    session.requestFavoriteFaces();
+                }
                 repaint();
             }
         };
@@ -172,7 +173,7 @@ public class ChatScreen extends Screen {
 
     /** 本地回显自己发出的图片 */
     private void addLocalImage(byte[] data) {
-        Message m = new Message("图片", true);
+        Message m = new Message("[图片]", true);
         m.time = System.currentTimeMillis() / 1000;
         m.media = Message.MEDIA_IMAGE;
         m.mediaUrl = "local";
@@ -211,14 +212,18 @@ public class ChatScreen extends Screen {
         session.touchConversation(friend);
     }
 
-    /** 点表情面板:发 QQ 原生表情段,并在本地回显一个气泡 */
-    private void sendEmoji(int i) {
+    /** 点收藏表情:URL 直接作为 image 段的 file,本地先显示缩略图 */
+    private void sendFavorite(String url) {
         emojiOpen = false;
-        session.sendFace(friend, FACE_IDS[i]);
-        Message m = new Message(EMO[i].trim(), true);
+        Message m = new Message("[图片]", true);
         m.time = System.currentTimeMillis() / 1000;
+        m.media = Message.MEDIA_IMAGE;
+        m.mediaUrl = url;
+        m.imgState = 0;
         addMessage(m);
+        loadImage(m);
         session.touchConversation(friend);
+        session.sendImageUrl(friend, url);
         setFocus(input);
         repaint();
     }
@@ -666,7 +671,7 @@ public class ChatScreen extends Screen {
         input.paint(g);
         btnSend.paint(g);
         if (emojiOpen) {
-            paintEmoji(g);
+            paintFavorites(g);
         }
     }
 
@@ -810,24 +815,95 @@ public class ChatScreen extends Screen {
                 Graphics.TOP | Graphics.HCENTER);
     }
 
-    private void paintEmoji(Graphics g) {
-        int cols = 6, rows = 2;
-        int kw = w / cols;
-        int kh = 26;
-        int panelY = inputY - rows * kh - 4;
+    private void paintFavorites(Graphics g) {
+        int kw = w / FAV_COLS;
+        int panelY = inputY - FAV_ROWS * FAV_KH - 4;
         g.setColor(0xFFFFFF);
-        g.fillRoundRect(4, panelY, w - 8, rows * kh + 4, 10, 10);
+        g.fillRoundRect(4, panelY, w - 8, FAV_ROWS * FAV_KH + 4, 10, 10);
         g.setColor(UI.C_CARD_BD);
-        g.drawRoundRect(4, panelY, w - 9, rows * kh + 3, 10, 10);
-        g.setFont(UI.F_SMALL);
-        for (int i = 0; i < EMO.length && i < rows * cols; i++) {
-            int r = i / cols, c = i % cols;
-            g.setColor(UI.C_TEXT);
-            String label = EMO[i].length() > 5 ? EMO[i].substring(0, 4) : EMO[i];
-            g.drawString(label, c * kw + kw / 2,
-                    panelY + 2 + r * kh + (kh - UI.F_SMALL.getHeight()) / 2,
-                    Graphics.TOP | Graphics.HCENTER);
+        g.drawRoundRect(4, panelY, w - 9, FAV_ROWS * FAV_KH + 3, 10, 10);
+        Vector faces = session.favoriteFaces;
+        if (faces.size() == 0) {
+            g.setFont(UI.F_SMALL);
+            g.setColor(UI.C_DIM);
+            String t = session.favoritesLoaded ? "没有收藏表情" : "正在同步收藏表情...";
+            g.drawString(t, w / 2, panelY + (FAV_ROWS * FAV_KH) / 2
+                    - UI.F_SMALL.getHeight() / 2, Graphics.TOP | Graphics.HCENTER);
+            return;
         }
+        for (int i = 0; i < faces.size() && i < FAV_ROWS * FAV_COLS; i++) {
+            int r = i / FAV_COLS;
+            int c = i % FAV_COLS;
+            int cx = c * kw + kw / 2;
+            int cy = panelY + 2 + r * FAV_KH;
+            String url = (String) faces.elementAt(i);
+            Image img = (Image) favImgs.get(url);
+            if (img == null) {
+                Image cached = ImageLoader.cached(url);
+                if (cached != null) {
+                    img = scaleToBox(cached, 36, 36);
+                    favImgs.put(url, img);
+                }
+            }
+            if (img != null) {
+                g.drawImage(img, cx, cy + (FAV_KH - img.getHeight()) / 2,
+                        Graphics.TOP | Graphics.HCENTER);
+            } else {
+                ensureFavImage(url);
+                g.setColor(0xEEF2F7);
+                g.fillRoundRect(cx - 18, cy + 4, 36, 36, 6, 6);
+                g.setColor(UI.C_CARD_BD);
+                g.drawRoundRect(cx - 18, cy + 4, 35, 35, 6, 6);
+            }
+        }
+    }
+
+    private void ensureFavImage(final String url) {
+        if (favImgs.containsKey(url)) {
+            return;
+        }
+        Image cached = ImageLoader.cached(url);
+        if (cached != null) {
+            favImgs.put(url, scaleToBox(cached, 36, 36));
+            return;
+        }
+        if (ImageLoader.isFailed(url) || ImageLoader.isLoading(url)) {
+            return;
+        }
+        ImageLoader.load(url, new ImageLoader.Listener() {
+            public void imageLoaded(String u, Image img) {
+                if (img != null) {
+                    favImgs.put(u, scaleToBox(img, 36, 36));
+                }
+                ChatScreen.this.repaint();
+            }
+        });
+    }
+
+    /** 等比缩进 36x36 格子 */
+    private static Image scaleToBox(Image src, int maxW, int maxH) {
+        int iw = src.getWidth();
+        int ih = src.getHeight();
+        if (iw <= 0 || ih <= 0) {
+            return src;
+        }
+        int tw = iw;
+        int th = ih;
+        if (tw > maxW) {
+            th = th * maxW / tw;
+            tw = maxW;
+        }
+        if (th > maxH) {
+            tw = tw * maxH / th;
+            th = maxH;
+        }
+        if (tw < 1) {
+            tw = 1;
+        }
+        if (th < 1) {
+            th = 1;
+        }
+        return scaleNearest(src, tw, th);
     }
 
     // ---------------- 触屏与菜单 ----------------
@@ -967,20 +1043,20 @@ public class ChatScreen extends Screen {
             return;
         }
         if (emojiOpen) {
-            int cols = 6, rows = 2, kh = 26;
-            int panelY = inputY - rows * kh - 4;
+            int panelY = inputY - FAV_ROWS * FAV_KH - 4;
             if (py >= panelY && py < inputY) {
-                int c = Math.min(cols - 1, Math.max(0, px * cols / w));
-                int r = Math.min(rows - 1, Math.max(0, (py - panelY - 2) / kh));
-                int i = r * cols + c;
-                if (i >= 0 && i < EMO.length) {
-                    sendEmoji(i);
+                int c = Math.min(FAV_COLS - 1, Math.max(0, px * FAV_COLS / w));
+                int r = Math.min(FAV_ROWS - 1, Math.max(0, (py - panelY - 2) / FAV_KH));
+                int i = r * FAV_COLS + c;
+                Vector faces = session.favoriteFaces;
+                if (i >= 0 && i < faces.size()) {
+                    sendFavorite((String) faces.elementAt(i));
                     return;
                 }
-                emojiOpen = false;
-                repaint();
-                return;
             }
+            emojiOpen = false;
+            repaint();
+            return;
         }
         if (py >= msgAreaY && py < inputY) {
             // 点消息区时把焦点回给输入框,这样点完能直接继续打字

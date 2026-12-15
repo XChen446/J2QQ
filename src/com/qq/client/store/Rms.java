@@ -25,6 +25,7 @@ public final class Rms {
     private static final String STORE_GROUPS = "j2qq_groups";
     private static final String STORE_SELF = "j2qq_self";
     private static final String STORE_CHATS = "j2qq_chats";
+    private static final String STORE_FACES = "j2qq_faces";
 
     /** 上限:防止异常数据把 RMS 撑爆(真实账号远达不到) */
     private static final int MAX_RECORDS = 4000;
@@ -112,6 +113,30 @@ public final class Rms {
             if (c != null) {
                 out.addElement(c);
             }
+        }
+        return out;
+    }
+
+    // ---------------- 收藏表情(URL) ----------------
+
+    public static void saveFaces(Vector urls) {
+        Vector lines = new Vector();
+        if (urls != null) {
+            for (int i = 0; i < urls.size() && i < 200; i++) {
+                Object o = urls.elementAt(i);
+                if (o instanceof String) {
+                    lines.addElement((String) o);
+                }
+            }
+        }
+        writeAll(STORE_FACES, lines);
+    }
+
+    public static Vector loadFaces() {
+        Vector out = new Vector();
+        Vector lines = readAll(STORE_FACES);
+        for (int i = 0; i < lines.size(); i++) {
+            out.addElement(lines.elementAt(i));
         }
         return out;
     }

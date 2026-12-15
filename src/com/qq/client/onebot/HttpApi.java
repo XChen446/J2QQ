@@ -363,6 +363,13 @@ public final class HttpApi {
         return call("get_recent_contact", p, sink);
     }
 
+    /** 非标准扩展:账号收藏的表情(NapCat/LLOneBot 系),返回图片 URL 列表 */
+    public String fetchCustomFace(int count, Api.Sink sink) {
+        Hashtable p = Api.params();
+        Api.putLong(p, "count", count);
+        return call("fetch_custom_face", p, sink);
+    }
+
     // ---------------- 工作线程 ----------------
 
     private void loop() {

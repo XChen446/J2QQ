@@ -43,6 +43,8 @@
 ## 扩展接口
 
 - `get_friends_with_category` / `get_*_msg_history` 是 README 声明的前提条件，不做兜底/降级分支。
+- 收藏表情是可选扩展 `fetch_custom_face`：返回 URL 列表，发送时 URL 直接放 image 段的 `file`，
+  不做 base64；不支持时面板为空。
 - OneBot 11 没有 `get_supported_actions`（那是 OneBot 12 的元动作）；不要假设能枚举协议端能力。
   要探能力只能启动时对已知扩展动作试探、按 `retcode 1404` 判定，且不要做成静默降级。
 - 历史分页同时带 `message_id` 和 `message_seq`（各自传真实值，不要强相等）；响应会包含游标本身，

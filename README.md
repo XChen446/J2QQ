@@ -36,6 +36,9 @@
 主流协议端（NapCat / Lagrange / go-cqhttp）都实现了它们，实测 NapCat 三个都通。
 **客户端不做兼容兜底**：拿不到就只是没有分组名、没有历史消息，代码里没有降级分支。
 
+> 收藏表情另走可选的 `fetch_custom_face`（NapCat/LLOneBot 系扩展）：返回图片 URL 列表，
+> 发送时直接把 URL 放进 image 段的 `file`，不做 base64；协议端不支持时面板为空。
+
 ---
 
 ## 2. 构建
@@ -146,7 +149,7 @@ OneBot 的端口同时提供 HTTP API 与 WS，客户端按动作性质拆分：
 
 ## 4. 现在能做什么
 
-- 私聊 / 群聊收发（文本、QQ 原生表情、图片）
+- 私聊 / 群聊收发（文本、图片、账号收藏表情）
 - 会话列表（未读数、最后一条预览、时间；重启后从 RMS 恢复，冷启动用
   `get_recent_contact` 对照 lastSeen 标“有新消息”红点）
 - 好友列表（含 `get_friends_with_category` 分组，探测不到就降级）

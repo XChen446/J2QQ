@@ -74,6 +74,8 @@ public class Session implements OneBotWs.Listener {
     public static final int EVT_HISTORY = 34;
     /** 更早一页历史,data: Object[]{String key, Vector(Message), Boolean hasMore} */
     public static final int EVT_HISTORY_OLDER = 36;
+    /** 收藏表情 URL 列表,data: Vector(String) */
+    public static final int EVT_FAVORITES = 37;
     /** get_recent_contact 的近似结果,data: Vector(Conversation) */
     public static final int EVT_RECENT = 35;
 
@@ -121,6 +123,10 @@ public class Session implements OneBotWs.Listener {
     private final Hashtable chats = new Hashtable();
     /** key -> Conversation 会话缓存(未读/预览/lastSeen) */
     private final Hashtable conversations = new Hashtable();
+    /** 账号收藏表情的图片 URL(非标准 fetch_custom_face 扩展) */
+    public final Vector favoriteFaces = new Vector();
+    public volatile boolean favoritesLoaded;
+    private volatile boolean favoritesLoading;
 
     /** 诊断:最后一次异常 */
     public String lastError = "";
@@ -275,6 +281,7 @@ public class Session implements OneBotWs.Listener {
         requestFriends();
         requestGroups();
         probeRecentContacts();
+        requestFavoriteFaces();
     }
 
     public void onMessage(Json.Reader r) {
@@ -709,13 +716,18 @@ public class Session implements OneBotWs.Listener {
         return true;
     }
 
-    /** 发一个 QQ 原生表情 */
-    public void sendFace(String key, int faceId) {
+    /** 发一条收藏表情:直接把 URL 作为 image 段的 file,不在客户端做 base64 */
+    public boolean sendImageUrl(String key, String url) {
+        if (url == null || url.length() == 0) {
+            return false;
+        }
         Api a = api;
         if (a == null) {
-            return;
+            postEvent(EVT_SEND_FAIL, new String[] { "", "未连接" });
+            return false;
         }
-        sendVia(a, key, Segment.faceSegment(faceId), "");
+        sendVia(a, key, Segment.imageSegment(url), "");
+        return true;
     }
 
     private void sendVia(Api a, final String key, Vector segs, final String localId) {
@@ -890,6 +902,7 @@ public class Session implements OneBotWs.Listener {
     public void refreshAll() {
         requestFriends();
         requestGroups();
+        requestFavoriteFaces();
     }
 
     // ---------------- 复位 ----------------
@@ -908,6 +921,10 @@ public class Session implements OneBotWs.Listener {
         friendsLoaded = false;
         groupsLoaded = false;
         knownSelfId = 0;
+        favoriteFaces.removeAllElements();
+        favoritesLoaded = false;
+        favoritesLoading = false;
+        Rms.saveFaces(new Vector());
         versionInfo = "";
         demoMode = false;
     }
@@ -932,6 +949,13 @@ public class Session implements OneBotWs.Listener {
             for (int i = 0; i < cs.size(); i++) {
                 Conversation c = (Conversation) cs.elementAt(i);
                 conversations.put(c.key, c);
+            }
+            Vector faces = Rms.loadFaces();
+            for (int i = 0; i < faces.size(); i++) {
+                favoriteFaces.addElement(faces.elementAt(i));
+            }
+            if (favoriteFaces.size() > 0) {
+                favoritesLoaded = true;
             }
         } catch (Throwable t) {
             lastError = "读取缓存失败: " + OneBotWs.describe(t);
@@ -1029,6 +1053,14 @@ public class Session implements OneBotWs.Listener {
             saveChatsLater();
         } else if (evt == EVT_RECENT) {
             mergeRecent((Vector) data);
+        } else if (evt == EVT_FAVORITES) {
+            favoriteFaces.removeAllElements();
+            Vector v = (Vector) data;
+            for (int i = 0; i < v.size(); i++) {
+                favoriteFaces.addElement(v.elementAt(i));
+            }
+            favoritesLoaded = true;
+            saveFavoritesLater();
         } else if (evt == EVT_RECALL) {
             String[] o = (String[]) data;
             getChat(o[0]).markRecalled(o[1]);
@@ -1186,7 +1218,70 @@ public class Session implements OneBotWs.Listener {
         saveChatsLater();
     }
 
+    /**
+     * 拉账号收藏表情(fetch_custom_face,非标准扩展)。
+     * 返回的是图片 URL 列表;发送时直接把 URL 塞进 image 段,不做 base64。
+     * 不支持时 done(false),保留 RMS 里已有的缓存,面板不假装有数据。
+     */
+    public void requestFavoriteFaces() {
+        if (favoritesLoading) {
+            return;
+        }
+        final HttpApi a = http;
+        if (a == null) {
+            return;
+        }
+        favoritesLoading = true;
+        final Vector acc = new Vector();
+        a.fetchCustomFace(50, new Api.Sink() {
+            public void consume(Json.Reader r) throws java.io.IOException {
+                if (r.skipWs() != '[') {
+                    r.parseValue();
+                    return;
+                }
+                r.streamArray(new Json.ArrayVisitor() {
+                    public void onElement(Object v) throws java.io.IOException {
+                        if (v instanceof String) {
+                            String url = (String) v;
+                            if (url.length() > 0) {
+                                acc.addElement(url);
+                            }
+                            return;
+                        }
+                        Hashtable h = Json.map(v);
+                        if (h != null) {
+                            String url = Json.str(h, "url");
+                            if (url.length() > 0) {
+                                acc.addElement(url);
+                            }
+                        }
+                    }
+                });
+            }
+
+            public void done(boolean ok, String message) {
+                favoritesLoading = false;
+                favoritesLoaded = true;
+                if (ok) {
+                    postEvent(EVT_FAVORITES, acc);
+                }
+            }
+        });
+    }
+
     // ---------------- 落盘(放后台线程,别卡 UI) ----------------
+
+    private void saveFavoritesLater() {
+        final Vector copy = new Vector();
+        for (int i = 0; i < favoriteFaces.size(); i++) {
+            copy.addElement(favoriteFaces.elementAt(i));
+        }
+        spawnWriter(new Runnable() {
+            public void run() {
+                Rms.saveFaces(copy);
+            }
+        });
+    }
 
     private void saveChatsLater() {
         final Vector copy = new Vector();

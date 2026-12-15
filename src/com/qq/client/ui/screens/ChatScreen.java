@@ -398,12 +398,13 @@ public class ChatScreen extends Screen {
         }
     }
 
-    /** 当前最旧一条的协议端 message_id(本地临时 id 不算) */
-    public String oldestMessageId() {
+    /** 当前最旧一条的翻页锚点(本地临时 id 不算) */
+    private Message oldestPageAnchor() {
         for (int i = 0; i < msgs.size(); i++) {
             Message m = (Message) msgs.elementAt(i);
-            if (m.id != null && m.id.length() > 0 && m.id.charAt(0) != 'L') {
-                return m.id;
+            boolean realId = m.id != null && m.id.length() > 0 && m.id.charAt(0) != 'L';
+            if (realId || m.seq > 0) {
+                return m;
             }
         }
         return null;
@@ -417,14 +418,27 @@ public class ChatScreen extends Screen {
         if (now - lastOlderRequestMs < OLDER_COOLDOWN_MS) {
             return;
         }
-        String before = oldestMessageId();
-        if (before == null) {
+        Message anchor = oldestPageAnchor();
+        if (anchor == null) {
+            noMoreOlder = true;
+            return;
+        }
+        String beforeId = anchor.id != null && anchor.id.length() > 0
+                && anchor.id.charAt(0) != 'L' ? anchor.id : null;
+        long beforeSeq = anchor.seq;
+        if (beforeSeq <= 0 && beforeId != null) {
+            try {
+                beforeSeq = Long.parseLong(beforeId);
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        if (beforeId == null && beforeSeq <= 0) {
             noMoreOlder = true;
             return;
         }
         lastOlderRequestMs = now;
         loadingOlder = true;
-        session.requestHistoryBefore(friend, 20, before);
+        session.requestHistoryBefore(friend, 20, beforeId, beforeSeq);
     }
 
     /** 追加系统行(戳一戳、入群通知等) */

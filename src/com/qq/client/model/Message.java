@@ -30,6 +30,8 @@ public class Message {
     public long time;
     /** OneBot message_id(字符串形式,用于撤回匹配);null=无 */
     public String id;
+    /** OneBot message_seq(历史分页用;协议端可能缺省为 0) */
+    public long seq;
     /** ST_* */
     public int state = ST_NORMAL;
     /** MEDIA_* */

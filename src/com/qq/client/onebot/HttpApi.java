@@ -305,6 +305,15 @@ public final class HttpApi {
     }
 
     public String getGroupMsgHistory(long groupId, long count, String beforeId, Api.Sink sink) {
+        return getGroupMsgHistory(groupId, count, beforeId, 0L, sink);
+    }
+
+    /**
+     * 同时带 message_id 和 message_seq:不同协议端认的游标不一样,
+     * 两个都给能让它对上哪个用哪个。
+     */
+    public String getGroupMsgHistory(long groupId, long count, String beforeId,
+                                     long beforeSeq, Api.Sink sink) {
         Hashtable p = Api.params();
         Api.putLong(p, "group_id", groupId);
         Api.putLong(p, "count", count);
@@ -315,6 +324,9 @@ public final class HttpApi {
                 p.put("message_id", beforeId);
             }
         }
+        if (beforeSeq > 0) {
+            Api.putLong(p, "message_seq", beforeSeq);
+        }
         return call("get_group_msg_history", p, sink);
     }
 
@@ -323,6 +335,11 @@ public final class HttpApi {
     }
 
     public String getFriendMsgHistory(long userId, long count, String beforeId, Api.Sink sink) {
+        return getFriendMsgHistory(userId, count, beforeId, 0L, sink);
+    }
+
+    public String getFriendMsgHistory(long userId, long count, String beforeId,
+                                      long beforeSeq, Api.Sink sink) {
         Hashtable p = Api.params();
         Api.putLong(p, "user_id", userId);
         Api.putLong(p, "count", count);
@@ -332,6 +349,9 @@ public final class HttpApi {
             } catch (NumberFormatException e) {
                 p.put("message_id", beforeId);
             }
+        }
+        if (beforeSeq > 0) {
+            Api.putLong(p, "message_seq", beforeSeq);
         }
         return call("get_friend_msg_history", p, sink);
     }

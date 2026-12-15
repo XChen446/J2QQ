@@ -141,6 +141,7 @@ public final class EventParser {
 
         Message m = new Message("", p.self);
         m.id = messageIdText(ev);
+        m.seq = Json.lng(ev, "message_seq");
         m.time = Json.lng(ev, "time");
         if (m.time <= 0) {
             m.time = System.currentTimeMillis() / 1000;

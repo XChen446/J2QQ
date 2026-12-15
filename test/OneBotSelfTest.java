@@ -115,7 +115,7 @@ public class OneBotSelfTest {
     private static void testPrivateMessage() {
         System.out.println("[4] 私聊消息事件");
         String s = "{\"post_type\":\"message\",\"message_type\":\"private\","
-                + "\"time\":1735000000,\"self_id\":10001,\"message_id\":999,"
+                + "\"time\":1735000000,\"self_id\":10001,\"message_id\":999,\"message_seq\":123456,"
                 + "\"user_id\":20002,"
                 + "\"sender\":{\"user_id\":20002,\"nickname\":\"Tom\"},"
                 + "\"message\":[{\"type\":\"text\",\"data\":{\"text\":\"在吗\"}}]}";
@@ -125,6 +125,7 @@ public class OneBotSelfTest {
         check("不是自己发的", !p.self);
         check("文本 = 在吗", "在吗".equals(p.message.text));
         check("message_id 保留", "999".equals(p.message.id));
+        check("message_seq 保留", p.message.seq == 123456L);
         check("时间保留", p.message.time == 1735000000L);
         check("群聊 sender 为空(私聊不显示)", p.message.sender == null);
     }

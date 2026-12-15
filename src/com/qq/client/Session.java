@@ -827,6 +827,11 @@ public class Session implements OneBotWs.Listener {
      * 传当前最旧一条的 id,返回包含它自己的一页更早消息,由 ChatScreen 去重。
      */
     public void requestHistoryBefore(final String key, final int count, String beforeId) {
+        requestHistoryBefore(key, count, beforeId, 0L);
+    }
+
+    public void requestHistoryBefore(final String key, final int count,
+                                     String beforeId, long beforeSeq) {
         final HttpApi a = http;
         if (a == null) {
             postEvent(EVT_HISTORY_OLDER, new Object[] {
@@ -850,11 +855,19 @@ public class Session implements OneBotWs.Listener {
                         key, acc, more ? Boolean.TRUE : Boolean.FALSE });
             }
         };
+        long seq = beforeSeq;
+        if (seq <= 0 && beforeId != null && beforeId.length() > 0) {
+            // seq 缺失时按 message_id 强转兜底;协议端只认哪一个都能有值
+            try {
+                seq = Long.parseLong(beforeId);
+            } catch (NumberFormatException ignored) {
+            }
+        }
         long id = Friend.idOf(key);
         if (isGroup(key)) {
-            a.getGroupMsgHistory(id, count, beforeId, Api.collect(cb));
+            a.getGroupMsgHistory(id, count, beforeId, seq, Api.collect(cb));
         } else {
-            a.getFriendMsgHistory(id, count, beforeId, Api.collect(cb));
+            a.getFriendMsgHistory(id, count, beforeId, seq, Api.collect(cb));
         }
     }
 

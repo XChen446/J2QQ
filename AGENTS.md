@@ -17,3 +17,39 @@
 - 桩库与工具：`tools/stubs/`
 
 改动范围与完成判据以 HANDOVER.md §7 为准；仓库没有 `.git` 时，删除前进先建基线。
+## 传输分工
+
+- 事件推送、发送/撤回：WS（`OneBotWs` + `Api`）。
+- 只读查询（登录信息/列表/资料/历史）：HTTP（`HttpApi`）；大列表/历史禁止走 WS。
+- 裁定粒度是「动作」，不是每次调用：同一动作只选一条通道，不做 HTTP↔WS 自动 fallback；
+  例外要在代码注释或提交里写明理由。
+- 登录/重连高峰期允许把个别只读请求临时改走 WS（防 HTTP 429），
+  但要在代码/提交里写明是哪条、为什么，且不改变该动作的常规通道。
+- 新增动作必须补对应自测（WS → `ApiSelfTest`；HTTP → `HttpApiSelfTest`）。
+
+## TLS
+
+- 客户端自带 TLS（`tls/` 包），不要引入系统 `HttpsConnection`。
+- 证书只校验有效期，不做链校验；改 TLS 必须跑 `check.bat` 的 TLS 段
+  （JDK SSLServerSocket 的版本/套件矩阵 + OpenSSL 0-RTT），并保持 CLDC 子集。
+- KEmulator 跑 jar 必须带
+  `--add-opens java.base/java.net=ALL-UNNAMED --add-opens java.base/java.io=ALL-UNNAMED`。
+
+## 扩展接口
+
+- `get_friends_with_category` / `get_*_msg_history` 是 README 声明的前提条件，不做兜底/降级分支。
+- OneBot 11 没有 `get_supported_actions`（那是 OneBot 12 的元动作）；不要假设能枚举协议端能力。
+  要探能力只能启动时对已知扩展动作试探、按 `retcode 1404` 判定，且不要做成静默降级。
+
+## 线程
+
+Session 有 WS 线程、HttpApi 工作线程、UI 线程；跨线程只走 `postEvent`
+(display.callSerially)，不要在 WS/HTTP 回调里直接改 friends/groups/chats。
+
+## 验证与卫生
+
+- `check.bat` 是唯一门禁；产物只通过 `build.bat` 生成，不要手改 jar。
+- 测试用的 token / QQ 号 / 昵称 / 隧道 hostname / 截图不入库；
+  带 token 的临时 jar 只放 `bin\\`（已 gitignore），测完删除。
+- jar 旁边的同名 `.jad` 会覆盖 manifest 的 `J2QQ-OneBot` / `J2QQ-Token`，测试时别放。
+

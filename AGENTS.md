@@ -17,6 +17,7 @@
 - 桩库与工具：`tools/stubs/`
 
 改动范围与完成判据以 HANDOVER.md §7 为准；仓库没有 `.git` 时，删除前进先建基线。
+
 ## 传输分工
 
 - 事件推送、发送/撤回：WS（`OneBotWs` + `Api`）。
@@ -50,6 +51,6 @@ Session 有 WS 线程、HttpApi 工作线程、UI 线程；跨线程只走 `post
 
 - `check.bat` 是唯一门禁；产物只通过 `build.bat` 生成，不要手改 jar。
 - 测试用的 token / QQ 号 / 昵称 / 隧道 hostname / 截图不入库；
-  带 token 的临时 jar 只放 `bin\\`（已 gitignore），测完删除。
+  带 token 的临时 jar 只放 `bin\`（已 gitignore），测完删除。
 - jar 旁边的同名 `.jad` 会覆盖 manifest 的 `J2QQ-OneBot` / `J2QQ-Token`，测试时别放。
 

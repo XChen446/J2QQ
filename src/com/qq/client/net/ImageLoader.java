@@ -109,11 +109,11 @@ public class ImageLoader {
     }
 
     private static byte[] fetchBytes(String url) {
-        byte[] b = fetchBytes1(url);
-        if (b == null && url.startsWith("https://")) {
-            b = fetchBytes1("http://" + url.substring(8));
+        if (url.startsWith("https://")) {
+            // https 走自带的 TLS(和 WebSocket 同一套 TlsConnection)
+            return HttpFetch.httpsGet(url, 5242880);
         }
-        return b;
+        return fetchBytes1(url);
     }
 
     private static byte[] fetchBytes1(String url) {
@@ -192,11 +192,18 @@ public class ImageLoader {
     }
 
     private static Image fetch(String url) {
-        Image img = fetch1(url);
-        if (img == null && url.startsWith("https://")) {
-            img = fetch1("http://" + url.substring(8));
+        if (url.startsWith("https://")) {
+            byte[] data = HttpFetch.httpsGet(url, 512000);
+            if (data == null || data.length == 0) {
+                return null;
+            }
+            try {
+                return Image.createImage(data, 0, data.length);
+            } catch (Throwable t) {
+                return null;
+            }
         }
-        return img;
+        return fetch1(url);
     }
 
     private static Image fetch1(String url) {

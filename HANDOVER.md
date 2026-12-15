@@ -282,6 +282,9 @@ src/com/qq/client/tls/
 - 套件：`ECDHE_RSA_AES128_CBC_SHA256`(0xC027)、`ECDHE_RSA_AES128_CBC_SHA`(0xC013)
 - 带 SNI、supported_groups、signature_algorithms(PKCS#1 v1.5)
 - `OneBotWs.fromUrl` 接受 `wss://`（默认 443），`connectOnce` 先做 TLS 再做 WS Upgrade
+- `net/HttpFetch`：HTTPS GET（TLS + 极简 HTTP，Content-Length/chunked/EOF）。
+  `ImageLoader` 的 `https://` 走它，旧的「https 失败退回 http」已删
+- `HttpFetch.doGet` 接裸的 In/Out 流，不依赖 Connector —— 桌面可测
 - 验证：`check.bat` 的第 5 步（JDK SSLServerSocket，两个套件 + 大载荷）；
   另实测 `TlsConnection` 直连 `cloudflare.com:443` 握手成功并拿到 HTTP 响应
 

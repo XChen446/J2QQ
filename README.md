@@ -71,6 +71,7 @@ CLDC 没有可用的系统 TLS（`HttpsConnection` 只有请求/响应语义，�
 `SecureConnection` 是可选包，KEmulator 没实现），所以客户端**自带一个 TLS 1.2 实现**：
 
 ```
+src/com/qq/client/net/HttpFetch.java    HTTPS GET(复用下面的 TLS)
 src/com/qq/client/tls/
   TlsConnection.java   TLS 1.2 握手 + 记录层
   P256.java            NIST P-256(ECDHE)
@@ -84,6 +85,8 @@ src/com/qq/client/tls/
 - 带 **SNI**（虚拟主机必需）；`supported_groups`/`signature_algorithms` 都发了
 - 连接 `wss://host:port/path` 时自动启用，无需额外配置
 - 实测连通过 **Cloudflare 边缘**（cftunnel / trycloudflare 同一套 TLS 前端）
+- **图片/头像下载同样使用**：`ImageLoader` 遇到 `https://` 时走 `net/HttpFetch`（TLS + 极简 HTTP GET），
+  `http://` 仍走平台 `HttpConnection`。旧的「https 失败就退回 http」已移除
 
 **限制**：不校验证书链（J2ME 没有根证书库）。`TlsConnection.setPinSha256()` 提供了
 指纹 pin 的入口（按需接 UI）。也不支持 TLS 1.3 / AES-GCM / 会话恢复。

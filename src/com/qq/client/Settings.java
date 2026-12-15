@@ -17,6 +17,8 @@ public class Settings {
     public static String upstreamUrl = "";
     /** OneBot access_token,可空 */
     public static String token = "";
+    /** 挂起时是否保持连接(默认保持,和旧行为一致) */
+    public static boolean keepAlive = true;
 
     /** 打包时写进 MANIFEST 的 J2QQ-OneBot:地址,非空则优先级最高(零配置) */
     public static String forcedUrl = "";
@@ -40,6 +42,9 @@ public class Settings {
                 if (p.length >= 2) {
                     token = p[1];
                 }
+                if (p.length >= 3) {
+                    keepAlive = !"0".equals(p[2]);
+                }
             }
         } catch (Throwable t) {
             // 首次运行没有记录
@@ -61,7 +66,8 @@ public class Settings {
             } catch (Throwable ignored) {
             }
             rs = RecordStore.openRecordStore(RS_NAME, true);
-            byte[] d = (upstreamUrl + "\n" + token).getBytes("UTF-8");
+            byte[] d = (upstreamUrl + "\n" + token + "\n"
+                    + (keepAlive ? "1" : "0")).getBytes("UTF-8");
             rs.addRecord(d, 0, d.length);
         } catch (Throwable t) {
             // 存不下不影响本次使用

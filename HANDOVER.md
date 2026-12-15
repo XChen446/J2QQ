@@ -98,7 +98,10 @@ MIDlet-Permissions: javax.microedition.io.Connector.socket,\
 | 响应超时/重试 | WS 看门狗 20s；HTTP 独立 20s 看门狗 + 403/429/5xx 按 3s/5s/10s 退避（只读）；WS 发送不自动重试 | 任何一条永远不回来都不能把界面卡死，但也不能把发送重试成重复消息；403 常是 CF 边缘 1034 |
 | HTTP 端点 | **从 `ws/wss` 地址推导**（同 host:port + 路径前缀），不支持单独端口 | 协议端默认同一监听器同时开 HTTP/WS，少一个配置项 |
 | **扩展接口** | **当前提条件，不做兜底** | `get_friends_with_category` / `get_*_msg_history` 不在标准里，但主流协议端都有；不做降级分支，README 声明 |
-| **消息持久化** | **不做** | 服务端为唯一真相。本地留一份就会出现撤回不同步、双份去重问题。只存好友/群/自身 |
+| 消息正文持久化 | **不做** | 服务端为唯一真相。本地留正文会出现撤回不同步、双份去重问题 |
+| 会话元数据 | RMS 存 `key/time/unread/lastSeen/preview`，不存消息正文 | 冷启动先把会话列表画出来；正文仍靠历史接口 |
+| 冷启动未读 | `get_recent_contact` 的时间 > `lastSeen` → “有新消息”红点，**不冒充数字** | OneBot 11 没有未读接口，协议端也不给准确计数 |
+| 挂起 | 默认保持连接；设置里可关，关后 `pauseApp` 断网、`startApp` 轻量探活 | MIDP 没有后台保活承诺，保活只能尽力而为 |
 | 历史 | 进会话拉最近 20 条 | 不补断线期间的消息是 OneBot 特性，历史接口是唯一补法 |
 | 心跳 | WS ping/pong **加** `meta_event` heartbeat | 双保险 |
 | 联系人身份 | **`Friend.key()`（`u123`/`g456`）做会话键** | QQ 昵称会重名会改，id 不会 |
@@ -228,19 +231,19 @@ j2qq/
 | 2 | `WsFrame` + `OneBotWs` | 39 项离线断言 |
 | 3 | `onebot/Api` | 29 项 |
 | 4 | `model/` + `EventParser` + `Segment` | 63 项 |
-| 5 | `store/Rms` | 好友/群/自身 |
+| 5 | `store/Rms` | 好友/群/自身/会话 |
 | 6 | UI 改造 | 4 标签 + 聊天页 + 资料 + 设置 + 连接页 |
 | 7 | 删死界面 + 补权限 | jar 无 javax、jad 三条权限 |
 | 8 | **真机等价验证** | KEmulator + NapCat 实测通过（§8） |
 | 9 | TLS 客户端 | 1.0–1.3 + GCM/ECDHE_ECDSA + 会话恢复 + 0-RTT，TLS 自测 28 项（§8.1） |
 | 10 | `onebot/HttpApi` | HTTP 读取 29 项离线断言；KEmulator 实测 HTTP+WS 双连接（§8.2） |
+| 11 | 会话缓存 + 后台保活 | `ConversationSelfTest` 7 项；冷启动预览/近似未读 + 挂起策略（§8.3） |
 
 ### 剩下 / 可选
 | # | 任务 | 说明 |
 |---|---|---|
 | A | 真机 preverify + 签名 | 要跑 Symbian 真机才需要 |
 | B | 历史往回翻页（`message_seq`） | 现在只拉最近 20 条 |
-| C | 会话列表预览缓存 | 现在重启后列表空白直到重连 |
 | D | 图片发送进度/上限提示 | 现在超 400KB 直接失败 |
 
 ---
@@ -248,7 +251,7 @@ j2qq/
 ## 8. 怎么验证
 
 ```bat
-check.bat     :: 语法 + 230 项断言（0-RTT 用例需要本机 openssl,没有则 SKIP）,应当几秒内退出 0
+check.bat     :: 语法 + 237 项断言（0-RTT 用例需要本机 openssl,没有则 SKIP）,应当几秒内退出 0
 build.bat     :: 产物 bin\J2QQ.jar + bin\J2QQ.jad（已含 ClassFixer）
 ```
 
@@ -342,6 +345,25 @@ src/com/qq/client/onebot/HttpApi.java    HTTP/1.1 客户端(keep-alive、chunked
   retcode/HTTP 错误、keep-alive、路径前缀、退避策略；KEmulator + Cloudflare 命名隧道实测：
   启动后同时存在 HTTP/WS 两条 ESTABLISHED，HTTP 侧拉到 34 群/23 好友，WS 侧继续收事件
 - **不做 SSE**：事件已经有 WS；真要纯 HTTP 再另说。
+
+## 8.3 会话缓存与挂起
+
+```
+src/com/qq/client/model/Conversation.java   key/time/unread/lastSeen/preview 的行编解码
+src/com/qq/client/store/Rms.java             STORE_CHATS = j2qq_chats
+```
+
+- 启动 `loadCached()` 从 RMS 恢复会话列表；消息页先画缓存，点进去再拉历史
+- 冷启动近似：`get_recent_contact`（非标准扩展）的最后消息时间 > 本地 `lastSeen`
+  → 画红点 `hasNew`，**不是准确未读数**；接口不支持时静默忽略
+- 首次完整加载成功后 `fullLoaded=true`；重连/挂起恢复只发 `get_login_info` 探活，
+  self_id 没变就跳过状态/版本/列表/分组
+- 设置「后台保持连接」默认开；关闭后 `pauseApp` 断开，`startApp` 重连（仍走轻量探活）
+- RMS 读写加了一把进程内锁：保存线程各自 new，同一个 RecordStore 并发写会互相踩
+- 验证：`ConversationSelfTest` 7 项（字段往返、预览压单行、空预览、坏行）；
+  `check.bat` 共 237 项
+- **限制**：OneBot 11 没有未读接口；切后台期间若进程被杀，只能得到“有新消息”近似；
+  消息正文不持久化
 
 ---
 

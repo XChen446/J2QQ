@@ -12,7 +12,8 @@ import com.qq.client.ui.UIManager;
 public class SettingsScreen extends Screen {
 
     private static final String[] ROWS = {
-            "连接状态", "上游地址", "重新连接", "刷新联系人", "关于 J2QQ", "退出登录"
+            "连接状态", "上游地址", "重新连接", "刷新联系人", "后台保持连接",
+            "关于 J2QQ", "退出登录"
     };
 
     private int rowTop;
@@ -66,6 +67,8 @@ public class SettingsScreen extends Screen {
             } else if (i == 1) {
                 right = UI.cut(Settings.upstreamUrl.length() == 0
                         ? "(未设置)" : Settings.upstreamUrl, 18);
+            } else if (i == 4) {
+                right = Settings.keepAlive ? "开" : "关";
             }
             if (right != null) {
                 g.setFont(UI.F_SMALL);
@@ -145,6 +148,12 @@ public class SettingsScreen extends Screen {
             session.refreshAll();
             ui.alert("已请求刷新好友与群列表");
         } else if (idx == 4) {
+            Settings.keepAlive = !Settings.keepAlive;
+            Settings.save();
+            ui.alert(Settings.keepAlive
+                    ? "挂起时保持连接\n(可能耗电/被系统杀掉)"
+                    : "挂起时断开连接\n(后台收不到消息)");
+        } else if (idx == 5) {
             ui.alert("J2QQ v" + ui.getMidlet().getVersion()
                     + "\nJ2ME 客户端 / OneBot 11 应用端"
                     + "\nMIDP 2.0 · CLDC 1.1"

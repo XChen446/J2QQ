@@ -199,6 +199,7 @@ public class ChatScreen extends Screen {
             m.imgState = 3;
         }
         addMessage(m);
+        session.touchConversation(friend);
     }
 
     /** 点表情面板:发 QQ 原生表情段,并在本地回显一个气泡 */
@@ -208,6 +209,7 @@ public class ChatScreen extends Screen {
         Message m = new Message(EMO[i].trim(), true);
         m.time = System.currentTimeMillis() / 1000;
         addMessage(m);
+        session.touchConversation(friend);
         setFocus(input);
         repaint();
     }

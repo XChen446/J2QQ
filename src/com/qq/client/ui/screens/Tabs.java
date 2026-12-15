@@ -188,6 +188,7 @@ class MsgRow {
     String preview;
     long time;
     int unread;
+    boolean hasNew;
 }
 
 class MsgTab extends Tab {
@@ -227,7 +228,8 @@ class MsgTab extends Tab {
     void onEvent(int evt, Object data) {
         if (evt == Session.EVT_MSG || evt == Session.EVT_SEND_OK
                 || evt == Session.EVT_SEND_FAIL || evt == Session.EVT_RECALL
-                || evt == Session.EVT_FL || evt == Session.EVT_GL) {
+                || evt == Session.EVT_FL || evt == Session.EVT_GL
+                || evt == Session.EVT_RECENT) {
             rebuild();
         }
     }
@@ -242,14 +244,14 @@ class MsgTab extends Tab {
         Vector keys = session.conversationKeys();
         for (int i = 0; i < keys.size(); i++) {
             String key = (String) keys.elementAt(i);
-            ChatScreen c = session.getChat(key);
             MsgRow r = new MsgRow();
             r.key = key;
             r.name = session.displayName(key);
             r.group = session.isGroup(key);
             r.unread = session.getUnread(key);
-            r.preview = c.getLastPreview();
-            r.time = c.getLastTime();
+            r.preview = session.getPreview(key);
+            r.time = session.getLastTime(key);
+            r.hasNew = session.hasNew(key);
             data.addElement(r);
         }
         // 最近说话的排前面(会话数很小,插入排序足够)
@@ -305,6 +307,10 @@ class MsgTab extends Tab {
         }
         if (r.unread > 0) {
             UI.drawBadge(g, x + width - 12, ry + 28, r.unread);
+        } else if (r.hasNew) {
+            // 冷启动只能知道"有新消息",没有准确数字:画个点,不冒充未读数
+            g.setColor(UI.C_RED);
+            g.fillArc(x + width - 17, ry + 31, 7, 7, 0, 360);
         }
         g.setColor(UI.C_LINE);
         g.drawLine(tx, ry + list.rowH - 1, x + width - 12, ry + list.rowH - 1);

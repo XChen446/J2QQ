@@ -314,6 +314,13 @@ public final class HttpApi {
         return call("get_friend_msg_history", p, sink);
     }
 
+    /** 非标准扩展:最近联系人,只用于冷启动近似,失败忽略 */
+    public String getRecentContact(int count, Api.Sink sink) {
+        Hashtable p = Api.params();
+        Api.putLong(p, "count", count);
+        return call("get_recent_contact", p, sink);
+    }
+
     // ---------------- 工作线程 ----------------
 
     private void loop() {

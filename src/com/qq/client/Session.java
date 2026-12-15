@@ -6,6 +6,7 @@ import java.util.Vector;
 
 import javax.microedition.lcdui.Display;
 
+import com.qq.client.model.Conversation;
 import com.qq.client.model.Friend;
 import com.qq.client.model.Group;
 import com.qq.client.model.Message;
@@ -71,6 +72,8 @@ public class Session implements OneBotWs.Listener {
     public static final int EVT_STATUS = 32;
     /** 历史消息回填,data: Object[]{String key, Vector(Message)} */
     public static final int EVT_HISTORY = 34;
+    /** get_recent_contact 的近似结果,data: Vector(Conversation) */
+    public static final int EVT_RECENT = 35;
 
     /** 内部:探测到的好友分组名表(Long -> String) */
     private static final int EVT_CAPABILITY_CATS = 90;
@@ -86,6 +89,8 @@ public class Session implements OneBotWs.Listener {
     /** 低频读取走 HTTP;事件和发送仍走 WS */
     private HttpApi http;
     private volatile boolean connecting;
+    /** 前台/后台:后台时即使停在 ChatScreen,也不把新消息当"已看" */
+    private volatile boolean foreground = true;
     /** 第一次完整加载(登录+好友/群/分组/版本)已完成;之后的 onOpen 走轻量探活 */
     private volatile boolean fullLoaded;
     /** 本轮完整加载中好友/群列表是否已成功(只在 HttpApi 工作线程写) */
@@ -112,8 +117,8 @@ public class Session implements OneBotWs.Listener {
 
     /** key -> ChatScreen */
     private final Hashtable chats = new Hashtable();
-    /** key -> Integer 未读数 */
-    private final Hashtable unreads = new Hashtable();
+    /** key -> Conversation 会话缓存(未读/预览/lastSeen) */
+    private final Hashtable conversations = new Hashtable();
 
     /** 诊断:最后一次异常 */
     public String lastError = "";
@@ -175,10 +180,6 @@ public class Session implements OneBotWs.Listener {
             http.stop();
             http = null;
         }
-        fullLoaded = false;
-        friendsLoaded = false;
-        groupsLoaded = false;
-        knownSelfId = 0;
         status = Presence.OFFLINE;
     }
 
@@ -190,6 +191,10 @@ public class Session implements OneBotWs.Listener {
 
     public boolean isConnecting() {
         return connecting;
+    }
+
+    public void setForeground(boolean f) {
+        foreground = f;
     }
 
     /** 诊断:重连次数 */
@@ -267,6 +272,7 @@ public class Session implements OneBotWs.Listener {
         requestVersion();
         requestFriends();
         requestGroups();
+        probeRecentContacts();
     }
 
     public void onMessage(Json.Reader r) {
@@ -558,13 +564,50 @@ public class Session implements OneBotWs.Listener {
         return c;
     }
 
-    /** 已经建立过会话的键。没聊过的好友不该出现在"消息"里。 */
+    /** 会话键:内存里有 ChatScreen 的 + RMS 里缓存过的。 */
     public Vector conversationKeys() {
         Vector out = new Vector();
-        for (Enumeration e = chats.keys(); e.hasMoreElements();) {
+        for (Enumeration e = conversations.keys(); e.hasMoreElements();) {
             out.addElement(e.nextElement());
         }
+        for (Enumeration e = chats.keys(); e.hasMoreElements();) {
+            Object k = e.nextElement();
+            if (conversations.get(k) == null) {
+                out.addElement(k);
+            }
+        }
         return out;
+    }
+
+    /** 会话列表预览:有 ChatScreen 时用它(最新),否则用缓存 */
+    public String getPreview(String key) {
+        ChatScreen c = (ChatScreen) chats.get(key);
+        if (c != null) {
+            String p = c.getLastPreview();
+            if (p.length() > 0) {
+                return p;
+            }
+        }
+        Conversation v = (Conversation) conversations.get(key);
+        return v == null ? "" : v.preview;
+    }
+
+    public long getLastTime(String key) {
+        ChatScreen c = (ChatScreen) chats.get(key);
+        if (c != null) {
+            long t = c.getLastTime();
+            if (t > 0) {
+                return t;
+            }
+        }
+        Conversation v = (Conversation) conversations.get(key);
+        return v == null ? 0 : v.time;
+    }
+
+    /** 冷启动近似:有新消息(不是准确未读数) */
+    public boolean hasNew(String key) {
+        Conversation v = (Conversation) conversations.get(key);
+        return v != null && v.hasNew;
     }
 
     public Enumeration chatsElements() {
@@ -572,24 +615,58 @@ public class Session implements OneBotWs.Listener {
     }
 
     public int getUnread(String key) {
-        Object v = unreads.get(key);
-        return v == null ? 0 : ((Integer) v).intValue();
+        Conversation v = (Conversation) conversations.get(key);
+        return v == null ? 0 : v.unread;
     }
 
     public void clearUnread(String key) {
-        unreads.remove(key);
-    }
-
-    private void addUnread(String key) {
-        unreads.put(key, new Integer(getUnread(key) + 1));
+        Conversation v = (Conversation) conversations.get(key);
+        if (v == null) {
+            // 没聊过的好友/群:清未读不应该凭空造出一条会话
+            return;
+        }
+        v.unread = 0;
+        v.hasNew = false;
+        v.lastSeen = System.currentTimeMillis() / 1000L;
+        saveChatsLater();
     }
 
     public int totalUnread() {
         int n = 0;
-        for (Enumeration e = unreads.elements(); e.hasMoreElements();) {
-            n += ((Integer) e.nextElement()).intValue();
+        for (Enumeration e = conversations.elements(); e.hasMoreElements();) {
+            n += ((Conversation) e.nextElement()).unread;
         }
         return n;
+    }
+
+    private Conversation conversation(String key) {
+        Conversation c = (Conversation) conversations.get(key);
+        if (c == null) {
+            c = new Conversation(key);
+            conversations.put(key, c);
+        }
+        return c;
+    }
+
+    /** 把 ChatScreen 的最新预览/时间同步进缓存(发送、历史回填后调用) */
+    public void touchConversation(String key) {
+        ChatScreen c = (ChatScreen) chats.get(key);
+        if (c == null) {
+            return;
+        }
+        Conversation v = conversation(key);
+        String p = c.getLastPreview();
+        if (p.length() > 0) {
+            v.setPreview(p);
+        }
+        long t = c.getLastTime();
+        if (t > 0) {
+            v.time = t;
+        }
+        // 正在这个会话里发送/回填历史,说明用户看过它了
+        v.lastSeen = System.currentTimeMillis() / 1000L;
+        v.hasNew = false;
+        saveChatsLater();
     }
 
     // ---------------- 发送 ----------------
@@ -640,6 +717,7 @@ public class Session implements OneBotWs.Listener {
     }
 
     private void sendVia(Api a, final String key, Vector segs, final String localId) {
+        touchConversation(key);
         Api.Sink sink = Api.collect(new Api.Result() {
             public void onResult(Object data, boolean ok, String message) {
                 if (!ok) {
@@ -769,7 +847,12 @@ public class Session implements OneBotWs.Listener {
         friends.removeAllElements();
         groups.removeAllElements();
         chats.clear();
-        unreads.clear();
+        conversations.clear();
+        Rms.saveChats(new Vector());
+        fullLoaded = false;
+        friendsLoaded = false;
+        groupsLoaded = false;
+        knownSelfId = 0;
         versionInfo = "";
         demoMode = false;
     }
@@ -789,6 +872,11 @@ public class Session implements OneBotWs.Listener {
             if (self != null) {
                 qq = ((Long) self[0]).longValue();
                 user = (String) self[1];
+            }
+            Vector cs = Rms.loadChats();
+            for (int i = 0; i < cs.size(); i++) {
+                Conversation c = (Conversation) cs.elementAt(i);
+                conversations.put(c.key, c);
             }
         } catch (Throwable t) {
             lastError = "读取缓存失败: " + OneBotWs.describe(t);
@@ -868,9 +956,24 @@ public class Session implements OneBotWs.Listener {
             Message m = (Message) o[1];
             ChatScreen c = getChat(key);
             c.addMessage(m);
-            if (!m.me && midlet.getUI().getCurrent() != c) {
-                addUnread(key);
+            Conversation v = conversation(key);
+            if (m.countable()) {
+                v.setPreview(m.text);
             }
+            if (m.time > 0) {
+                v.time = m.time;
+            }
+            boolean viewing = foreground && midlet.getUI().getCurrent() == c;
+            if (!m.me && !viewing) {
+                v.unread++;
+                v.hasNew = true;
+            } else if (viewing) {
+                v.lastSeen = System.currentTimeMillis() / 1000L;
+                v.hasNew = false;
+            }
+            saveChatsLater();
+        } else if (evt == EVT_RECENT) {
+            mergeRecent((Vector) data);
         } else if (evt == EVT_RECALL) {
             String[] o = (String[]) data;
             getChat(o[0]).markRecalled(o[1]);
@@ -879,7 +982,9 @@ public class Session implements OneBotWs.Listener {
             getChat(o[0]).addSystemLine(o[1]);
         } else if (evt == EVT_HISTORY) {
             Object[] o = (Object[]) data;
-            getChat((String) o[0]).prependHistory((Vector) o[1]);
+            String key = (String) o[0];
+            getChat(key).prependHistory((Vector) o[1]);
+            touchConversation(key);
         } else if (evt == EVT_SEND_OK) {
             String[] o = (String[]) data;
             if (o[0] != null && o[0].length() > 0) {
@@ -926,7 +1031,121 @@ public class Session implements OneBotWs.Listener {
         }
     }
 
+    // ---------------- 最近联系人 ----------------
+
+    /**
+     * get_recent_contact 是非标准扩展,只用来在冷启动时给"有新消息"一个近似:
+     * 远端最后消息时间 > 本地 lastSeen 就标一下,不冒充准确未读数。
+     * 协议端不支持时 done(false),静默忽略 —— 和分组探测一样,不做降级提示。
+     */
+    private void probeRecentContacts() {
+        final HttpApi a = http;
+        if (a == null) {
+            return;
+        }
+        final Vector acc = new Vector();
+        a.getRecentContact(20, new Api.Sink() {
+            public void consume(Json.Reader r) throws java.io.IOException {
+                if (r.skipWs() != '[') {
+                    r.parseValue();
+                    return;
+                }
+                r.streamArray(new Json.ArrayVisitor() {
+                    public void onElement(Object v) throws java.io.IOException {
+                        Hashtable h = Json.map(v);
+                        if (h == null) {
+                            return;
+                        }
+                        long gid = Json.lng(h, "group_id");
+                        long uid = Json.lng(h, "user_id");
+                        String type = Json.str(h, "type");
+                        boolean group = gid != 0 || "group".equals(type);
+                        long id = group ? gid : uid;
+                        if (id == 0) {
+                            return;
+                        }
+                        Hashtable last = Json.map(h, "lastest_msg");
+                        if (last == null) {
+                            last = Json.map(h, "last_msg");
+                        }
+                        long t = last == null ? 0 : Json.lng(last, "time");
+                        String pv = last == null ? "" : Json.str(last, "raw_message");
+                        if (t == 0) {
+                            t = Json.lng(h, "time");
+                        }
+                        if (pv.length() == 0) {
+                            pv = Json.str(h, "preview");
+                        }
+                        Conversation c = new Conversation(Friend.key(id,
+                                group ? Friend.KIND_GROUP : Friend.KIND_PRIVATE));
+                        c.time = t;
+                        c.setPreview(pv);
+                        acc.addElement(c);
+                    }
+                });
+            }
+
+            public void done(boolean ok, String message) {
+                if (ok) {
+                    postEvent(EVT_RECENT, acc);
+                }
+            }
+        });
+    }
+
+    private void mergeRecent(Vector remote) {
+        if (remote == null) {
+            return;
+        }
+        for (int i = 0; i < remote.size(); i++) {
+            Conversation r = (Conversation) remote.elementAt(i);
+            if (r.key.length() == 0) {
+                continue;
+            }
+            Conversation c = (Conversation) conversations.get(r.key);
+            if (c == null) {
+                c = new Conversation(r.key);
+                c.preview = r.preview;
+                c.time = r.time;
+                c.hasNew = r.time > 0;
+                conversations.put(c.key, c);
+            } else {
+                if (r.time > c.time) {
+                    c.time = r.time;
+                    if (r.preview.length() > 0) {
+                        c.setPreview(r.preview);
+                    }
+                }
+                if (r.time > c.lastSeen) {
+                    c.hasNew = true;
+                }
+            }
+        }
+        saveChatsLater();
+    }
+
     // ---------------- 落盘(放后台线程,别卡 UI) ----------------
+
+    private void saveChatsLater() {
+        final Vector copy = new Vector();
+        for (Enumeration e = conversations.elements(); e.hasMoreElements();) {
+            copy.addElement(e.nextElement());
+        }
+        spawnWriter(new Runnable() {
+            public void run() {
+                Rms.saveChats(copy);
+            }
+        });
+    }
+
+    /** destroy/pause 前同步落一次,别把最后几条未读丢给异步线程 */
+    public void flushChatsNow() {
+        Vector copy = new Vector();
+        for (Enumeration e = conversations.elements(); e.hasMoreElements();) {
+            copy.addElement(e.nextElement());
+        }
+        Rms.saveChats(copy);
+    }
 
     private void saveSelfLater() {
         final long id = qq;

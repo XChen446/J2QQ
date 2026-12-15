@@ -35,7 +35,7 @@ if errorlevel 1 goto testfail
 
 echo [4/5] run self tests
 set FAILED=0
-for %%T in (JsonSelfTest WsFrameSelfTest OneBotSelfTest ApiSelfTest HttpApiSelfTest) do (
+for %%T in (JsonSelfTest WsFrameSelfTest OneBotSelfTest ApiSelfTest HttpApiSelfTest ConversationSelfTest) do (
   echo.
   echo === %%T ===
   java -cp "bin\stubcheck;bin\test" %%T

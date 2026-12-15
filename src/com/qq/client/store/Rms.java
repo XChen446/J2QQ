@@ -4,6 +4,7 @@ import java.util.Vector;
 
 import javax.microedition.rms.RecordStore;
 
+import com.qq.client.model.Conversation;
 import com.qq.client.model.Friend;
 import com.qq.client.model.Group;
 
@@ -23,9 +24,13 @@ public final class Rms {
     private static final String STORE_FRIENDS = "j2qq_friends";
     private static final String STORE_GROUPS = "j2qq_groups";
     private static final String STORE_SELF = "j2qq_self";
+    private static final String STORE_CHATS = "j2qq_chats";
 
     /** 上限:防止异常数据把 RMS 撑爆(真实账号远达不到) */
     private static final int MAX_RECORDS = 4000;
+
+    /** 串行化所有 RecordStore 读写:保存线程是各自 new 的,同 store 并发会互相踩 */
+    private static final Object LOCK = new Object();
 
     private Rms() {
     }
@@ -84,6 +89,33 @@ public final class Rms {
         return out;
     }
 
+    // ---------------- 会话列表 ----------------
+
+    public static void saveChats(Vector conversations) {
+        Vector lines = new Vector();
+        if (conversations != null) {
+            for (int i = 0; i < conversations.size() && i < 300; i++) {
+                Object o = conversations.elementAt(i);
+                if (o instanceof Conversation) {
+                    lines.addElement(((Conversation) o).toLine());
+                }
+            }
+        }
+        writeAll(STORE_CHATS, lines);
+    }
+
+    public static Vector loadChats() {
+        Vector out = new Vector();
+        Vector lines = readAll(STORE_CHATS);
+        for (int i = 0; i < lines.size(); i++) {
+            Conversation c = Conversation.fromLine((String) lines.elementAt(i));
+            if (c != null) {
+                out.addElement(c);
+            }
+        }
+        return out;
+    }
+
     // ---------------- 自身 ----------------
 
     /** 存 self_id 与显示名。返回 false 表示写失败(不影响使用) */
@@ -115,47 +147,51 @@ public final class Rms {
     // ---------------- 底层 ----------------
 
     private static boolean writeAll(String name, Vector lines) {
-        clear(name);
-        RecordStore rs = null;
-        try {
-            rs = RecordStore.openRecordStore(name, true);
-            for (int i = 0; i < lines.size(); i++) {
-                byte[] d = ((String) lines.elementAt(i)).getBytes("UTF-8");
-                rs.addRecord(d, 0, d.length);
+        synchronized (LOCK) {
+            clear(name);
+            RecordStore rs = null;
+            try {
+                rs = RecordStore.openRecordStore(name, true);
+                for (int i = 0; i < lines.size(); i++) {
+                    byte[] d = ((String) lines.elementAt(i)).getBytes("UTF-8");
+                    rs.addRecord(d, 0, d.length);
+                }
+                return true;
+            } catch (Throwable t) {
+                return false;
+            } finally {
+                close(rs);
             }
-            return true;
-        } catch (Throwable t) {
-            return false;
-        } finally {
-            close(rs);
         }
     }
 
     private static Vector readAll(String name) {
-        Vector out = new Vector();
-        RecordStore rs = null;
-        try {
-            rs = RecordStore.openRecordStore(name, false);
-            int n = rs.getNumRecords();
-            if (n > MAX_RECORDS) {
-                n = MAX_RECORDS;
-            }
-            for (int id = 1; id <= n; id++) {
-                try {
-                    byte[] d = rs.getRecord(id);
-                    if (d != null && d.length > 0) {
-                        out.addElement(new String(d, "UTF-8"));
-                    }
-                } catch (Throwable skipped) {
-                    // 单条坏了就跳过,不要把整个列表拖没
+        synchronized (LOCK) {
+            Vector out = new Vector();
+            RecordStore rs = null;
+            try {
+                rs = RecordStore.openRecordStore(name, false);
+                int n = rs.getNumRecords();
+                if (n > MAX_RECORDS) {
+                    n = MAX_RECORDS;
                 }
+                for (int id = 1; id <= n; id++) {
+                    try {
+                        byte[] d = rs.getRecord(id);
+                        if (d != null && d.length > 0) {
+                            out.addElement(new String(d, "UTF-8"));
+                        }
+                    } catch (Throwable skipped) {
+                        // 单条坏了就跳过,不要把整个列表拖没
+                    }
+                }
+            } catch (Throwable t) {
+                // 首次运行没有这个 store
+            } finally {
+                close(rs);
             }
-        } catch (Throwable t) {
-            // 首次运行没有这个 store
-        } finally {
-            close(rs);
+            return out;
         }
-        return out;
     }
 
     private static void clear(String name) {

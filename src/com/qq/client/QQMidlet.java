@@ -28,13 +28,25 @@ public class QQMidlet extends MIDlet implements CommandListener {
     private UIManager ui;
     private Command cmdOk;
     private TextBox editor; // 原生文本编辑器(带键盘手机输入用)
+    /** pauseApp 里因为设置而断开了,resume 时要重连 */
+    private boolean pausedDisconnect;
 
     public void startApp() {
         if (ui != null) {
+            if (session != null) {
+                session.setForeground(true);
+            }
+            if (pausedDisconnect && session != null && !session.demoMode
+                    && Settings.upstreamUrl.length() > 0) {
+                session.connect(Settings.upstreamUrl, Settings.token);
+            }
+            pausedDisconnect = false;
+            // 不覆盖 AMS 恢复的当前 Screen(可能停在 TextBox/聊天页)
             return;
         }
         display = Display.getDisplay(this);
         session = new Session(this);
+        session.setForeground(true);
         ui = new UIManager(display, session);
         cmdOk = new Command("确定", Command.OK, 1);
         Settings.load();
@@ -86,11 +98,21 @@ public class QQMidlet extends MIDlet implements CommandListener {
     }
 
     public void pauseApp() {
-        // 挂起时保留连接;真正的断线由 OneBotWs 自己检测
+        if (session != null) {
+            session.setForeground(false);
+        }
+        // 默认保持连接(和旧行为一致);关闭「后台保持连接」后,
+        // 挂起即断网,resume 时走重连探活,避免白耗电。
+        if (!Settings.keepAlive && session != null && !session.demoMode) {
+            pausedDisconnect = true;
+            session.flushChatsNow();
+            session.disconnect();
+        }
     }
 
     public void destroyApp(boolean unconditional) {
         if (session != null) {
+            session.flushChatsNow();
             session.disconnect();
         }
         notifyDestroyed();

@@ -34,6 +34,24 @@ public final class Hmac {
         return Sha1.digest(concat(opad, inner));
     }
 
+    public static byte[] md5(byte[] key, byte[] data) {
+        byte[] k = new byte[64];
+        if (key.length > 64) {
+            byte[] h = Md5.digest(key);
+            System.arraycopy(h, 0, k, 0, h.length);
+        } else {
+            System.arraycopy(key, 0, k, 0, key.length);
+        }
+        byte[] ipad = new byte[64];
+        byte[] opad = new byte[64];
+        for (int i = 0; i < 64; i++) {
+            ipad[i] = (byte) (k[i] ^ 0x36);
+            opad[i] = (byte) (k[i] ^ 0x5c);
+        }
+        byte[] inner = Md5.digest(concat(ipad, data));
+        return Md5.digest(concat(opad, inner));
+    }
+
     private static byte[] normalize(byte[] key, int blockLen) {
         byte[] k = new byte[blockLen];
         if (key.length > blockLen) {

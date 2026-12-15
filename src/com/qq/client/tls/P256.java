@@ -65,6 +65,27 @@ public final class P256 {
         return toAffine(multiply(k, peer[0], peer[1]));
     }
 
+    /** 任意点上的标量乘(仿射);k=0 返回 null(无穷远) */
+    public static BigInteger[] scalarMult(BigInteger k, BigInteger[] pt) {
+        if (k == null || k.signum() == 0) {
+            return null;
+        }
+        return toAffine(multiply(k, pt[0], pt[1]));
+    }
+
+    /** 两个仿射点相加;null 表示无穷远 */
+    public static BigInteger[] addPoints(BigInteger[] a, BigInteger[] b) {
+        if (a == null) {
+            return b;
+        }
+        if (b == null) {
+            return a;
+        }
+        BigInteger[] ja = new BigInteger[] { a[0], a[1], BigInteger.ONE };
+        BigInteger[] jb = new BigInteger[] { b[0], b[1], BigInteger.ONE };
+        return toAffine(add(ja, jb));
+    }
+
     // ---------------- 雅可比坐标 ----------------
 
     private static BigInteger[] infinity() {

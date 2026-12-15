@@ -25,6 +25,8 @@ public class TlsSelfTest {
     private static int failed = 0;
 
     public static void main(String[] args) throws Exception {
+        // 必须在创建任何 SSLContext 之前设置:SSLConfiguration 只在初始化时读一次
+        java.security.Security.setProperty("jdk.tls.disabledAlgorithms", "SSLv3, RC4, DES");
         String ksPath = args[0];
         String ksPass = args[1];
 
@@ -41,6 +43,12 @@ public class TlsSelfTest {
         testSuite(ctx, "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256");
         testSuite(ctx, "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA");
         testBigPayload(ctx, "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256");
+
+        // 版本矩阵(JDK 默认禁用 TLS1.0/1.1,已在 main 开头放行)
+        testVersion(kmf, "TLSv1", "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA");
+        testVersion(kmf, "TLSv1.1", "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA");
+        testVersion(kmf, "TLSv1.2", "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256");
+        testVersion(kmf, "TLSv1.3", "TLS_AES_128_GCM_SHA256");
 
         System.out.println();
         System.out.println("passed=" + passed + " failed=" + failed);
@@ -109,6 +117,54 @@ public class TlsSelfTest {
         server.join(2000);
         if (serverError[0] != null) {
             System.out.println("  server error: " + serverError[0]);
+        }
+    }
+
+    /** 按版本跑一次握手 + 数据往返 */
+    private static void testVersion(KeyManagerFactory kmf, final String proto,
+                                    final String suite) throws Exception {
+        System.out.println("[" + proto + " / " + suite + "]");
+        SSLContext ctx = SSLContext.getInstance("TLS");
+        ctx.init(kmf.getKeyManagers(), null, null);
+        final SSLServerSocket ss = (SSLServerSocket) ctx.getServerSocketFactory().createServerSocket(0);
+        ss.setEnabledProtocols(new String[] { proto });
+        ss.setEnabledCipherSuites(new String[] { suite });
+        final int port = ss.getLocalPort();
+        Thread server = new Thread(new Runnable() {
+            public void run() {
+                try (SSLSocket s = (SSLSocket) ss.accept()) {
+                    s.setSoTimeout(8000);
+                    InputStream in = s.getInputStream();
+                    byte[] b = new byte[64];
+                    int n = in.read(b);
+                    String got = new String(b, 0, n, "UTF-8");
+                    OutputStream o = s.getOutputStream();
+                    o.write(("echo:" + got).getBytes("UTF-8"));
+                    o.flush();
+                } catch (Throwable e) {
+                }
+            }
+        });
+        server.start();
+        Socket sock = new Socket("127.0.0.1", port);
+        sock.setSoTimeout(15000);
+        try {
+            TlsConnection tls = new TlsConnection(sock.getInputStream(),
+                    sock.getOutputStream(), "localhost");
+            tls.handshake();
+            OutputStream o = tls.outputStream();
+            o.write("ping".getBytes("UTF-8"));
+            o.flush();
+            InputStream in = tls.inputStream();
+            byte[] b = new byte[64];
+            int n = in.read(b);
+            String got = n > 0 ? new String(b, 0, n, "UTF-8") : "(eof)";
+            check(proto + " 往返: " + got, "echo:ping".equals(got));
+        } catch (Throwable t) {
+            check(proto + " 握手: " + t, false);
+        } finally {
+            sock.close();
+            ss.close();
         }
     }
 

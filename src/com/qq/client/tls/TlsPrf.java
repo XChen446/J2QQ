@@ -32,6 +32,43 @@ public final class TlsPrf {
         return out;
     }
 
+    /**
+     * TLS 1.0/1.1 的 PRF:P_MD5(S1, label+seed) XOR P_SHA1(S2, label+seed),
+     * S1/S2 是 secret 的前一半和后一半。
+     */
+    public static byte[] prfLegacy(byte[] secret, String label, byte[] seed, int outLen) {
+        int half = (secret.length + 1) / 2;
+        byte[] s1 = new byte[half];
+        System.arraycopy(secret, 0, s1, 0, half);
+        byte[] s2 = new byte[secret.length - half];
+        System.arraycopy(secret, half, s2, 0, s2.length);
+        byte[] labelBytes = ascii(label);
+        byte[] labelSeed = new byte[labelBytes.length + seed.length];
+        System.arraycopy(labelBytes, 0, labelSeed, 0, labelBytes.length);
+        System.arraycopy(seed, 0, labelSeed, labelBytes.length, seed.length);
+        byte[] p1 = pHash(s1, labelSeed, outLen, true);
+        byte[] p2 = pHash(s2, labelSeed, outLen, false);
+        byte[] out = new byte[outLen];
+        for (int i = 0; i < outLen; i++) {
+            out[i] = (byte) (p1[i] ^ p2[i]);
+        }
+        return out;
+    }
+
+    private static byte[] pHash(byte[] secret, byte[] seed, int outLen, boolean md5) {
+        byte[] out = new byte[outLen];
+        byte[] a = md5 ? Hmac.md5(secret, seed) : Hmac.sha1(secret, seed);
+        int pos = 0;
+        while (pos < outLen) {
+            byte[] chunk = md5 ? Hmac.md5(secret, concat(a, seed)) : Hmac.sha1(secret, concat(a, seed));
+            int n = Math.min(chunk.length, outLen - pos);
+            System.arraycopy(chunk, 0, out, pos, n);
+            pos += n;
+            a = md5 ? Hmac.md5(secret, a) : Hmac.sha1(secret, a);
+        }
+        return out;
+    }
+
     private static byte[] hmac(byte[] key, byte[] data, boolean sha256) {
         return sha256 ? Hmac.sha256(key, data) : Hmac.sha1(key, data);
     }

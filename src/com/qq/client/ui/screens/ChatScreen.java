@@ -68,9 +68,13 @@ public class ChatScreen extends Screen {
     private int menuMode = 0;
     private boolean loadingOlder;
     private boolean noMoreOlder;
-    /** 上翻限速:一次手势最多一页,且两页之间至少 2s,别把历史接口打成高频请求 */
-    private static final long OLDER_COOLDOWN_MS = 2000;
-    private long lastOlderRequestMs;
+    /** 首批 20 条;往上翻一页 50 条(少发几次请求,文本几十条对 CLDC 不算大) */
+    private static final int HISTORY_FIRST = 20;
+    private static final int HISTORY_PAGE = 50;
+    /** 松手后安静 250ms 才发请求,避免快速滚动连续打历史接口 */
+    private static final long OLDER_SETTLE_MS = 250;
+    private long lastScrollMs;
+    private long olderToken;
 
     public ChatScreen(String friend) {
         this.friend = friend;
@@ -229,7 +233,7 @@ public class ChatScreen extends Screen {
             // 空会话先往回翻一屏,别让用户对着空白等新消息
             loadingOlder = false;
             noMoreOlder = false;
-            session.requestHistory(friend, 20);
+            session.requestHistory(friend, HISTORY_FIRST);
         }
         repaint();
     }
@@ -309,7 +313,7 @@ public class ChatScreen extends Screen {
         }
         scrollPx = 0;
         atBottom = true;
-        noMoreOlder = older.size() < 20;
+        noMoreOlder = older.size() < HISTORY_FIRST;
         if (ui != null) {
             ui.repaint();
         }
@@ -410,12 +414,48 @@ public class ChatScreen extends Screen {
         return null;
     }
 
+    private boolean atTop() {
+        return totalH > msgAreaH && scrollPx >= totalH - msgAreaH;
+    }
+
+    /**
+     * 松手后不立刻请求;250ms 内用户又滚动,就作废这一次。
+     * 只在"已经到顶且真的拖动过"时调用,一次手势最多排一次。
+     */
+    private void scheduleOlderCheck() {
+        lastScrollMs = System.currentTimeMillis();
+        final long token = ++olderToken;
+        Thread t = new Thread(new Runnable() {
+            public void run() {
+                try {
+                    Thread.sleep(OLDER_SETTLE_MS);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                try {
+                    ui.getMidlet().getDisplay().callSerially(new Runnable() {
+                        public void run() {
+                            if (token != olderToken) {
+                                return;
+                            }
+                            if (System.currentTimeMillis() - lastScrollMs < OLDER_SETTLE_MS) {
+                                return;
+                            }
+                            if (!atTop()) {
+                                return;
+                            }
+                            maybeLoadOlder();
+                        }
+                    });
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+        t.start();
+    }
+
     private void maybeLoadOlder() {
         if (loadingOlder || noMoreOlder || msgs.size() == 0) {
-            return;
-        }
-        long now = System.currentTimeMillis();
-        if (now - lastOlderRequestMs < OLDER_COOLDOWN_MS) {
             return;
         }
         Message anchor = oldestPageAnchor();
@@ -436,9 +476,8 @@ public class ChatScreen extends Screen {
             noMoreOlder = true;
             return;
         }
-        lastOlderRequestMs = now;
         loadingOlder = true;
-        session.requestHistoryBefore(friend, 20, beforeId, beforeSeq);
+        session.requestHistoryBefore(friend, HISTORY_PAGE, beforeId, beforeSeq);
     }
 
     /** 追加系统行(戳一戳、入群通知等) */
@@ -966,6 +1005,7 @@ public class ChatScreen extends Screen {
         if (msgDragging) {
             scrollPx += py - msgLastY;
             msgLastY = py;
+            lastScrollMs = System.currentTimeMillis();
             clampScroll();
             repaint();
             return;
@@ -1014,9 +1054,8 @@ public class ChatScreen extends Screen {
                     }
                 }
             }
-            if (Math.abs(py - pressStartY) >= 6
-                    && totalH > msgAreaH && scrollPx >= totalH - msgAreaH) {
-                maybeLoadOlder();
+            if (Math.abs(py - pressStartY) >= 6 && atTop()) {
+                scheduleOlderCheck();
             }
             tapAny = null;
             tapCandidate = null;

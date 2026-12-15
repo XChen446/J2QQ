@@ -716,20 +716,6 @@ public class Session implements OneBotWs.Listener {
         return true;
     }
 
-    /** 发一条收藏表情:直接把 URL 作为 image 段的 file,不在客户端做 base64 */
-    public boolean sendImageUrl(String key, String url) {
-        if (url == null || url.length() == 0) {
-            return false;
-        }
-        Api a = api;
-        if (a == null) {
-            postEvent(EVT_SEND_FAIL, new String[] { "", "未连接" });
-            return false;
-        }
-        sendVia(a, key, Segment.imageSegment(url), "");
-        return true;
-    }
-
     private void sendVia(Api a, final String key, Vector segs, final String localId) {
         touchConversation(key);
         Api.Sink sink = Api.collect(new Api.Result() {

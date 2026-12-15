@@ -239,7 +239,7 @@ j2qq/
 | 10 | `onebot/HttpApi` | HTTP 读取 29 项离线断言；KEmulator 实测 HTTP+WS 双连接（§8.2） |
 | 11 | 会话缓存 + 后台保活 | `ConversationSelfTest` 7 项；冷启动预览/近似未读 + 挂起策略（§8.3） |
 | 12 | 历史滚动加载 | `message_id` + `message_seq` 双游标向上翻页，去重 + 保视口 + 限速（§8.4） |
-| 13 | 收藏表情 | `fetch_custom_face` URL 列表，URL 直发 image 段；本地缩略图（§8.5） |
+| 13 | 收藏表情 | `fetch_custom_face` URL 列表，客户端下载后 base64 发送；本地缩略图（§8.5） |
 
 ### 剩下 / 可选
 | # | 任务 | 说明 |
@@ -396,7 +396,9 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
   自消息去重对不上，会重复一条；而且用户看不出实际表情。
 - 收藏表情走可选扩展 `fetch_custom_face`（NapCat/LLOneBot 系；本机协议端实测 `retcode 0`，
   `data` 是图片 URL 字符串数组，`count` 控上限）。
-- 发送时 URL **直接**放进 image 段的 `file`，不下载、不 base64；本地只加载缩略图。
+- 发送时由**客户端**下载图片（自带 TLS 能取到 qpic），再以 `base64://` 放进 image 段。
+  URL 直发试过：当前 SnowLuma 进程对 qpic/qlogo 的 fetch 全部 `fetch failed`（它自己的
+  WebUI 头像代理也失败），所以不可靠；base64 是跨协议端最稳的路。
 - URL 列表缓存到 RMS `j2qq_faces`；启动先显示缓存，完整登录后再刷新。
 - 本地图片气泡文本统一为 `[图片]`，这样和协议端回显的 image 段文本一致，
   `message_sent` 去重不会再重复。

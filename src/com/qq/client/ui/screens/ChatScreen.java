@@ -212,20 +212,37 @@ public class ChatScreen extends Screen {
         session.touchConversation(friend);
     }
 
-    /** 点收藏表情:URL 直接作为 image 段的 file,本地先显示缩略图 */
-    private void sendFavorite(String url) {
+    /**
+     * 点收藏表情:客户端先下载(自己的 TLS 能取到 qpic),再走 base64 发送。
+     * 不把 URL 直接交给协议端 —— 实测当前 SnowLuma 的 fetch 对 qpic/qlogo
+     * 都 fetch failed,URL 直发必败;base64 是跨协议端最稳的路。
+     */
+    private void sendFavorite(final String url) {
         emojiOpen = false;
-        Message m = new Message("[图片]", true);
-        m.time = System.currentTimeMillis() / 1000;
-        m.media = Message.MEDIA_IMAGE;
-        m.mediaUrl = url;
-        m.imgState = 0;
-        addMessage(m);
-        loadImage(m);
-        session.touchConversation(friend);
-        session.sendImageUrl(friend, url);
         setFocus(input);
         repaint();
+        ImageLoader.loadRaw(url, new ImageLoader.RawListener() {
+            public void bytesLoaded(String u, final byte[] data) {
+                try {
+                    ui.getMidlet().getDisplay().callSerially(new Runnable() {
+                        public void run() {
+                            if (data == null || data.length == 0) {
+                                ui.alert("收藏表情下载失败");
+                                return;
+                            }
+                            if (!session.sendImage(friend, data, "face")) {
+                                ui.alert("图片过大或发送失败");
+                                return;
+                            }
+                            addLocalImage(data);
+                            session.touchConversation(friend);
+                            repaint();
+                        }
+                    });
+                } catch (Throwable ignored) {
+                }
+            }
+        });
     }
 
     public void onShow() {

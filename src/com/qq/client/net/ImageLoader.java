@@ -10,8 +10,11 @@ import javax.microedition.lcdui.Image;
 
 /**
  * 异步图片加载器(头像 / 聊天图片):
- * 单后台线程顺序下载,内存缓存,失败记录避免重复请求。
- * 下载完成回调在后台线程执行,调用方只需 repaint。
+ * - 2 个媒体 worker(HTTPS) + 1 个头像 worker(HTTP),各自独立队列,互不堵死
+ * - 媒体读 body 每块最多 4KB;读完后按“这块字节/耗时”判断:
+ *   快就继续读,慢就把 HttpsJob 挂回队尾,worker 去处理别的
+ * - 连接/TLS 握手/响应头不能暂停,阻塞就交给网络层(尽力而为)
+ * - 缓存、失败记录、去重和原来一样
  */
 public class ImageLoader {
 
@@ -28,9 +31,28 @@ public class ImageLoader {
     private static final Hashtable cache = new Hashtable();   // url -> Image
     private static final Hashtable failed = new Hashtable();  // url -> ""
     private static final Hashtable pending = new Hashtable(); // url -> ""
-    private static final Vector queue = new Vector();         // url
-    private static final Vector queueCb = new Vector();       // Listener
-    private static Thread worker;
+
+    private static final Vector mediaQueue = new Vector();
+    private static final Vector avatarQueue = new Vector();
+    private static final Object queueLock = new Object();
+    private static boolean workersStarted;
+    private static final int MEDIA_WORKERS = 2;
+
+    private static final int MAX_IMAGE_BYTES = 512000;
+    /** 4KB 块读得比这慢(<8KB/s),就先 park;单次读块不按总时长杀 */
+    private static final long SLOW_MS = 300;
+    private static final long SLOW_BPS = 8192;
+
+    private static final class Task {
+        final String url;
+        final Listener cb;
+        HttpsJob job;
+
+        Task(String url, Listener cb) {
+            this.url = url;
+            this.cb = cb;
+        }
+    }
 
     private ImageLoader() {
     }
@@ -63,17 +85,140 @@ public class ImageLoader {
             return;
         }
         pending.put(url, "");
-        synchronized (queue) {
-            queue.addElement(url);
-            queueCb.addElement(cb);
+        Task t = new Task(url, cb);
+        synchronized (queueLock) {
+            if (url.startsWith("https://")) {
+                mediaQueue.addElement(t);
+            } else {
+                avatarQueue.addElement(t);
+            }
+            queueLock.notifyAll();
         }
-        if (worker == null) {
-            worker = new Thread(new Runnable() {
+        startWorkers();
+    }
+
+    private static void startWorkers() {
+        synchronized (queueLock) {
+            if (workersStarted) {
+                return;
+            }
+            workersStarted = true;
+            for (int i = 0; i < MEDIA_WORKERS; i++) {
+                new Thread(new Runnable() {
+                    public void run() {
+                        mediaLoop();
+                    }
+                }).start();
+            }
+            new Thread(new Runnable() {
                 public void run() {
-                    loop();
+                    avatarLoop();
                 }
-            });
-            worker.start();
+            }).start();
+        }
+    }
+
+    private static Task take(Vector q) {
+        synchronized (queueLock) {
+            while (q.size() == 0) {
+                try {
+                    queueLock.wait();
+                } catch (InterruptedException e) {
+                    return null;
+                }
+            }
+            Task t = (Task) q.elementAt(0);
+            q.removeElementAt(0);
+            return t;
+        }
+    }
+
+    private static void park(Task t) {
+        synchronized (queueLock) {
+            mediaQueue.addElement(t);
+            queueLock.notifyAll();
+        }
+    }
+
+    private static void mediaLoop() {
+        while (true) {
+            Task t = take(mediaQueue);
+            if (t == null) {
+                return;
+            }
+            runMedia(t);
+        }
+    }
+
+    private static void runMedia(Task t) {
+        try {
+            if (t.job == null) {
+                t.job = new HttpsJob(t.url, MAX_IMAGE_BYTES);
+            }
+            while (!t.job.isDone()) {
+                long t0 = System.currentTimeMillis();
+                int n = t.job.step();
+                long dt = System.currentTimeMillis() - t0;
+                if (t.job.isDone()) {
+                    break;
+                }
+                if (dt >= SLOW_MS) {
+                    long bps = n <= 0 ? 0 : (long) n * 1000L / dt;
+                    if (bps < SLOW_BPS) {
+                        // 保留 socket/TLS/已收字节,稍后回到队尾再读
+                        park(t);
+                        return;
+                    }
+                }
+            }
+            byte[] bytes = t.job.result();
+            Image img = decode(bytes);
+            closeJob(t);
+            finish(t, img);
+        } catch (Throwable e) {
+            closeJob(t);
+            finish(t, null);
+        }
+    }
+
+    private static void closeJob(Task t) {
+        if (t.job != null) {
+            t.job.close();
+            t.job = null;
+        }
+    }
+
+    private static Image decode(byte[] bytes) {
+        if (bytes == null || bytes.length == 0) {
+            return null;
+        }
+        try {
+            return Image.createImage(bytes, 0, bytes.length);
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    private static void avatarLoop() {
+        while (true) {
+            Task t = take(avatarQueue);
+            if (t == null) {
+                return;
+            }
+            Image img = fetch1(t.url);
+            finish(t, img);
+        }
+    }
+
+    private static void finish(Task t, Image img) {
+        pending.remove(t.url);
+        if (img != null) {
+            cache.put(t.url, img);
+        } else {
+            failed.put(t.url, "");
+        }
+        if (t.cb != null) {
+            t.cb.imageLoaded(t.url, img);
         }
     }
 
@@ -156,54 +301,6 @@ public class ImageLoader {
                 }
             }
         }
-    }
-
-    private static void loop() {
-        while (true) {
-            String url = null;
-            Listener cb = null;
-            synchronized (queue) {
-                if (queue.size() > 0) {
-                    url = (String) queue.elementAt(0);
-                    cb = (Listener) queueCb.elementAt(0);
-                    queue.removeElementAt(0);
-                    queueCb.removeElementAt(0);
-                }
-            }
-            if (url == null) {
-                try {
-                    Thread.sleep(150);
-                } catch (InterruptedException e) {
-                    return;
-                }
-                continue;
-            }
-            Image img = fetch(url);
-            pending.remove(url);
-            if (img != null) {
-                cache.put(url, img);
-            } else {
-                failed.put(url, "");
-            }
-            if (cb != null) {
-                cb.imageLoaded(url, img);
-            }
-        }
-    }
-
-    private static Image fetch(String url) {
-        if (url.startsWith("https://")) {
-            byte[] data = HttpFetch.httpsGet(url, 512000);
-            if (data == null || data.length == 0) {
-                return null;
-            }
-            try {
-                return Image.createImage(data, 0, data.length);
-            } catch (Throwable t) {
-                return null;
-            }
-        }
-        return fetch1(url);
     }
 
     private static Image fetch1(String url) {

@@ -98,8 +98,11 @@ src/com/qq/client/tls/
   没被接受就在握手完成后重发
 - 连接 `wss://host:port/path` 时自动启用，无需额外配置
 - 实测连通过 **Cloudflare 边缘**（cftunnel / trycloudflare 同一套 TLS 前端）
-- **图片/头像下载同样使用**：`ImageLoader` 遇到 `https://` 时走 `net/HttpFetch`（TLS + 极简 HTTP GET），
+- **图片/头像下载同样使用**：`ImageLoader` 遇到 `https://` 时走自带 TLS（TLS + 极简 HTTP GET），
   `http://` 仍走平台 `HttpConnection`。旧的「https 失败就退回 http」已移除
+- **图片加载分池**：2 个媒体 worker（HTTPS）+ 1 个头像 worker（HTTP），队列独立。
+  HTTPS 媒体在 body 阶段每 4KB 读一块，读得慢就把连接状态挂回队尾（park），
+  让 worker 干别的；连接/TLS/响应头阶段仍阻塞，不做应用层超时（尽力而为）
 
 **限制**：不校验证书链，只校验证书有效期（notBefore/notAfter）——J2ME 没有根证书库。
 `TlsConnection.setPinSha256()` 提供了指纹 pin 的入口（按需接 UI）。

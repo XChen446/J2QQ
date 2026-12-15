@@ -123,7 +123,7 @@ public final class HttpFetch {
         return readToEof(in, maxBytes);
     }
 
-    private static String readLine(InputStream in) throws IOException {
+    static String readLine(InputStream in) throws IOException {
         StringBuffer sb = new StringBuffer(64);
         int c;
         while ((c = in.read()) != -1) {

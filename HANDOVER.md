@@ -356,7 +356,11 @@ src/com/qq/client/store/Rms.java             STORE_CHATS = j2qq_chats
 
 - 启动 `loadCached()` 从 RMS 恢复会话列表；消息页先画缓存，点进去再拉历史
 - 冷启动近似：`get_recent_contact`（非标准扩展）的最后消息时间 > 本地 `lastSeen`
-  → 画红点 `hasNew`，**不是准确未读数**；接口不支持时静默忽略
+  → 画红点 `hasNew`，**不是准确未读数**；接口不支持时静默忽略。
+- **SnowLuma 限制**：它的 `get_recent_contact` 是明确的占位实现（源码 `extended.ts`
+  2733-2758 恒返回空数组，注释说明缺 QQ 内核快照，不能据此判断真实会话）；因此在该
+  协议端上，冷启动只能显示 RMS 里上次保存的会话，发现不了从未缓存过的新会话。
+  NapCat 等实现了该扩展的协议端仍可按原逻辑合并最近会话。
 - 首次完整加载成功后 `fullLoaded=true`；重连/挂起恢复只发 `get_login_info` 探活，
   self_id 没变就跳过状态/版本/列表/分组
 - 设置「后台保持连接」默认开；关闭后 `pauseApp` 断开，`startApp` 重连（仍走轻量探活）

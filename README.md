@@ -151,7 +151,8 @@ OneBot 的端口同时提供 HTTP API 与 WS，客户端按动作性质拆分：
 
 - 私聊 / 群聊收发（文本、图片、账号收藏表情）
 - 会话列表（未读数、最后一条预览、时间；重启后从 RMS 恢复，冷启动用
-  `get_recent_contact` 对照 lastSeen 标“有新消息”红点）
+  `get_recent_contact` 对照 lastSeen 标“有新消息”红点；SnowLuma 的该接口是占位实现，
+  恒返回空数组，此时只能靠 RMS 里已有的会话）
 - 好友列表（含 `get_friends_with_category` 分组，探测不到就降级）
 - 群列表（`get_group_list`，独立的「群」标签页）
 - 消息撤回（自己发的长按撤回；别人撤回显示灰字）

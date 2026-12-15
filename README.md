@@ -101,6 +101,10 @@ src/com/qq/client/tls/
 `TlsConnection.setPinSha256()` 提供了指纹 pin 的入口（按需接 UI）。
 不支持客户端证书、ALPN / HTTP/2。
 
+> 走 Cloudflare 命名隧道时，如果该主机名所在 zone 开了托管质询（Bot Fight Mode / Under Attack 等），
+> 请求必须带 `User-Agent`；`OneBotWs` 固定发 `J2QQ/2.0 (J2ME; CLDC-1.1)`，所以 WS Upgrade 能过。
+> 裸 curl（UA 是 `curl/x`）会被 403 challenge，换成浏览器 UA 即 200。
+
 ---
 
 ## 3. 配置

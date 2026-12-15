@@ -311,6 +311,13 @@ src/com/qq/client/tls/
 **限制**：不校验证书链，只校验有效期（notBefore/notAfter；`setPinSha256` 入口未接 UI）。
 不支持客户端证书、ALPN / HTTP/2。
 
+**Cloudflare 实测注意**：命名隧道的主机名受所在 zone 的安全策略约束。开了托管质询
+（Bot Fight Mode / Under Attack）时，请求必须带 `User-Agent`；`OneBotWs` 发
+`J2QQ/2.0 (J2ME; CLDC-1.1)`，能通过并拿到 101；不带 UA 的请求（如裸 curl）会被
+403 challenge 挡在边缘，到不了 cloudflared。本机到 Cloudflare 边缘的直连被阻断
+（openssl 报 errno 113、Java 连接被 reset），端到端实测是经本地 7890 代理 + 临时
+hosts 覆盖完成，产品代码不依赖这一套。
+
 ---
 
 ## 9. 合规

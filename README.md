@@ -121,8 +121,8 @@ OneBot 的端口同时提供 HTTP API 与 WS，客户端按动作性质拆分：
   `wss://` → `https://`；端口沿用，缺省 80/443。**HTTP API 必须和 WS 在同一个 host:port（及路径前缀）**。
 - HTTP/1.1 keep-alive、单连接串行（低频足够）、Bearer token、`User-Agent: J2QQ/2.0 (J2ME; CLDC-1.1)`；
   支持 Content-Length / chunked；`data` 仍用 `Sink` 流式消费。
-- 20s 超时看门狗；HTTP 429/5xx 按 3s/5s/10s 退避重试，网络错误立即重开一次；
-  WS 发送不自动重试（避免重复消息）。
+- 20s 超时看门狗；HTTP **403/429/5xx** 按 3s/5s/10s 退避重试（403 常见于
+  Cloudflare 边缘 1034），网络错误立即重开一次；WS 发送不自动重试（避免重复消息）。
 - 首次连接完整加载；重连只 `get_login_info` 探活，账号（self_id）没变时跳过列表/分组/版本，
   只恢复在线态。
 - 实现：`src/com/qq/client/onebot/HttpApi.java`；`Session` 里读取类动作走它，发送/撤回仍走 `Api`(WS)。

@@ -32,7 +32,7 @@ public final class HttpApi {
 
     private static final int TIMEOUT_MS = 20000;
 
-    /** 429/5xx 的退避:3s、5s、10s,三次重试用完就失败 */
+    /** 403/429/5xx 的退避:3s、5s、10s,三次重试用完就失败 */
     private static final int[] RETRY_DELAYS = { 3000, 5000, 10000 };
 
     private static final String USER_AGENT = "J2QQ/2.0 (J2ME; CLDC-1.1)";
@@ -45,9 +45,12 @@ public final class HttpApi {
         return RETRY_DELAYS[retry];
     }
 
-    /** 限流/网关错误值得重试;鉴权/参数/不支持等 4xx 重试没有意义 */
+    /**
+     * 限流/网关错误值得重试;403 也重试 —— Cloudflare 边缘偶发 1034/挑战,
+     * 换一个边缘节点可能就过了。鉴权/参数/不支持等 4xx 重试没有意义。
+     */
     public static boolean isRetryableStatus(int code) {
-        return code == 408 || code == 425 || code == 429
+        return code == 403 || code == 408 || code == 425 || code == 429
                 || (code >= 500 && code <= 599);
     }
 

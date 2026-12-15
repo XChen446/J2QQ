@@ -333,7 +333,7 @@ public class HttpApiSelfTest {
         check("429 可重试", HttpApi.isRetryableStatus(429));
         check("503 可重试", HttpApi.isRetryableStatus(503));
         check("401 不重试", !HttpApi.isRetryableStatus(401));
-        check("403 不重试", !HttpApi.isRetryableStatus(403));
+        check("403 可重试(CF 边缘)", HttpApi.isRetryableStatus(403));
         check("404 不重试", !HttpApi.isRetryableStatus(404));
     }
 

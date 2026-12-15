@@ -19,8 +19,8 @@
 |---|---|
 | 上报格式必须是 **array**（`message` 字段是消息段数组） | 客户端只实现了数组解析，不做 CQ 码字符串解析 |
 | 打开 **「上报自身消息」** | 否则你在电脑 QQ 上发的消息不会推给手机，只能看到手机自己发的 |
-| 协议端要有可达的 **`ws://`** 端口 | 可以是独立的 `websocketServers`，也可以在 `httpServers` 上打开 `enableWebsocket` 复用端口 |
-| 必须是 **`ws://` 不能是 `wss://`** | J2ME 没有 TLS。真要加密，只能在链路层想办法 |
+| 协议端要有可达的 **`ws://` 或 `wss://`** 端口 | 可以是独立的 `websocketServers`，也可以在 `httpServers` 上打开 `enableWebsocket` 复用端口 |
+| `wss://` 可用 | 客户端**自带 TLS 1.2**（ECDHE_RSA + AES-128-CBC，带 SNI）。Cloudflare Tunnel 这类只暴露 https/wss 的入口也能连 |
 
 ### 三个扩展接口
 
@@ -65,6 +65,31 @@ build.bat     :: 编译 + 打包 + 校验 + 生成 jad
 
 ---
 
+## 2.1 TLS / wss 支持
+
+CLDC 没有可用的系统 TLS（`HttpsConnection` 只有请求/响应语义，撑不起 WebSocket；
+`SecureConnection` 是可选包，KEmulator 没实现），所以客户端**自带一个 TLS 1.2 实现**：
+
+```
+src/com/qq/client/tls/
+  TlsConnection.java   TLS 1.2 握手 + 记录层
+  P256.java            NIST P-256(ECDHE)
+  Aes.java             AES-128
+  Sha256/Sha1/Hmac.java
+  TlsPrf.java          TLS 1.2 PRF
+  TlsCert.java         从 X.509 取 RSA 公钥
+```
+
+- 套件：`ECDHE_RSA_AES128_CBC_SHA256`(0xC027)、`ECDHE_RSA_AES128_CBC_SHA`(0xC013)
+- 带 **SNI**（虚拟主机必需）；`supported_groups`/`signature_algorithms` 都发了
+- 连接 `wss://host:port/path` 时自动启用，无需额外配置
+- 实测连通过 **Cloudflare 边缘**（cftunnel / trycloudflare 同一套 TLS 前端）
+
+**限制**：不校验证书链（J2ME 没有根证书库）。`TlsConnection.setPinSha256()` 提供了
+指纹 pin 的入口（按需接 UI）。也不支持 TLS 1.3 / AES-GCM / 会话恢复。
+
+---
+
 ## 3. 配置
 
 三种方式，优先级从高到低：
@@ -96,7 +121,7 @@ build.bat     :: 编译 + 打包 + 校验 + 生成 jad
 
 | 项 | 原因 |
 |---|---|
-| TLS / `wss://` | CLDC 1.1 没有 SSL 实现 |
+| 证书链校验 | J2ME 没有根证书库。TLS 只保证加密，不验证服务器身份（可用指纹 pin 加固） |
 | 好友在线状态 | `get_friend_list` 只返回 `user_id/nickname/remark`，没有状态字段 |
 | 内置登录（账号密码 / 扫码） | QQ 登录发生在协议端；客户端只连 OneBot |
 | 主动 logout | OneBot 11 没有这个动作，断开连接就是全部 |

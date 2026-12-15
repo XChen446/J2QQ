@@ -11,7 +11,8 @@ import com.qq.client.ui.UI;
 import com.qq.client.ui.UIManager;
 
 /**
- * 连接页:填协议端的 ws:// 地址与 access_token。
+ * 连接页:填协议端的 ws:// 或 wss:// 地址与 access_token。
+ * wss 由客户端自带的 TLS 1.2 实现(tls/TlsConnection)。
  *
  * 这是取代旧 LoginScreen / QrLoginScreen / RegisterScreen 的那一个页面。
  * 三页变一页不是简化,是去掉了一个不存在的东西:改用 OneBot 之后,
@@ -82,11 +83,7 @@ public class ConnectScreen extends Screen {
     private void doConnect() {
         String url = fUrl.trimValue();
         if (url.length() == 0) {
-            ui.alert("请填写协议端地址\n例如 ws://192.168.1.10:3001");
-            return;
-        }
-        if (url.toLowerCase().startsWith("wss://")) {
-            ui.alert("J2ME 没有 TLS,连不了 wss://\n请让协议端另外开一个 ws:// 端口");
+            ui.alert("请填写协议端地址\n例如 ws://192.168.1.10:3001\n或 wss://your-host/trycloudflare.com");
             return;
         }
         Settings.upstreamUrl = url;
@@ -110,7 +107,7 @@ public class ConnectScreen extends Screen {
         g.drawString("上游地址", 14, 60 + 12, Graphics.TOP | Graphics.LEFT);
         g.setFont(UI.F_SMALL);
         g.setColor(UI.C_DIM);
-        g.drawString("ws:// 开头,端口与 token 见协议端配置", w - 14, 60 + 12,
+        g.drawString("ws:// 或 wss://,端口与 token 见协议端配置", w - 14, 60 + 12,
                 Graphics.TOP | Graphics.RIGHT);
 
         UI.card(g, 8, 70, w - 16, 110);

@@ -87,6 +87,8 @@ MIDlet-Permissions: javax.microedition.io.Connector.socket,\
 | 项 | 决定 | 为什么 |
 |---|---|---|
 | 传输 | **WS over `SocketConnection`** | 老代码本来就裸 socket，加一层 WS 增量最小 |
+| TLS | **自带 TLS 1.2 实现**（`tls/` 包）：ECDHE_RSA_AES128_CBC_SHA256/SHA1 + SNI | J2ME 无系统 TLS；Cloudflare 只接 ECDHE；实测连通过 CF 边缘 |
+| 证书校验 | **不校验证书链**（可选 SHA-256 指纹 pin） | J2ME 没有根证书库 |
 | `Sec-WebSocket-Accept` | **不校验** | 那个头是客户端验服务器的，忽略即可，省掉 SHA-1 实现 |
 | 客户端掩码 | `java.util.Random` | CLDC 无 `SecureRandom`；RFC 只要求随机 |
 | 帧编解码 | 独立成 `net/WsFrame`（纯 java.io） | 帧错一个字节，报错会离原因很远；独立才能离线自测 |
@@ -189,7 +191,15 @@ j2qq/
     `J2QQ-OneBot` / `J2QQ-Demo` 会读成 null。测试时别把 jad 放 jar 旁边。
 15. **JDK 17+ 跑 KEmulator 要 `--add-opens java.base/java.net=ALL-UNNAMED`**（还有 java.io），
     否则它反射 `Socket$SocketInputStream` 的私有字段会被模块系统拒绝。
-16. **焦点会跑**：点过「发送/表情/+」后焦点在按钮上，键盘输入不再进输入框。
+16. **TLS 1.2 的 PRF 对所有套件都是 P_SHA256**（不是按套件名里的 SHA1/SHA256 选）；
+    `sha256Suite` 只影响记录层 MAC 用哪种哈希。
+17. **DHE 的 premaster 格式有分歧**：SunJCE 的 `TlsPremasterSecret` 裁剪前导零且不加
+    2 字节长度前缀。我们只提供 ECDHE（Cloudflare 也不接 DHE），DHE/RSA 套件已从 offer 移除。
+18. **KEmulator 的 Connector 没有 `ssl://` 分支**（只有 http/https/socket），所以
+    平台自带 TLS 这条路在模拟器里走不通——只能自带实现。
+19. **JDK 17+ 跑 KEmulator 要 `--add-opens`**（java.net / java.io），否则它反射
+    `Socket$SocketInputStream` 私有字段会被模块系统拒。
+20. **焦点会跑**：点过「发送/表情/+」后焦点在按钮上，键盘输入不再进输入框。
     已修：发送后、点表情后、点消息区后都 `setFocus(input)`。
 
 ---
@@ -254,6 +264,28 @@ type bin\J2QQ.jad                          :: 应有 MIDlet-Permissions 两行
 
 **已知非本项目问题**：NapCat 通过 API 发出的消息，发送方自己的 QQ 客户端
 有时不展示（对端账号确实收到）。这是协议端/QQ 会话的事。
+
+---
+
+## 8.1 TLS / wss
+
+```
+src/com/qq/client/tls/
+  TlsConnection.java  TLS 1.2 握手 + 记录层(显式 IV、CBC、HMAC、序列号)
+  P256.java           NIST P-256 ECDHE(雅可比坐标,CLDC 的 BigInteger)
+  Aes.java            AES-128 分组变换
+  Sha256/Sha1/Hmac.java
+  TlsPrf.java         P_SHA256
+  TlsCert.java        极简 DER:从 X.509 取 RSA 公钥
+```
+
+- 套件：`ECDHE_RSA_AES128_CBC_SHA256`(0xC027)、`ECDHE_RSA_AES128_CBC_SHA`(0xC013)
+- 带 SNI、supported_groups、signature_algorithms(PKCS#1 v1.5)
+- `OneBotWs.fromUrl` 接受 `wss://`（默认 443），`connectOnce` 先做 TLS 再做 WS Upgrade
+- 验证：`check.bat` 的第 5 步（JDK SSLServerSocket，两个套件 + 大载荷）；
+  另实测 `TlsConnection` 直连 `cloudflare.com:443` 握手成功并拿到 HTTP 响应
+
+**限制**：不校验证书链（有 `setPinSha256` 入口，未接 UI）；不支持 TLS 1.3 / GCM / 会话恢复。
 
 ---
 

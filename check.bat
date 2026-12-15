@@ -13,27 +13,27 @@ cd /d "%~dp0"
 
 if not exist bin mkdir bin
 
-echo [1/4] MIDP stubs into bin\stubs
+echo [1/5] MIDP stubs into bin\stubs
 if exist bin\stubs rmdir /s /q bin\stubs
 mkdir bin\stubs
 dir /s /b tools\stubs\*.java > bin\stub-sources.txt
 javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options -d bin\stubs @bin\stub-sources.txt
 if errorlevel 1 goto syntaxfail
 
-echo [2/4] syntax check (compile src against the stubs)
+echo [2/5] syntax check (compile src against the stubs)
 if exist bin\stubcheck rmdir /s /q bin\stubcheck
 mkdir bin\stubcheck
 dir /s /b src\*.java > bin\sources.txt
 javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options -sourcepath src -implicit:none -cp bin\stubs -d bin\stubcheck @bin\sources.txt
 if errorlevel 1 goto syntaxfail
 
-echo [3/4] compile self tests
+echo [3/5] compile self tests
 if exist bin\test rmdir /s /q bin\test
 mkdir bin\test
 javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options -sourcepath test -implicit:none -cp bin\stubcheck -d bin\test test\*.java
 if errorlevel 1 goto testfail
 
-echo [4/4] run self tests
+echo [4/5] run self tests
 set FAILED=0
 for %%T in (JsonSelfTest WsFrameSelfTest OneBotSelfTest ApiSelfTest) do (
   echo.
@@ -42,6 +42,11 @@ for %%T in (JsonSelfTest WsFrameSelfTest OneBotSelfTest ApiSelfTest) do (
   if errorlevel 1 set FAILED=1
 )
 if "%FAILED%"=="1" goto testfail
+
+echo [5/5] TLS handshake self test (needs a throwaway RSA keystore)
+if not exist bin\tls-test.p12 keytool -genkeypair -alias test -keyalg RSA -keysize 2048 -validity 3650 -dname CN=localhost -keystore bin\tls-test.p12 -storetype PKCS12 -storepass changeit -keypass changeit -noprompt >nul 2>&1
+java -cp "bin\stubcheck;bin\test" TlsSelfTest bin\tls-test.p12 changeit
+if errorlevel 1 goto testfail
 
 echo.
 echo ==========================================

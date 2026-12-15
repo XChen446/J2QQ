@@ -8,6 +8,8 @@ import java.util.Random;
 import javax.microedition.io.Connector;
 import javax.microedition.io.SocketConnection;
 
+import com.qq.client.tls.TlsConnection;
+
 /**
  * OneBot 11 的 WebSocket 客户端:握手、心跳、重连,跑在 SocketConnection 上。
  *
@@ -53,6 +55,8 @@ public class OneBotWs implements Runnable, Sender {
     private final String path;
     private final String token;
     private final Listener listener;
+    /** 是否走 TLS(wss://) */
+    private final boolean tls;
     private final Random rnd = new Random();
 
     private volatile boolean wantOpen;
@@ -73,18 +77,19 @@ public class OneBotWs implements Runnable, Sender {
 
     private static final int HEARTBEAT_MS = 25000;
 
-    public OneBotWs(String host, int port, String path, String token, Listener l) {
+    public OneBotWs(String host, int port, String path, String token, Listener l, boolean tls) {
         this.host = host;
         this.port = port;
         this.path = (path == null || path.length() == 0) ? "/" : path;
         this.token = token == null ? "" : token;
         this.listener = l;
+        this.tls = tls;
     }
 
     /**
-     * 从 ws://host:port/path 建一个客户端。
-     * wss:// 直接拒绝:J2ME 没有 TLS,与其握手失败后报个看不懂的错,
-     * 不如当场说清楚。
+     * 从 ws:// 或 wss:// 地址建一个客户端。
+     * wss 走自带的 TLS 1.2(tls/TlsConnection),所以 Cloudflare 隧道这类
+     * 只暴露 https/wss 的入口也能连。
      */
     public static OneBotWs fromUrl(String url, String token, Listener l) throws IOException {
         if (url == null) {
@@ -95,15 +100,19 @@ public class OneBotWs implements Runnable, Sender {
             throw new IOException("上游地址为空");
         }
         String lower = u.toLowerCase();
+        boolean secure = false;
         if (lower.startsWith("wss://")) {
-            throw new IOException("J2ME 没有 TLS,无法连接 wss:// 。请让协议端开一个 ws:// 端口");
-        }
-        if (lower.startsWith("ws://")) {
+            secure = true;
+            u = u.substring(6);
+        } else if (lower.startsWith("https://")) {
+            secure = true;
+            u = u.substring(8);
+        } else if (lower.startsWith("ws://")) {
             u = u.substring(5);
         } else if (lower.startsWith("http://")) {
             u = u.substring(7);
         } else if (u.indexOf("://") > 0) {
-            throw new IOException("只支持 ws:// 地址");
+            throw new IOException("只支持 ws:// 或 wss:// 地址");
         }
         String pathPart = "/";
         int slash = u.indexOf('/');
@@ -112,7 +121,7 @@ public class OneBotWs implements Runnable, Sender {
             u = u.substring(0, slash);
         }
         String hostPart = u;
-        int portPart = 80;
+        int portPart = secure ? 443 : 80;
         int colon = u.indexOf(':');
         if (colon >= 0) {
             hostPart = u.substring(0, colon);
@@ -129,7 +138,7 @@ public class OneBotWs implements Runnable, Sender {
         if (portPart <= 0 || portPart > 65535) {
             throw new IOException("端口越界: " + portPart);
         }
-        return new OneBotWs(hostPart, portPart, pathPart, token, l);
+        return new OneBotWs(hostPart, portPart, pathPart, token, l, secure);
     }
 
     // ---------------- 生命周期 ----------------
@@ -245,6 +254,13 @@ public class OneBotWs implements Runnable, Sender {
         }
         in = c.openInputStream();
         out = c.openOutputStream();
+        if (tls) {
+            // 先做 TLS 双向流,再在它上面跑 WebSocket 的 HTTP Upgrade
+            TlsConnection t = new TlsConnection(in, out, host);
+            t.handshake();
+            in = t.inputStream();
+            out = t.outputStream();
+        }
         handshake();
     }
 

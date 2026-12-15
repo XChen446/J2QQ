@@ -377,7 +377,7 @@ class FriendsTab extends Tab {
     }
 
     void onEvent(int evt, Object data) {
-        if (evt == Session.EVT_FL || evt == Session.EVT_CAPABILITY) {
+        if (evt == Session.EVT_FL) {
             rebuild();
         }
     }
@@ -422,11 +422,8 @@ class FriendsTab extends Tab {
     void paint(Graphics g) {
         g.setFont(UI.F_SMALL);
         g.setColor(UI.C_DIM);
-        String head = "好友 " + session.friends.size() + " 位";
-        if (session.capabilityNote.length() > 0) {
-            head = UI.cut(session.capabilityNote, 24);
-        }
-        g.drawString(head, x + 4, y + 8, Graphics.TOP | Graphics.LEFT);
+        g.drawString("好友 " + session.friends.size() + " 位", x + 4, y + 8,
+                Graphics.TOP | Graphics.LEFT);
         UI.pillOutlined(g, btnX, btnY, btnW, btnH, "刷新");
         list.paint(g, home.uiMgr().getWidth(), home.uiMgr().getHeight());
     }

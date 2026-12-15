@@ -66,8 +66,6 @@ public class Session implements OneBotWs.Listener {
     public static final int EVT_OPEN = 31;
     /** 自身在线状态变化,data: Integer(Presence.*) */
     public static final int EVT_STATUS = 32;
-    /** 能力探测结论,data: String 说明 */
-    public static final int EVT_CAPABILITY = 33;
     /** 历史消息回填,data: Object[]{String key, Vector(Message)} */
     public static final int EVT_HISTORY = 34;
 
@@ -94,8 +92,6 @@ public class Session implements OneBotWs.Listener {
     public boolean demoMode = false;
     /** 协议端版本(get_version_info) */
     public String versionInfo = "";
-    /** 能力探测结论(降级说明),空表示全量能力 */
-    public String capabilityNote = "";
 
     /** 好友(Vector<Friend>,只有私聊联系人) */
     public final Vector friends = new Vector();
@@ -334,9 +330,8 @@ public class Session implements OneBotWs.Listener {
     }
 
     /**
-     * 能力探测:get_friends_with_category 不在 OneBot 11 标准里。
-     * 调不通就降级为"无分组",并把结论写进 capabilityNote 让界面显示 ——
-     * 静默降级会让人以为是自己没设分组。
+     * get_friends_with_category 不在 OneBot 11 标准里,但它是 README 声明的前提。
+     * 拿不到就只是没有分组名 —— 不做兜底、不降级提示。
      */
     private void probeCategory() {
         Api a = api;
@@ -374,8 +369,8 @@ public class Session implements OneBotWs.Listener {
 
             public void done(boolean ok, String message) {
                 if (!ok) {
-                    postEvent(EVT_CAPABILITY,
-                            "协议端不支持 get_friends_with_category,好友不分分组");
+                    // 分组接口是 README 里声明的前提,不做兜底:
+                    // 拿不到就只是没有分组名,不专门提示、不切模式。
                     return;
                 }
                 postEvent(EVT_CAPABILITY_CATS, catOf);
@@ -695,7 +690,6 @@ public class Session implements OneBotWs.Listener {
         chats.clear();
         unreads.clear();
         versionInfo = "";
-        capabilityNote = "";
         demoMode = false;
     }
 
@@ -794,8 +788,6 @@ public class Session implements OneBotWs.Listener {
             saveGroupsLater();
         } else if (evt == EVT_CAPABILITY_CATS) {
             applyCategories((Hashtable) data);
-        } else if (evt == EVT_CAPABILITY) {
-            capabilityNote = (String) data;
         } else if (evt == EVT_STATUS) {
             status = ((Integer) data).intValue();
         } else if (evt == EVT_MSG) {

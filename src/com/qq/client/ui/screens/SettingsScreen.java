@@ -79,12 +79,6 @@ public class SettingsScreen extends Screen {
                 g.drawLine(24, ry + rowH - 1, w - 20, ry + rowH - 1);
             }
         }
-        if (session.capabilityNote.length() > 0) {
-            g.setFont(UI.F_SMALL);
-            g.setColor(UI.C_WARN);
-            g.drawString(UI.cut(session.capabilityNote, 26), 14,
-                    rowTop + ROWS.length * rowH + 10, Graphics.TOP | Graphics.LEFT);
-        }
         UI.drawSoftbar(g, w, h, "重连", "返回");
     }
 

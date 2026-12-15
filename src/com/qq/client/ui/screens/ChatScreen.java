@@ -208,6 +208,7 @@ public class ChatScreen extends Screen {
         Message m = new Message(EMO[i].trim(), true);
         m.time = System.currentTimeMillis() / 1000;
         addMessage(m);
+        setFocus(input);
         repaint();
     }
 
@@ -226,8 +227,44 @@ public class ChatScreen extends Screen {
 
     // ---------------- 消息追加 ----------------
 
-    /** 追加一条消息。Session 在 UI 线程调用它,这里不做任何线程假设。 */
+    /**
+     * 追加一条消息。Session 在 UI 线程调用它,这里不做任何线程假设。
+     *
+     * 去重:协议端打开「上报自身消息」时,我们自己发出去的消息会被推回来一条
+     * message_sent。本地已经画过乐观气泡了,不去重就会每条消息显示两遍 ——
+     * 用户看到的"重复消息"就是这么来的。
+     */
     public void addMessage(Message m) {
+        if (m.me && m.id != null && m.id.length() > 0) {
+            for (int i = msgs.size() - 1; i >= 0; i--) {
+                Message old = (Message) msgs.elementAt(i);
+                if (!old.me || old.state == Message.ST_RECALLED) {
+                    continue;
+                }
+                // 情况一:发送响应已经把 message_id 写回本地气泡
+                if (m.id.equals(old.id)) {
+                    old.state = Message.ST_NORMAL;
+                    return;
+                }
+                // 情况二:回显比发送响应先到,本地气泡还挂着 "L..." 的临时 id。
+                // 按"同文本 + 时间相近 + 临时 id"认领它。
+                boolean tempId = old.id == null || old.id.length() == 0
+                        || old.id.charAt(0) == 'L';
+                long dt = old.time - m.time;
+                if (tempId && m.text != null && m.text.equals(old.text)
+                        && dt >= -10 && dt <= 10) {
+                    old.id = m.id;
+                    old.state = Message.ST_NORMAL;
+                    if (old.time == 0) {
+                        old.time = m.time;
+                    }
+                    if (ui != null) {
+                        ui.repaint();
+                    }
+                    return;
+                }
+            }
+        }
         Vector wl = new Vector();
         UI.wrap(m.text, UI.F_MED, maxBubbleW(), wl);
         msgs.addElement(m);
@@ -345,6 +382,7 @@ public class ChatScreen extends Screen {
         m.id = localId;
         m.state = Message.ST_SENDING;
         m.failWhy = null;
+        setFocus(input);
         repaint();
     }
 
@@ -432,6 +470,9 @@ public class ChatScreen extends Screen {
         addMessage(m);
         session.sendMsg(friend, text, localId);
         emojiOpen = false;
+        // 焦点必须还给输入框:否则点过「发送」之后键盘输入不再进来,
+        // 用户会以为"发不出去"(模拟器里尤其致命,因为点输入框会弹 TextBox)
+        setFocus(input);
         repaint();
     }
 
@@ -766,6 +807,8 @@ public class ChatScreen extends Screen {
             }
         }
         if (py >= msgAreaY && py < inputY) {
+            // 点消息区时把焦点回给输入框,这样点完能直接继续打字
+            setFocus(input);
             msgDragging = true;
             msgLastY = py;
             pressStartY = py;

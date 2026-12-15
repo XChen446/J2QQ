@@ -22,13 +22,18 @@
 | 协议端要有可达的 **`ws://`** 端口 | 可以是独立的 `websocketServers`，也可以在 `httpServers` 上打开 `enableWebsocket` 复用端口 |
 | 必须是 **`ws://` 不能是 `wss://`** | J2ME 没有 TLS。真要加密，只能在链路层想办法 |
 
-协议端侧的「能力差异」用探测处理，不写死：
+### 三个扩展接口
 
-| 接口 | 不在 OneBot 11 标准里 | 不支持时 |
-|---|---|---|
-| `get_friends_with_category` | 好友分组 | 好友列表不分分组，界面显示降级说明 |
-| `get_group_msg_history` | 群历史消息 | 进群聊时没有历史回填，只显示新消息 |
-| `get_friend_msg_history` | 私聊历史消息 | 同上 |
+下面这三个**不在 OneBot 11 标准里**，但它们是本客户端的**前提条件**，不是可选项：
+
+| 接口 | 用途 |
+|---|---|
+| `get_friends_with_category` | 好友分组 |
+| `get_group_msg_history` | 进群聊时回填最近 20 条 |
+| `get_friend_msg_history` | 进私聊时回填最近 20 条 |
+
+主流协议端（NapCat / Lagrange / go-cqhttp）都实现了它们，实测 NapCat 三个都通。
+**客户端不做兼容兜底**：拿不到就只是没有分组名、没有历史消息，代码里没有降级分支。
 
 ---
 
@@ -120,6 +125,29 @@ Nokia 700 是 Symbian Belle 真机，官方从未为它单独提供模拟器。
 
 推荐组合：**KEmulator 做日常迭代 + J2ME Loader 做端到端验收**。
 真想上 Symbian 真机，再去补 preverify 与签名。
+
+### 在 KEmulator nnmod 里跑（实测可行）
+
+1. 打开 KEmulator，把 jar 拖进去（或 `KEmulator.bat <jar>`）。
+2. 第一次会弹 **Application Settings**：`Device preset` 选 `360x640 (COMMON - full screen)`，
+   `Locale` 选 `zh-CN`，点 Done。
+3. **JDK 17+ 必须加两个 `--add-opens`**，否则 KEmulator 反射 `java.net.Socket` 内部字段会被模块系统拒掉：
+
+```bat
+java --add-opens java.base/java.net=ALL-UNNAMED --add-opens java.base/java.io=ALL-UNNAMED ^
+     -Djava.library.path=. -Xmx512M -Dfile.encoding=UTF-8 ^
+     -jar KEmulator.jar -jar bin\J2QQ.jar
+```
+
+4. **jar 旁边不要放同名 .jad**：MIDP 里 JAD 属性优先于 jar manifest，
+   会把 `J2QQ-OneBot` / `J2QQ-Demo` 这类 manifest 属性盖掉（实测踩过）。
+
+两个模拟器交互上的事实（不是 bug，是 KEmulator 的限制）：
+
+- **输入法不可用**：键盘事件被直接当成 J2ME 按键，中文只能粘贴。
+  英文数字可直接敲，回车发送。
+- **不要点输入框**：点它会弹出 MIDlet 的 `TextBox`，返回要靠软键（左下角「确定」或 F1）。
+  我们的输入框支持键盘直通，聚焦后直接打字更省事。
 
 ---
 

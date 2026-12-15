@@ -95,7 +95,7 @@ MIDlet-Permissions: javax.microedition.io.Connector.socket,\
 | JSON | 自写流式解析 | CLDC 无泛型无反射 |
 | 大响应 | **`data` 交给 Sink 边读边丢，不进 byte[]** | `get_friend_list` 没分页，几百好友就是几百 KB |
 | WS 请求并发 | **WS 上仍然串行队列，同一时刻只有一条在飞**；读取类动作走 HTTP，独立请求 | WS 的 JSON 没"先读类型再读内容"的便宜路；HTTP 不需要 echo，重试也独立 |
-| 响应超时 | WS 看门狗 20s；HTTP 独立 20s 看门狗 + 只读失败重试一次 | 任何一条永远不回来都不能把界面卡死 |
+| 响应超时/重试 | WS 看门狗 20s；HTTP 独立 20s 看门狗 + 429/5xx 按 3s/5s/10s 退避（只读）；WS 发送不自动重试 | 任何一条永远不回来都不能把界面卡死，但也不能把发送重试成重复消息 |
 | HTTP 端点 | **从 `ws/wss` 地址推导**（同 host:port + 路径前缀），不支持单独端口 | 协议端默认同一监听器同时开 HTTP/WS，少一个配置项 |
 | **扩展接口** | **当前提条件，不做兜底** | `get_friends_with_category` / `get_*_msg_history` 不在标准里，但主流协议端都有；不做降级分支，README 声明 |
 | **消息持久化** | **不做** | 服务端为唯一真相。本地留一份就会出现撤回不同步、双份去重问题。只存好友/群/自身 |
@@ -233,7 +233,7 @@ j2qq/
 | 7 | 删死界面 + 补权限 | jar 无 javax、jad 三条权限 |
 | 8 | **真机等价验证** | KEmulator + NapCat 实测通过（§8） |
 | 9 | TLS 客户端 | 1.0–1.3 + GCM/ECDHE_ECDSA + 会话恢复 + 0-RTT，TLS 自测 28 项（§8.1） |
-| 10 | `onebot/HttpApi` | HTTP 读取 20 项离线断言；KEmulator 实测 HTTP+WS 双连接（§8.2） |
+| 10 | `onebot/HttpApi` | HTTP 读取 29 项离线断言；KEmulator 实测 HTTP+WS 双连接（§8.2） |
 
 ### 剩下 / 可选
 | # | 任务 | 说明 |
@@ -248,7 +248,7 @@ j2qq/
 ## 8. 怎么验证
 
 ```bat
-check.bat     :: 语法 + 221 项断言（0-RTT 用例需要本机 openssl,没有则 SKIP）,应当几秒内退出 0
+check.bat     :: 语法 + 230 项断言（0-RTT 用例需要本机 openssl,没有则 SKIP）,应当几秒内退出 0
 build.bat     :: 产物 bin\J2QQ.jar + bin\J2QQ.jad（已含 ClassFixer）
 ```
 
@@ -327,7 +327,7 @@ hosts 覆盖完成，产品代码不依赖这一套。
 ## 8.2 HTTP + WS 分工
 
 ```
-src/com/qq/client/onebot/HttpApi.java    HTTP/1.1 客户端(keep-alive、chunked、Bearer、20s 超时)
+src/com/qq/client/onebot/HttpApi.java    HTTP/1.1 客户端(keep-alive、chunked、Bearer、20s 超时、429/5xx 退避)
 ```
 
 - WS（`OneBotWs` + `Api`）：事件推送 + 发送/撤回；仍然串行队列，但不再被列表类请求堵住
@@ -336,8 +336,10 @@ src/com/qq/client/onebot/HttpApi.java    HTTP/1.1 客户端(keep-alive、chunked
   `get_group_info` / `get_stranger_info` / `get_group_msg_history` /
   `get_friend_msg_history`
 - 端点从上游地址推导（同 host:port，路径前缀沿用）；HTTP 与 WS 各一条连接，HTTP 用 keep-alive
-- 验证：`check.bat` 的 `HttpApiSelfTest` 20 项 —— 请求格式、定长/chunked、大数组流式、
-  retcode/HTTP 错误、keep-alive、路径前缀；KEmulator + Cloudflare 命名隧道实测：
+- HTTP 只读请求对 429/5xx 按 3s/5s/10s 退避重试；网络错误立即重开一次；WS 发送不自动重试
+- 首次连接完整加载；重连只用 `get_login_info` 探活，self_id 没变就跳过列表/分组/版本，只恢复在线态
+- 验证：`check.bat` 的 `HttpApiSelfTest` 29 项 —— 请求格式、定长/chunked、大数组流式、
+  retcode/HTTP 错误、keep-alive、路径前缀、退避策略；KEmulator + Cloudflare 命名隧道实测：
   启动后同时存在 HTTP/WS 两条 ESTABLISHED，HTTP 侧拉到 34 群/23 好友，WS 侧继续收事件
 - **不做 SSE**：事件已经有 WS；真要纯 HTTP 再另说。
 

@@ -43,7 +43,7 @@
 需要 JDK（8 以上均可，本仓库在 JDK 25 上验证）。
 
 ```bat
-check.bat     :: 语法检查 + 全部离线自测（221 项断言；0-RTT 用例需要本机 openssl，没有则 SKIP）
+check.bat     :: 语法检查 + 全部离线自测（230 项断言；0-RTT 用例需要本机 openssl，没有则 SKIP）
 build.bat     :: 编译 + 打包 + 校验 + 生成 jad
 ```
 
@@ -121,7 +121,10 @@ OneBot 的端口同时提供 HTTP API 与 WS，客户端按动作性质拆分：
   `wss://` → `https://`；端口沿用，缺省 80/443。**HTTP API 必须和 WS 在同一个 host:port（及路径前缀）**。
 - HTTP/1.1 keep-alive、单连接串行（低频足够）、Bearer token、`User-Agent: J2QQ/2.0 (J2ME; CLDC-1.1)`；
   支持 Content-Length / chunked；`data` 仍用 `Sink` 流式消费。
-- 20s 超时看门狗；只读请求失败自动重试一次（幂等）。
+- 20s 超时看门狗；HTTP 429/5xx 按 3s/5s/10s 退避重试，网络错误立即重开一次；
+  WS 发送不自动重试（避免重复消息）。
+- 首次连接完整加载；重连只 `get_login_info` 探活，账号（self_id）没变时跳过列表/分组/版本，
+  只恢复在线态。
 - 实现：`src/com/qq/client/onebot/HttpApi.java`；`Session` 里读取类动作走它，发送/撤回仍走 `Api`(WS)。
 
 ---
@@ -150,7 +153,7 @@ OneBot 的端口同时提供 HTTP API 与 WS，客户端按动作性质拆分：
 - 消息撤回（自己发的长按撤回；别人撤回显示灰字）
 - 群系统通知与戳一戳（入群/退群/禁言/管理员/戳一戳）
 - 进聊天页时回填最近 20 条历史消息
-- 断线自动重连（指数退避，1s → 30s）
+- 断线自动重连（指数退避，1s → 30s；重连只探活账号，数据不变不重拉）
 - 好友 / 群 / 自身信息落 RMS，重启后列表还在
 
 ## 5. 明确不做 / 做不到

@@ -32,7 +32,24 @@ public final class HttpApi {
 
     private static final int TIMEOUT_MS = 20000;
 
+    /** 429/5xx 的退避:3s、5s、10s,三次重试用完就失败 */
+    private static final int[] RETRY_DELAYS = { 3000, 5000, 10000 };
+
     private static final String USER_AGENT = "J2QQ/2.0 (J2ME; CLDC-1.1)";
+
+    /** 第 retry 次重试前要等多久;-1 表示不再重试 */
+    public static int retryDelayMs(int retry) {
+        if (retry < 0 || retry >= RETRY_DELAYS.length) {
+            return -1;
+        }
+        return RETRY_DELAYS[retry];
+    }
+
+    /** 限流/网关错误值得重试;鉴权/参数/不支持等 4xx 重试没有意义 */
+    public static boolean isRetryableStatus(int code) {
+        return code == 408 || code == 425 || code == 429
+                || (code >= 500 && code <= 599);
+    }
 
     /** 连接(明文或 TLS 包装后的流) */
     private static final class Conn {
@@ -61,6 +78,18 @@ public final class HttpApi {
         Hashtable params;
         Api.Sink sink;
         boolean delivered;
+    }
+
+    private static final class HttpException extends IOException {
+
+        final int status;
+        final boolean retryable;
+
+        HttpException(int status, String message, boolean retryable) {
+            super(message);
+            this.status = status;
+            this.retryable = retryable;
+        }
     }
 
     /** 保证 done 只回调一次(HTTP 失败重试时尤其重要) */
@@ -306,26 +335,45 @@ public final class HttpApi {
     }
 
     private void execute(Job job) {
-        timedOut = false;
-        synchronized (this) {
-            current = job;
-            currentSince = System.currentTimeMillis();
-        }
-        String body = Json.stringify(job.params == null ? new Hashtable() : job.params);
         JobSink js = new JobSink(job);
-        for (int attempt = 0; attempt < 2; attempt++) {
+        String body = Json.stringify(job.params == null ? new Hashtable() : job.params);
+        int httpRetry = 0;
+        boolean ioRetried = false;
+        while (true) {
+            timedOut = false;
+            synchronized (this) {
+                current = job;
+                currentSince = System.currentTimeMillis();
+            }
             try {
                 ensureConn();
-                boolean keep = exchange(conn.in, conn.out, host, port, basePath,
+                boolean keep = exchangeRaw(conn.in, conn.out, host, port, basePath,
                         job.action, body, token, js);
                 if (!keep) {
                     closeConn();
                 }
                 finish(job);
                 return;
+            } catch (HttpException he) {
+                closeConn();
+                int delay = he.retryable ? retryDelayMs(httpRetry) : -1;
+                if (running && !timedOut && delay >= 0) {
+                    httpRetry++;
+                    if (!sleepBackoff(delay)) {
+                        done(job, false, "HTTP 已停止");
+                        finish(job);
+                        return;
+                    }
+                    continue;
+                }
+                lastError = he.getMessage();
+                done(job, false, lastError);
+                finish(job);
+                return;
             } catch (Throwable t) {
                 closeConn();
-                if (running && !timedOut && attempt == 0) {
+                if (running && !timedOut && !ioRetried) {
+                    ioRetried = true;
                     continue;
                 }
                 lastError = Api.describe(t);
@@ -334,6 +382,23 @@ public final class HttpApi {
                 return;
             }
         }
+    }
+
+    /** 退避等待;stop() 最多 250ms 后就能退出 */
+    private boolean sleepBackoff(int ms) {
+        long end = System.currentTimeMillis() + ms;
+        while (running) {
+            long left = end - System.currentTimeMillis();
+            if (left <= 0) {
+                return true;
+            }
+            try {
+                Thread.sleep(Math.min(250, left));
+            } catch (InterruptedException e) {
+                return false;
+            }
+        }
+        return false;
     }
 
     private void finish(Job job) {
@@ -366,6 +431,7 @@ public final class HttpApi {
             boolean kill = false;
             synchronized (this) {
                 if (current != null && !current.delivered
+                        && (conn != null || rawConn != null)
                         && System.currentTimeMillis() - currentSince > TIMEOUT_MS) {
                     timedOut = true;
                     kill = true;
@@ -448,6 +514,21 @@ public final class HttpApi {
                                    String host, int port, String basePath,
                                    String action, String body, String token,
                                    Api.Sink sink) throws IOException {
+        try {
+            return exchangeRaw(in, out, host, port, basePath, action, body, token, sink);
+        } catch (HttpException he) {
+            if (sink != null) {
+                sink.done(false, he.getMessage());
+            }
+            return false;
+        }
+    }
+
+    /** 单次请求;非 200 抛 HttpException 交给工作线程决定是否重试 */
+    static boolean exchangeRaw(InputStream in, OutputStream out,
+                               String host, int port, String basePath,
+                               String action, String body, String token,
+                               Api.Sink sink) throws IOException {
         byte[] payload = body == null ? new byte[0] : body.getBytes("UTF-8");
         String path = (basePath == null || basePath.length() == 0)
                 ? ("/" + action) : (basePath + "/" + action);
@@ -519,14 +600,11 @@ public final class HttpApi {
 
         if (code != 200) {
             String snippet = readSnippet(bodyIn, 256);
-            if (sink != null) {
-                String msg = "HTTP " + code;
-                if (snippet.length() > 0) {
-                    msg = msg + ": " + snippet;
-                }
-                sink.done(false, msg);
+            String msg = "HTTP " + code;
+            if (snippet.length() > 0) {
+                msg = msg + ": " + snippet;
             }
-            return false;
+            throw new HttpException(code, msg, isRetryableStatus(code));
         }
 
         Hashtable fields = new Hashtable();

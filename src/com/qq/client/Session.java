@@ -86,6 +86,13 @@ public class Session implements OneBotWs.Listener {
     /** 低频读取走 HTTP;事件和发送仍走 WS */
     private HttpApi http;
     private volatile boolean connecting;
+    /** 第一次完整加载(登录+好友/群/分组/版本)已完成;之后的 onOpen 走轻量探活 */
+    private volatile boolean fullLoaded;
+    /** 本轮完整加载中好友/群列表是否已成功(只在 HttpApi 工作线程写) */
+    private boolean friendsLoaded;
+    private boolean groupsLoaded;
+    /** 最近一次登录成功的 self_id;用于重连时判断账号是否切换 */
+    private volatile long knownSelfId;
 
     /** 协议端返回的 self_id(我的 QQ 号) */
     public long qq = 0;
@@ -168,6 +175,10 @@ public class Session implements OneBotWs.Listener {
             http.stop();
             http = null;
         }
+        fullLoaded = false;
+        friendsLoaded = false;
+        groupsLoaded = false;
+        knownSelfId = 0;
         status = Presence.OFFLINE;
     }
 
@@ -192,30 +203,70 @@ public class Session implements OneBotWs.Listener {
     public void onOpen() {
         connecting = false;
         postEvent(EVT_OPEN, null);
+        if (fullLoaded) {
+            // 重连:只探一次账号,账号没变就不重拉列表/分组/版本
+            reconnectProbe();
+        } else {
+            // 首次连接:完整加载
+            fullLogin();
+        }
+    }
+
+    /** 首次连接:登录信息 + 状态 + 版本 + 好友/群/分组 */
+    private void fullLogin() {
+        HttpApi a = http;
+        if (a == null) {
+            return;
+        }
+        friendsLoaded = false;
+        groupsLoaded = false;
+        fullLoaded = false;
+        a.getLoginInfo(new Api.Result() {
+            public void onResult(Object data, boolean ok, String message) {
+                handleLogin(data, ok, message, true);
+            }
+        });
+    }
+
+    /** 重连:先拿 self_id;和上次一致就只恢复在线状态 */
+    private void reconnectProbe() {
         HttpApi a = http;
         if (a == null) {
             return;
         }
         a.getLoginInfo(new Api.Result() {
             public void onResult(Object data, boolean ok, String message) {
-                if (!ok) {
-                    postEvent(EVT_LOGIN_FAIL, "get_login_info 失败: " + message);
-                    return;
-                }
-                Hashtable d = Json.map(data);
-                long id = Json.lng(d, "user_id");
-                String nick = Json.str(d, "nickname");
-                if (id == 0) {
-                    postEvent(EVT_LOGIN_FAIL, "协议端返回的 user_id 为 0");
-                    return;
-                }
-                postEvent(EVT_LOGIN_OK, new Object[] { new Long(id), nick });
-                requestStatus();
-                requestVersion();
-                requestFriends();
-                requestGroups();
+                handleLogin(data, ok, message, false);
             }
         });
+    }
+
+    private void handleLogin(Object data, boolean ok, String message, boolean first) {
+        if (!ok) {
+            postEvent(EVT_LOGIN_FAIL, "get_login_info 失败: " + message);
+            return;
+        }
+        Hashtable d = Json.map(data);
+        long id = Json.lng(d, "user_id");
+        String nick = Json.str(d, "nickname");
+        if (id == 0) {
+            postEvent(EVT_LOGIN_FAIL, "协议端返回的 user_id 为 0");
+            return;
+        }
+        boolean same = !first && fullLoaded && id == knownSelfId;
+        knownSelfId = id;
+        postEvent(EVT_LOGIN_OK, new Object[] { new Long(id), nick });
+        if (same) {
+            // 账号没变:列表/分组/版本沿用内存/RMS,不重复请求
+            return;
+        }
+        fullLoaded = false;
+        friendsLoaded = false;
+        groupsLoaded = false;
+        requestStatus();
+        requestVersion();
+        requestFriends();
+        requestGroups();
     }
 
     public void onMessage(Json.Reader r) {
@@ -304,6 +355,8 @@ public class Session implements OneBotWs.Listener {
                     postEvent(EVT_SYS, "拉取好友列表失败: " + message);
                     return;
                 }
+                friendsLoaded = true;
+                markFullLoaded();
                 postEvent(EVT_FL, acc);
                 probeCategory();
             }
@@ -343,9 +396,18 @@ public class Session implements OneBotWs.Listener {
                     postEvent(EVT_SYS, "拉取群列表失败: " + message);
                     return;
                 }
+                groupsLoaded = true;
+                markFullLoaded();
                 postEvent(EVT_GL, acc);
             }
         });
+    }
+
+    /** 好友和群都成功拉过,才算完成一次完整加载 */
+    private void markFullLoaded() {
+        if (friendsLoaded && groupsLoaded) {
+            fullLoaded = true;
+        }
     }
 
     /**
@@ -712,15 +774,6 @@ public class Session implements OneBotWs.Listener {
         demoMode = false;
     }
 
-    /** 断开时用:保留聊天记录,重连后历史不丢(显式退出才用 reset()) */
-    public void resetKeepChats() {
-        qq = 0;
-        user = null;
-        status = Presence.OFFLINE;
-        friends.removeAllElements();
-        groups.removeAllElements();
-    }
-
     /** 把缓存里的联系人先摆上界面,别让用户对着空列表等网络 */
     public void loadCached() {
         try {
@@ -843,8 +896,8 @@ public class Session implements OneBotWs.Listener {
             String reason = data == null ? "" : String.valueOf(data);
             markAllPendingFailed();
             status = Presence.OFFLINE;
-            // 自动重连由 OneBotWs 负责,这里只清联系人,聊天记录保留
-            resetKeepChats();
+            // 自动重连由 OneBotWs 负责。联系人/群保留:重连探活账号没变时直接复用,
+            // 不重新拉列表;账号变了会在 handleLogin 里走完整加载。
             postEvent(EVT_SYS, "连接断开: " + reason);
         }
         midlet.getUI().dispatchEvent(evt, data);

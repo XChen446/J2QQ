@@ -25,6 +25,7 @@ public class HttpApiSelfTest {
         testChunkedStreaming();
         testErrors();
         testKeepAliveAndBasePath();
+        testRetryPolicy();
 
         System.out.println();
         System.out.println("passed=" + passed + " failed=" + failed);
@@ -321,6 +322,19 @@ public class HttpApiSelfTest {
         }
         out.write("0\r\n\r\n".getBytes("UTF-8"));
         out.flush();
+    }
+
+    private static void testRetryPolicy() {
+        System.out.println("[5] 退避策略");
+        check("第 1 次退避 3s", HttpApi.retryDelayMs(0) == 3000);
+        check("第 2 次退避 5s", HttpApi.retryDelayMs(1) == 5000);
+        check("第 3 次退避 10s", HttpApi.retryDelayMs(2) == 10000);
+        check("第 4 次不再重试", HttpApi.retryDelayMs(3) < 0);
+        check("429 可重试", HttpApi.isRetryableStatus(429));
+        check("503 可重试", HttpApi.isRetryableStatus(503));
+        check("401 不重试", !HttpApi.isRetryableStatus(401));
+        check("403 不重试", !HttpApi.isRetryableStatus(403));
+        check("404 不重试", !HttpApi.isRetryableStatus(404));
     }
 
     private static void check(String name, boolean cond) {

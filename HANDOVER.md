@@ -238,12 +238,12 @@ j2qq/
 | 9 | TLS 客户端 | 1.0–1.3 + GCM/ECDHE_ECDSA + 会话恢复 + 0-RTT，TLS 自测 28 项（§8.1） |
 | 10 | `onebot/HttpApi` | HTTP 读取 29 项离线断言；KEmulator 实测 HTTP+WS 双连接（§8.2） |
 | 11 | 会话缓存 + 后台保活 | `ConversationSelfTest` 7 项；冷启动预览/近似未读 + 挂起策略（§8.3） |
+| 12 | 历史滚动加载 | `message_id` 游标向上翻页，去重 + 保视口 + 限速（§8.4） |
 
 ### 剩下 / 可选
 | # | 任务 | 说明 |
 |---|---|---|
 | A | 真机 preverify + 签名 | 要跑 Symbian 真机才需要 |
-| B | 历史往回翻页（`message_seq`） | 现在只拉最近 20 条 |
 | D | 图片发送进度/上限提示 | 现在超 400KB 直接失败 |
 
 ---
@@ -364,6 +364,25 @@ src/com/qq/client/store/Rms.java             STORE_CHATS = j2qq_chats
   `check.bat` 共 237 项
 - **限制**：OneBot 11 没有未读接口；切后台期间若进程被杀，只能得到“有新消息”近似；
   消息正文不持久化
+
+---
+
+## 8.4 历史分页
+
+```
+get_group_msg_history / get_friend_msg_history 的游标参数是 message_id
+message_seq 在本机协议端被忽略（实测同一页反复返回）
+```
+
+- 初始一页不传游标，取最近 20 条；按 time 升序重排（私聊响应的 message_seq 不保证单调）
+- 往上翻：传当前最旧一条的 `message_id`；响应包含游标本身，按 `message_id` 去重
+- 返回量 < 20 视为没有更早的了；到顶部**松手**才请求，一次手势最多一页，
+  2s 冷却 + `loadingOlder` 防重入
+- 这个动作天然串行，HTTP keep-alive 单连接已经够；不需要为了“省请求”改走 WS，
+  WS 不会减少 action 数量，反而会和发送共用串行队列
+- 插入更早一页时保留现有列表顺序（系统行不能被 time=0 排到最前），并按新增高度调整
+  `scrollPx`，视口停在原来的位置
+- 不持久化消息正文；重启后仍靠历史接口回填
 
 ---
 

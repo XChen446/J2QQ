@@ -45,6 +45,10 @@
 - `get_friends_with_category` / `get_*_msg_history` 是 README 声明的前提条件，不做兜底/降级分支。
 - OneBot 11 没有 `get_supported_actions`（那是 OneBot 12 的元动作）；不要假设能枚举协议端能力。
   要探能力只能启动时对已知扩展动作试探、按 `retcode 1404` 判定，且不要做成静默降级。
+- 历史分页游标用 `message_id`（传当前最旧一条），不是 `message_seq`；响应会包含游标本身，
+  客户端按 `message_id` 去重。
+- 滚动上翻不要按拖动事件连发：到顶松手才请求，一次手势最多一页，带冷却与 `loadingOlder` 防重入。
+  这个动作天然串行，不需要为了“省请求”改走 WS（WS 不会减少请求数，反而和发送抢串行队列）。
 
 ## 线程
 

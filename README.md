@@ -30,8 +30,8 @@
 | 接口 | 用途 |
 |---|---|
 | `get_friends_with_category` | 好友分组 |
-| `get_group_msg_history` | 进群聊时回填最近 20 条 |
-| `get_friend_msg_history` | 进私聊时回填最近 20 条 |
+| `get_group_msg_history` | 进群聊时回填最近 20 条；到顶继续向上分页（`message_id` 游标） |
+| `get_friend_msg_history` | 进私聊时回填最近 20 条；到顶继续向上分页（`message_id` 游标） |
 
 主流协议端（NapCat / Lagrange / go-cqhttp）都实现了它们，实测 NapCat 三个都通。
 **客户端不做兼容兜底**：拿不到就只是没有分组名、没有历史消息，代码里没有降级分支。
@@ -153,7 +153,8 @@ OneBot 的端口同时提供 HTTP API 与 WS，客户端按动作性质拆分：
 - 群列表（`get_group_list`，独立的「群」标签页）
 - 消息撤回（自己发的长按撤回；别人撤回显示灰字）
 - 群系统通知与戳一戳（入群/退群/禁言/管理员/戳一戳）
-- 进聊天页时回填最近 20 条历史消息
+- 进聊天页回填最近 20 条；到顶部继续向上分页（`message_id` 游标，
+  一次手势一页、2s 冷却、`loadingOlder` 防重入）
 - 断线自动重连（指数退避，1s → 30s；重连只探活账号，数据不变不重拉）
 - 好友 / 群 / 自身 / 会话缓存落 RMS，重启后列表还在
 - 挂起策略：默认保持连接；设置里关掉「后台保持连接」后，pauseApp 断网、resume

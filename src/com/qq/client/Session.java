@@ -72,6 +72,8 @@ public class Session implements OneBotWs.Listener {
     public static final int EVT_STATUS = 32;
     /** 历史消息回填,data: Object[]{String key, Vector(Message)} */
     public static final int EVT_HISTORY = 34;
+    /** 更早一页历史,data: Object[]{String key, Vector(Message), Boolean hasMore} */
+    public static final int EVT_HISTORY_OLDER = 36;
     /** get_recent_contact 的近似结果,data: Vector(Conversation) */
     public static final int EVT_RECENT = 35;
 
@@ -809,18 +811,7 @@ public class Session implements OneBotWs.Listener {
                 if (list == null) {
                     return;
                 }
-                Vector acc = new Vector();
-                for (int i = 0; i < list.size(); i++) {
-                    Hashtable ev = Json.map(list.elementAt(i));
-                    if (ev == null) {
-                        continue;
-                    }
-                    EventParser.Parsed p = EventParser.parse(ev, qq);
-                    if (p.kind == EventParser.KIND_MESSAGE && p.message != null) {
-                        acc.addElement(p.message);
-                    }
-                }
-                postEvent(EVT_HISTORY, new Object[] { key, acc });
+                postEvent(EVT_HISTORY, new Object[] { key, parseHistoryMessages(list) });
             }
         };
         long id = Friend.idOf(key);
@@ -829,6 +820,57 @@ public class Session implements OneBotWs.Listener {
         } else {
             a.getFriendMsgHistory(id, count, Api.collect(cb));
         }
+    }
+
+    /**
+     * 往上翻一页。协议端的游标参数是 message_id(不是 message_seq):
+     * 传当前最旧一条的 id,返回包含它自己的一页更早消息,由 ChatScreen 去重。
+     */
+    public void requestHistoryBefore(final String key, final int count, String beforeId) {
+        final HttpApi a = http;
+        if (a == null) {
+            postEvent(EVT_HISTORY_OLDER, new Object[] {
+                    key, new Vector(), Boolean.TRUE });
+            return;
+        }
+        Api.Result cb = new Api.Result() {
+            public void onResult(Object data, boolean ok, String message) {
+                Vector acc = new Vector();
+                boolean more = true;
+                if (ok) {
+                    Vector list = Json.vec(Json.map(data), "messages");
+                    if (list == null) {
+                        more = false;
+                    } else {
+                        acc = parseHistoryMessages(list);
+                        more = list.size() >= count;
+                    }
+                }
+                postEvent(EVT_HISTORY_OLDER, new Object[] {
+                        key, acc, more ? Boolean.TRUE : Boolean.FALSE });
+            }
+        };
+        long id = Friend.idOf(key);
+        if (isGroup(key)) {
+            a.getGroupMsgHistory(id, count, beforeId, Api.collect(cb));
+        } else {
+            a.getFriendMsgHistory(id, count, beforeId, Api.collect(cb));
+        }
+    }
+
+    private Vector parseHistoryMessages(Vector list) {
+        Vector acc = new Vector();
+        for (int i = 0; i < list.size(); i++) {
+            Hashtable ev = Json.map(list.elementAt(i));
+            if (ev == null) {
+                continue;
+            }
+            EventParser.Parsed p = EventParser.parse(ev, qq);
+            if (p.kind == EventParser.KIND_MESSAGE && p.message != null) {
+                acc.addElement(p.message);
+            }
+        }
+        return acc;
     }
 
     /** 重新拉一遍联系人 */
@@ -985,6 +1027,13 @@ public class Session implements OneBotWs.Listener {
             String key = (String) o[0];
             getChat(key).prependHistory((Vector) o[1]);
             touchConversation(key);
+        } else if (evt == EVT_HISTORY_OLDER) {
+            Object[] o = (Object[]) data;
+            ChatScreen c = (ChatScreen) chats.get((String) o[0]);
+            if (c != null) {
+                c.prependOlder((Vector) o[1],
+                        ((Boolean) o[2]).booleanValue());
+            }
         } else if (evt == EVT_SEND_OK) {
             String[] o = (String[]) data;
             if (o[0] != null && o[0].length() > 0) {

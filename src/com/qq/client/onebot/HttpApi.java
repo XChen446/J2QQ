@@ -301,16 +301,38 @@ public final class HttpApi {
     }
 
     public String getGroupMsgHistory(long groupId, long count, Api.Sink sink) {
+        return getGroupMsgHistory(groupId, count, null, sink);
+    }
+
+    public String getGroupMsgHistory(long groupId, long count, String beforeId, Api.Sink sink) {
         Hashtable p = Api.params();
         Api.putLong(p, "group_id", groupId);
         Api.putLong(p, "count", count);
+        if (beforeId != null && beforeId.length() > 0) {
+            try {
+                Api.putLong(p, "message_id", Long.parseLong(beforeId));
+            } catch (NumberFormatException e) {
+                p.put("message_id", beforeId);
+            }
+        }
         return call("get_group_msg_history", p, sink);
     }
 
     public String getFriendMsgHistory(long userId, long count, Api.Sink sink) {
+        return getFriendMsgHistory(userId, count, null, sink);
+    }
+
+    public String getFriendMsgHistory(long userId, long count, String beforeId, Api.Sink sink) {
         Hashtable p = Api.params();
         Api.putLong(p, "user_id", userId);
         Api.putLong(p, "count", count);
+        if (beforeId != null && beforeId.length() > 0) {
+            try {
+                Api.putLong(p, "message_id", Long.parseLong(beforeId));
+            } catch (NumberFormatException e) {
+                p.put("message_id", beforeId);
+            }
+        }
         return call("get_friend_msg_history", p, sink);
     }
 

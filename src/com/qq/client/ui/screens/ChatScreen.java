@@ -66,6 +66,11 @@ public class ChatScreen extends Screen {
     private Message saveMsg = null;
     private long pressMs = 0;
     private int menuMode = 0;
+    private boolean loadingOlder;
+    private boolean noMoreOlder;
+    /** 上翻限速:一次手势最多一页,且两页之间至少 2s,别把历史接口打成高频请求 */
+    private static final long OLDER_COOLDOWN_MS = 2000;
+    private long lastOlderRequestMs;
 
     public ChatScreen(String friend) {
         this.friend = friend;
@@ -222,6 +227,8 @@ public class ChatScreen extends Screen {
         session.clearUnread(friend);
         if (msgs.size() == 0) {
             // 空会话先往回翻一屏,别让用户对着空白等新消息
+            loadingOlder = false;
+            noMoreOlder = false;
             session.requestHistory(friend, 20);
         }
         repaint();
@@ -291,6 +298,7 @@ public class ChatScreen extends Screen {
         if (older == null || older.size() == 0 || msgs.size() > 0) {
             return;
         }
+        sortByTime(older);
         for (int i = 0; i < older.size(); i++) {
             Message m = (Message) older.elementAt(i);
             Vector wl = new Vector();
@@ -301,9 +309,122 @@ public class ChatScreen extends Screen {
         }
         scrollPx = 0;
         atBottom = true;
+        noMoreOlder = older.size() < 20;
         if (ui != null) {
             ui.repaint();
         }
+    }
+
+    /** 往上翻一页:保留视口位置,去重后按时间重排 */
+    public void prependOlder(Vector older, boolean hasMore) {
+        loadingOlder = false;
+        noMoreOlder = !hasMore;
+        if (older == null || older.size() == 0) {
+            if (ui != null) {
+                ui.repaint();
+            }
+            return;
+        }
+        int oldTotal = totalH;
+        int oldScroll = scrollPx;
+        // 只对"新拿到的更早一页"排序/去重;现有列表(含系统行)保持原顺序
+        Vector batch = new Vector();
+        addUnique(batch, older);
+        sortByTime(batch);
+        Vector merged = new Vector();
+        for (int i = 0; i < batch.size(); i++) {
+            Message m = (Message) batch.elementAt(i);
+            if (!containsMessage(msgs, m)) {
+                merged.addElement(m);
+            }
+        }
+        for (int i = 0; i < msgs.size(); i++) {
+            merged.addElement(msgs.elementAt(i));
+        }
+        msgs.removeAllElements();
+        msgLines.removeAllElements();
+        totalH = 0;
+        for (int i = 0; i < merged.size(); i++) {
+            Message m = (Message) merged.elementAt(i);
+            Vector wl = new Vector();
+            UI.wrap(m.text, UI.F_MED, maxBubbleW(), wl);
+            msgs.addElement(m);
+            msgLines.addElement(wl);
+            totalH += msgHeight(m, wl) + 8;
+        }
+        scrollPx = oldScroll + (totalH - oldTotal);
+        clampScroll();
+        if (ui != null) {
+            ui.repaint();
+        }
+    }
+
+    private static void addUnique(Vector dst, Vector src) {
+        for (int i = 0; i < src.size(); i++) {
+            Message m = (Message) src.elementAt(i);
+            if (m == null || containsMessage(dst, m)) {
+                continue;
+            }
+            dst.addElement(m);
+        }
+    }
+
+    private static boolean containsMessage(Vector v, Message m) {
+        for (int i = 0; i < v.size(); i++) {
+            Message o = (Message) v.elementAt(i);
+            if (m.id != null && m.id.length() > 0
+                    && o.id != null && m.id.equals(o.id)) {
+                return true;
+            }
+            if ((m.id == null || m.id.length() == 0)
+                    && m.time == o.time && m.text != null
+                    && m.text.equals(o.text)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void sortByTime(Vector v) {
+        for (int i = 1; i < v.size(); i++) {
+            Message cur = (Message) v.elementAt(i);
+            long key = cur.time;
+            int j = i - 1;
+            while (j >= 0 && ((Message) v.elementAt(j)).time > key) {
+                v.setElementAt(v.elementAt(j), j + 1);
+                j--;
+            }
+            v.setElementAt(cur, j + 1);
+        }
+    }
+
+    /** 当前最旧一条的协议端 message_id(本地临时 id 不算) */
+    public String oldestMessageId() {
+        for (int i = 0; i < msgs.size(); i++) {
+            Message m = (Message) msgs.elementAt(i);
+            if (m.id != null && m.id.length() > 0 && m.id.charAt(0) != 'L') {
+                return m.id;
+            }
+        }
+        return null;
+    }
+
+    private void maybeLoadOlder() {
+        if (loadingOlder || noMoreOlder || msgs.size() == 0) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now - lastOlderRequestMs < OLDER_COOLDOWN_MS) {
+            return;
+        }
+        String before = oldestMessageId();
+        if (before == null) {
+            noMoreOlder = true;
+            return;
+        }
+        lastOlderRequestMs = now;
+        loadingOlder = true;
+        session.requestHistoryBefore(friend, 20, before);
     }
 
     /** 追加系统行(戳一戳、入群通知等) */
@@ -878,6 +999,10 @@ public class ChatScreen extends Screen {
                         openMenu(new String[] { "撤回该消息", "取消" });
                     }
                 }
+            }
+            if (Math.abs(py - pressStartY) >= 6
+                    && totalH > msgAreaH && scrollPx >= totalH - msgAreaH) {
+                maybeLoadOlder();
             }
             tapAny = null;
             tapCandidate = null;

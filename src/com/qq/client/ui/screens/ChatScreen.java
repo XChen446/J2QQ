@@ -764,7 +764,7 @@ public class ChatScreen extends Screen {
             int ac = session.isGroup(friend)
                     ? UI.C_QQ : UI.nameColor(session.displayName(friend));
             if (session.isGroup(friend)) {
-                AvatarView.draw(g, 4, top + 2, 18, ac,
+                AvatarView.drawRound(g, 4, top + 2, 18, ac,
                         m.sender != null && m.sender.length() > 0
                                 ? m.sender : session.displayName(friend),
                         m.senderId != 0 ? m.senderId : Friend.idOf(friend));

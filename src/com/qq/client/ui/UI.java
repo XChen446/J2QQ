@@ -150,10 +150,19 @@ public final class UI {
         g.drawString(label, x + w / 2, y + (h - F_SMALL.getHeight()) / 2, Graphics.TOP | Graphics.HCENTER);
     }
 
-    /** 彩色圆形头像 + 账号首字 */
+    /** 彩色头像 + 账号首字(默认圆形) */
     public static void drawAvatar(Graphics g, int x, int y, int d, int color, String name) {
+        drawAvatar(g, x, y, d, color, name, true);
+    }
+
+    /** 彩色头像:群聊/默认圆形,私聊方形 */
+    public static void drawAvatar(Graphics g, int x, int y, int d, int color, String name, boolean round) {
         g.setColor(color);
-        g.fillArc(x, y, d, d, 0, 360);
+        if (round) {
+            g.fillArc(x, y, d, d, 0, 360);
+        } else {
+            g.fillRect(x, y, d, d);
+        }
         String letter = name == null || name.length() == 0 ? "?" : name.substring(0, 1);
         g.setFont(F_SMALL_B);
         g.setColor(0xFFFFFF);

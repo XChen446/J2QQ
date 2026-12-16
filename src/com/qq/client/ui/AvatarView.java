@@ -11,7 +11,7 @@ import com.qq.client.net.ImageLoader;
  * 头像绘制:有 QQ 头像(网络)时显示图片,否则回退为彩色首字头像。
  * 用户头像走 q1.qlogo.cn(HTTP);群头像走 p.qlogo.cn/gh(HTTPS,QQ CDN 约定,
  * OneBot 的群列表/群信息不返回头像字段)。
- * 网络头像先缩放成 d×d 再缓存,避免原始尺寸盖住旁边的文字。
+ * 形状:群聊/群头像圆形,私聊/用户头像方形。网络头像先缩放成 d×d 再缓存。
  */
 public final class AvatarView {
 
@@ -21,19 +21,26 @@ public final class AvatarView {
     private AvatarView() {
     }
 
-    /** 用户头像(qq>0) */
+    /** 用户头像(qq>0),方形:用于私聊列表/好友列表/私聊气泡 */
     public static void draw(Graphics g, int x, int y, int d, int fallbackColor, String name, long qq) {
-        drawByUrl(g, x, y, d, fallbackColor, name, qq > 0 ? ImageLoader.qqAvatar(qq) : null);
+        drawByUrl(g, x, y, d, fallbackColor, name,
+                qq > 0 ? ImageLoader.qqAvatar(qq) : null, false);
     }
 
-    /** 群头像(groupId>0) */
+    /** 用户头像,圆形:用于群聊气泡里的发言人 */
+    public static void drawRound(Graphics g, int x, int y, int d, int fallbackColor, String name, long qq) {
+        drawByUrl(g, x, y, d, fallbackColor, name,
+                qq > 0 ? ImageLoader.qqAvatar(qq) : null, true);
+    }
+
+    /** 群头像(groupId>0),圆形:群列表/群聊行/群资料 */
     public static void drawGroup(Graphics g, int x, int y, int d, int fallbackColor, String name, long groupId) {
         drawByUrl(g, x, y, d, fallbackColor, name,
-                groupId > 0 ? ImageLoader.groupAvatar(groupId) : null);
+                groupId > 0 ? ImageLoader.groupAvatar(groupId) : null, true);
     }
 
     private static void drawByUrl(Graphics g, int x, int y, int d, int fallbackColor,
-                                  String name, String url) {
+                                  String name, String url, boolean round) {
         if (url != null) {
             Image img = ImageLoader.cached(url);
             if (img == null && !ImageLoader.isFailed(url) && !ImageLoader.isLoading(url)
@@ -42,10 +49,10 @@ public final class AvatarView {
                 ImageLoader.load(url, null);
             }
             if (img != null) {
-                String key = url + "#" + d;
+                String key = url + "#" + d + (round ? "#r" : "#s");
                 Image small = (Image) scaledCache.get(key);
                 if (small == null) {
-                    small = scaleSquare(img, d);
+                    small = scaleSquare(img, d, round);
                     if (small != null) {
                         scaledCache.put(key, small);
                     }
@@ -57,11 +64,11 @@ public final class AvatarView {
                 }
             }
         }
-        UI.drawAvatar(g, x, y, d, fallbackColor, name);
+        UI.drawAvatar(g, x, y, d, fallbackColor, name, round);
     }
 
-    /** 中心裁正方形 + 最近邻缩放到 d×d(MIDP 无 drawImage 缩放) */
-    private static Image scaleSquare(Image src, int d) {
+    /** 中心裁正方形 + 最近邻缩放;round=true 时把圆外像素做成透明 */
+    private static Image scaleSquare(Image src, int d, boolean round) {
         int w0 = src.getWidth();
         int h0 = src.getHeight();
         if (w0 <= 0 || h0 <= 0) {
@@ -80,7 +87,17 @@ public final class AvatarView {
         for (int y = 0; y < d; y++) {
             int sy = y * side / d;
             for (int x = 0; x < d; x++) {
-                dst[y * d + x] = srcPix[sy * side + x * side / d];
+                int idx = y * d + x;
+                if (round) {
+                    int dx = 2 * x + 1 - d;
+                    int dy = 2 * y + 1 - d;
+                    if (dx * dx + dy * dy > d * d) {
+                        dst[idx] = 0;
+                        continue;
+                    }
+                }
+                int px = srcPix[sy * side + x * side / d];
+                dst[idx] = 0xFF000000 | (px & 0xFFFFFF);
             }
         }
         try {

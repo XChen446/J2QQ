@@ -413,6 +413,8 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 
 - `ImageLoader` 现在是 **2 个媒体 worker（HTTPS）+ 2 个头像 worker（HTTP）**，两个队列独立；
   群头像（HTTPS）走媒体队列；用户头像（HTTP）走头像队列；群聊气泡头像用 `Message.senderId`。
+  形状：群聊上下文（群头像/群聊发言人）圆形，私聊/好友/用户头像方形；圆形用透明 alpha 裁剪，
+  回退首字头像在 `UI.drawAvatar(..., round)` 里分别画圆/方。
   `cache/pending/failed` 语义不变，头像仍是一个 worker 同步下载（小图不值得 park）。
 - 媒体使用 `HttpsJob`：构造时做连接/TLS 握手/请求/响应头（这一段阻塞，交给网络层，不做超时）；
   之后 body 用 `step()` 每次最多读 4KB，socket/TLS/HTTP 解析状态/已收字节都留在对象里。

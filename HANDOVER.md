@@ -45,7 +45,7 @@ J2ME 手机 ←OneBot 11 over WebSocket→ 协议端
 ### 2.2 构建
 
 ```bat
-check.bat    :: 语法检查 + 252 项离线断言
+check.bat    :: 语法检查 + 264 项离线断言
 build.bat    :: stubs -> 编译 -> jar -> 类文件后处理 -> 校验 -> jad
 ```
 
@@ -233,7 +233,7 @@ j2qq/
 | 1 | 清洗 + 迁移到平铺结构 | `src/` 只剩活代码 |
 | 2 | `WsFrame` + `OneBotWs` | 39 项离线断言 |
 | 3 | `onebot/Api` | 29 项 |
-| 4 | `model/` + `EventParser` + `Segment` | 70 项 |
+| 4 | `model/` + `EventParser` + `Segment` | 75 项 |
 | 5 | `store/Rms` | 好友/群/自身/会话 |
 | 6 | UI 改造 | 4 标签 + 聊天页 + 资料 + 设置 + 连接页 |
 | 7 | 删死界面 + 补权限 | jar 无 javax、jad 四条权限 |
@@ -258,7 +258,7 @@ j2qq/
 ## 8. 怎么验证
 
 ```bat
-check.bat     :: 语法 + 252 项断言（0-RTT 用例需要环境里有 openssl,没有则 SKIP）,应当几秒内退出 0
+check.bat     :: 语法 + 264 项断言（0-RTT 用例需要环境里有 openssl,没有则 SKIP）,应当几秒内退出 0
 build.bat     :: 产物 bin\J2QQ.jar + bin\J2QQ.jad（已含 ClassFixer）
 ```
 
@@ -370,7 +370,7 @@ src/com/qq/client/store/Rms.java             STORE_CHATS = j2qq_chats
 - 设置「后台保持连接」默认开；关闭后 `pauseApp` 断开，`startApp` 重连（仍走轻量探活）
 - RMS 读写加了一把进程内锁：保存线程各自 new，同一个 RecordStore 并发写会互相踩
 - 验证：`ConversationSelfTest` 7 项（字段往返、预览压单行、空预览、坏行）；
-  `check.bat` 共 252 项
+  `check.bat` 共 264 项
 - **限制**：OneBot 11 没有未读接口；切后台期间若进程被杀，只能得到“有新消息”近似；
   消息正文不持久化
 
@@ -394,8 +394,10 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
   只是避免快速滚动连续打链路）
 - 这个动作天然串行，HTTP keep-alive 单连接已经够；不需要为了“省请求”改走 WS，
   WS 不会减少 action 数量，反而会和发送共用串行队列
-- 插入更早一页时保留现有列表顺序（系统行不能被 time=0 排到最前），并按新增高度调整
-  `scrollPx`，视口停在原来的位置
+- 插入更早一页时保留现有列表顺序（系统行不能被 time=0 排到最前）；前插后**保持旧
+  `scrollPx`**（不能加新增页高度），旧首条才会停在原屏幕位置；满页但全重复时停止请求
+- 打开聊天页时即使已有实时消息也请求首批历史并合并（按 message_id 去重），失败下次
+  打开可重试；打开前已有未读则首批历史不能丢
 - 不持久化消息正文；重启后仍靠历史接口回填
 
 ## 8.5 收藏表情
@@ -422,12 +424,12 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
   `AVATAR_POOL(2,300ms,8192,2)`（HTTP 用户头像）、`RAW_POOL(1,300ms,8192,2)`（loadRaw）。
   `HttpsJob` / `HttpJob` 实现 `StepJob`；群聊气泡头像用 `Message.senderId`；
   形状：群聊上下文圆形（透明 alpha 裁剪），私聊/好友/用户方形；回退首字同样分圆/方。
-  `cache/pending/failed` 语义不变。群聊会话预览按 QQ 习惯显示 `发送者: 内容`
+  `cache`/`rawCache` 有容量与估字节上限，`failed` 30s 过期、`pending` 共享等待者。群聊会话预览按 QQ 习惯显示 `发送者: 内容`
   （`ChatScreen.getLastPreview` 统一生成，实时/历史/缓存路径一致）。
 - 连接/TLS 握手/响应头仍在 `open` 里阻塞（交给网络层，不做超时）；park 只在 `step()` 返回后
   发生，没数据时 worker 仍会被卡；不扫描 EOF，resume 时 read 返回 -1 才知道结束。
   没有 watchdog、没有 body 总超时（尽力而为）。
-- 验证：`check.bat` 252 项（新增 VoiceSelfTest 8 项用 JDK stub 模拟）；
+- 验证：`check.bat` 264 项（新增 VoiceSelfTest 8 项用 JDK stub 模拟）；
   图片加载需要真机/KEmulator 网络路径，未做离线单测；
   build 后需在 KEmulator 里实测媒体/头像加载与慢请求是否继续推进。
 
@@ -450,6 +452,21 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
   模拟 Player 只覆盖线程/生命周期。
 
 ---
+
+## 8.8 全量检修（交接记录）
+
+- **历史**：首批历史独立于 `msgs` 是否为空，实时消息先到也合并；前插视口改回保留旧
+  `scrollPx`；无新增消息（满页重复）停止翻页。
+- **回执/账号**：`Api.finish` 校验 `echo`，迟到/错配回执不确认当前请求；`Session` 在
+  上游地址或 self_id 变化时清空账号缓存（`j2qq_meta` 记录归属）；WS 撤回成功后才改气泡。
+- **模型/媒体**：群历史里 `user_id == self_id` 标为 `me`；`Segment.firstMedia` 同段取
+  类型和引用；`Message.localId` 与协议 `id` 分离；图片/语音也有发送中/失败态；群缺
+  senderId 用首字兜底，不拿群号当 QQ 头像。
+- **缓存/内存**：RMS 单写线程 + 行快照 + 条数头（半份丢弃）；会话快照按时间保留最近
+  300；每会话 500 条、最多 24 个活跃 ChatScreen；ImageLoader 等待者共享、失败 30s 过期、
+  解码/原始缓存各约 2MB 上限；截断的 HTTP/HTTPS body 返回失败。
+- **测试**：新增 Json 大整数、OneBot 群历史自身消息/媒体段配对、Api 错 echo、
+  Conversation 坏键等断言；`check.bat` 264 项全部通过。
 
 ## 9. 合规
 

@@ -290,7 +290,11 @@ class MsgTab extends Tab {
         int ax = x + 12;
         int ay = ry + (list.rowH - d) / 2;
         int col = r.group ? UI.C_QQ : UI.nameColor(r.name);
-        AvatarView.draw(g, ax, ay, d, col, r.name, avatarQq(r.key, r.group));
+        if (r.group) {
+            AvatarView.drawGroup(g, ax, ay, d, col, r.name, Friend.idOf(r.key));
+        } else {
+            AvatarView.draw(g, ax, ay, d, col, r.name, Friend.idOf(r.key));
+        }
         int tx = ax + d + 10;
         g.setFont(UI.F_MED);
         g.setColor(UI.C_TEXT);
@@ -314,11 +318,6 @@ class MsgTab extends Tab {
         }
         g.setColor(UI.C_LINE);
         g.drawLine(tx, ry + list.rowH - 1, x + width - 12, ry + list.rowH - 1);
-    }
-
-    /** 头像的网络图只对私聊有意义(QQ 头像接口只认 QQ 号) */
-    private static long avatarQq(String key, boolean group) {
-        return group ? 0 : Friend.idOf(key);
     }
 
     void paint(Graphics g) {
@@ -522,7 +521,7 @@ class GroupsTab extends Tab {
         int d = 38;
         int ax = x + 12;
         int ay = ry + (list.rowH - d) / 2;
-        AvatarView.draw(g, ax, ay, d, UI.C_QQ, grp.groupName, 0);
+        AvatarView.drawGroup(g, ax, ay, d, UI.C_QQ, grp.groupName, grp.groupId);
         int tx = ax + d + 10;
         g.setFont(UI.F_MED);
         g.setColor(UI.C_TEXT);

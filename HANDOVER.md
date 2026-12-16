@@ -240,7 +240,7 @@ j2qq/
 | 11 | 会话缓存 + 后台保活 | `ConversationSelfTest` 7 项；冷启动预览/近似未读 + 挂起策略（§8.3） |
 | 12 | 历史滚动加载 | `message_id` + `message_seq` 双游标向上翻页，去重 + 保视口 + 限速（§8.4） |
 | 13 | 收藏表情 | `fetch_custom_face` URL 列表，客户端下载后 base64 发送；本地缩略图（§8.5） |
-| 14 | 图片加载池 + park/resume | 2 媒体 + 1 头像 worker；HTTPS body 按 4KB 块读，慢则 park（§8.6） |
+| 14 | 图片加载池 + park/resume | 2 媒体 + 2 头像 worker；HTTPS body 按 4KB 块读，慢则 park（§8.6） |
 
 ### 剩下 / 可选
 | # | 任务 | 说明 |
@@ -411,7 +411,8 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 
 ## 8.6 图片加载池与 park/resume
 
-- `ImageLoader` 现在是 **2 个媒体 worker（HTTPS）+ 1 个头像 worker（HTTP）**，两个队列独立；
+- `ImageLoader` 现在是 **2 个媒体 worker（HTTPS）+ 2 个头像 worker（HTTP）**，两个队列独立；
+  群头像（HTTPS）走媒体队列；用户头像（HTTP）走头像队列；群聊气泡头像用 `Message.senderId`。
   `cache/pending/failed` 语义不变，头像仍是一个 worker 同步下载（小图不值得 park）。
 - 媒体使用 `HttpsJob`：构造时做连接/TLS 握手/请求/响应头（这一段阻塞，交给网络层，不做超时）；
   之后 body 用 `step()` 每次最多读 4KB，socket/TLS/HTTP 解析状态/已收字节都留在对象里。

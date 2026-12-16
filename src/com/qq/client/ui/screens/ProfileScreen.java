@@ -116,9 +116,13 @@ public class ProfileScreen extends Screen {
     public void paint(Graphics g) {
         paintTitle(g);
         int cx = w / 2;
-        AvatarView.draw(g, cx - 32, UI.TITLE_H + 12, 64,
-                shownGroup ? UI.C_QQ : UI.nameColor(shownName),
-                shownName, shownGroup ? 0 : shownId);
+        if (shownGroup) {
+            AvatarView.drawGroup(g, cx - 32, UI.TITLE_H + 12, 64,
+                    UI.C_QQ, shownName, shownId);
+        } else {
+            AvatarView.draw(g, cx - 32, UI.TITLE_H + 12, 64,
+                    UI.nameColor(shownName), shownName, shownId);
+        }
         lblName.paint(g);
         lblId.paint(g);
         lblLine1.paint(g);

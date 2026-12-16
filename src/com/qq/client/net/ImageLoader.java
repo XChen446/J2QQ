@@ -37,6 +37,7 @@ public class ImageLoader {
     private static final Object queueLock = new Object();
     private static boolean workersStarted;
     private static final int MEDIA_WORKERS = 2;
+    private static final int AVATAR_WORKERS = 2;
 
     private static final int MAX_IMAGE_BYTES = 512000;
     /** 4KB 块读得比这慢(<8KB/s),就先 park;单次读块不按总时长杀 */
@@ -110,11 +111,13 @@ public class ImageLoader {
                     }
                 }).start();
             }
-            new Thread(new Runnable() {
-                public void run() {
-                    avatarLoop();
-                }
-            }).start();
+            for (int i = 0; i < AVATAR_WORKERS; i++) {
+                new Thread(new Runnable() {
+                    public void run() {
+                        avatarLoop();
+                    }
+                }).start();
+            }
         }
     }
 
@@ -225,6 +228,11 @@ public class ImageLoader {
     /** QQ 头像地址(桥接模式使用真实 QQ 号) */
     public static String qqAvatar(long qq) {
         return "http://q1.qlogo.cn/g?b=qq&nk=" + qq + "&s=100";
+    }
+
+    /** QQ 群头像地址(QQ CDN 约定,不是 OneBot 字段) */
+    public static String groupAvatar(long groupId) {
+        return "https://p.qlogo.cn/gh/" + groupId + "/" + groupId + "/100";
     }
 
     /** 下载原始字节(保存图片/视频到手机时用) */

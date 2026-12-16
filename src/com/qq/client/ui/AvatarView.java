@@ -9,6 +9,8 @@ import com.qq.client.net.ImageLoader;
 
 /**
  * 头像绘制:有 QQ 头像(网络)时显示图片,否则回退为彩色首字头像。
+ * 用户头像走 q1.qlogo.cn(HTTP);群头像走 p.qlogo.cn/gh(HTTPS,QQ CDN 约定,
+ * OneBot 的群列表/群信息不返回头像字段)。
  * 网络头像先缩放成 d×d 再缓存,避免原始尺寸盖住旁边的文字。
  */
 public final class AvatarView {
@@ -19,9 +21,20 @@ public final class AvatarView {
     private AvatarView() {
     }
 
+    /** 用户头像(qq>0) */
     public static void draw(Graphics g, int x, int y, int d, int fallbackColor, String name, long qq) {
-        if (qq > 0) {
-            String url = ImageLoader.qqAvatar(qq);
+        drawByUrl(g, x, y, d, fallbackColor, name, qq > 0 ? ImageLoader.qqAvatar(qq) : null);
+    }
+
+    /** 群头像(groupId>0) */
+    public static void drawGroup(Graphics g, int x, int y, int d, int fallbackColor, String name, long groupId) {
+        drawByUrl(g, x, y, d, fallbackColor, name,
+                groupId > 0 ? ImageLoader.groupAvatar(groupId) : null);
+    }
+
+    private static void drawByUrl(Graphics g, int x, int y, int d, int fallbackColor,
+                                  String name, String url) {
+        if (url != null) {
             Image img = ImageLoader.cached(url);
             if (img == null && !ImageLoader.isFailed(url) && !ImageLoader.isLoading(url)
                     && !attempted.containsKey(url)) {

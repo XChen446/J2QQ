@@ -763,8 +763,15 @@ public class ChatScreen extends Screen {
         } else {
             int ac = session.isGroup(friend)
                     ? UI.C_QQ : UI.nameColor(session.displayName(friend));
-            AvatarView.draw(g, 4, top + 2, 18, ac,
-                    session.displayName(friend), Friend.idOf(friend));
+            if (session.isGroup(friend)) {
+                AvatarView.draw(g, 4, top + 2, 18, ac,
+                        m.sender != null && m.sender.length() > 0
+                                ? m.sender : session.displayName(friend),
+                        m.senderId != 0 ? m.senderId : Friend.idOf(friend));
+            } else {
+                AvatarView.draw(g, 4, top + 2, 18, ac,
+                        session.displayName(friend), Friend.idOf(friend));
+            }
             bx = 26;
             g.setColor(UI.C_BUBBLE_OTHER);
             g.fillRoundRect(bx, top, bw, bh, 8, 8);

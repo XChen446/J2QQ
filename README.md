@@ -100,7 +100,9 @@ src/com/qq/client/tls/
 - 实测连通过 **Cloudflare 边缘**（cftunnel / trycloudflare 同一套 TLS 前端）
 - **图片/头像下载同样使用**：`ImageLoader` 遇到 `https://` 时走自带 TLS（TLS + 极简 HTTP GET），
   `http://` 仍走平台 `HttpConnection`。旧的「https 失败就退回 http」已移除
-- **图片加载分池**：2 个媒体 worker（HTTPS）+ 1 个头像 worker（HTTP），队列独立。
+- **图片加载分池**：2 个媒体 worker（HTTPS）+ 2 个头像 worker（HTTP），队列独立。
+  群头像按 QQ CDN 约定 `https://p.qlogo.cn/gh/<群号>/<群号>/100` 拉取（OneBot 群列表/群信息不返回头像字段）；
+  群聊气泡头像用消息的发言人 `senderId`，不再误用群号。
   HTTPS 媒体在 body 阶段每 4KB 读一块，读得慢就把连接状态挂回队尾（park），
   让 worker 干别的；连接/TLS/响应头阶段仍阻塞，不做应用层超时（尽力而为）
 

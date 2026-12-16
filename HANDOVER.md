@@ -411,17 +411,18 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 
 ## 8.6 图片加载池与 park/resume
 
-- `ImageLoader` 现在是 **2 个媒体 worker（HTTPS）+ 2 个头像 worker（HTTP）**，两个队列独立；
-  群头像（HTTPS）走媒体队列；用户头像（HTTP）走头像队列；群聊气泡头像用 `Message.senderId`。
-  形状：群聊上下文（群头像/群聊发言人）圆形，私聊/好友/用户头像方形；圆形用透明 alpha 裁剪，
-  回退首字头像在 `UI.drawAvatar(..., round)` 里分别画圆/方。
-  `cache/pending/failed` 语义不变，头像仍是一个 worker 同步下载（小图不值得 park）。
-- 媒体使用 `HttpsJob`：构造时做连接/TLS 握手/请求/响应头（这一段阻塞，交给网络层，不做超时）；
-  之后 body 用 `step()` 每次最多读 4KB，socket/TLS/HTTP 解析状态/已收字节都留在对象里。
-- 读一块后按这块的 `bytes/耗时` 判断：若耗时 >=300ms 且速度 <8KB/s，就把 job 挂回媒体队列尾，
-  worker 去处理下一个；否则继续读。park 不关闭连接，内核接收缓冲继续收数据。
-- 不扫描 EOF；resume 时 `read` 返回 -1 才知道结束。没有 watchdog、没有 body 总超时、
-  不做 park 数量上限（当前取舍：尽力而为；连接/TLS/响应头读阻塞或完全无数据时 worker 仍会被卡）。
+- 通用机制：`StepJob`（`step/isDone/result/close`）+ `StepPool(workers, slowMs, slowBps, maxParked)`。
+  固定 worker 共用 FIFO；任务首次被拿到时 `open()`，之后每次 `step()` 最多读 4KB；
+  若单块耗时 >=slowMs 且速度 <slowBps，就挂回队尾（park）；超过 maxParked 时淘汰最老的
+  parked 连接（关闭并把 job 清空，之后重新 open），不无限攒半死连接。
+- 三个池：`MEDIA_POOL(2,300ms,8192,4)`（HTTPS 媒体/群头像）、
+  `AVATAR_POOL(2,300ms,8192,2)`（HTTP 用户头像）、`RAW_POOL(1,300ms,8192,2)`（loadRaw）。
+  `HttpsJob` / `HttpJob` 实现 `StepJob`；群聊气泡头像用 `Message.senderId`；
+  形状：群聊上下文圆形（透明 alpha 裁剪），私聊/好友/用户方形；回退首字同样分圆/方。
+  `cache/pending/failed` 语义不变。
+- 连接/TLS 握手/响应头仍在 `open` 里阻塞（交给网络层，不做超时）；park 只在 `step()` 返回后
+  发生，没数据时 worker 仍会被卡；不扫描 EOF，resume 时 read 返回 -1 才知道结束。
+  没有 watchdog、没有 body 总超时（尽力而为）。
 - 验证：`check.bat` 238 项不变（图片加载需要真机/KEmulator 网络路径，未做离线单测）；
   build 后需在 KEmulator 里实测媒体/头像加载与慢请求是否继续推进。
 

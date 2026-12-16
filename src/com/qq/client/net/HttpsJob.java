@@ -19,7 +19,7 @@ import com.qq.client.tls.TlsConnection;
  *
  * CLDC 没有 read 超时,step() 仍可能阻塞;这是已接受的“尽力而为”。
  */
-public final class HttpsJob {
+public final class HttpsJob implements StepJob {
 
     public static final int MAX_CHUNK = 4096;
 

@@ -63,6 +63,28 @@ public class Friend {
         return KIND_PRIVATE;
     }
 
+    /** 严格的会话键校验:u/g + 正的十进制 64 位 id。 */
+    public static boolean isValidKey(String key) {
+        if (key == null || key.length() < 2) {
+            return false;
+        }
+        char p = key.charAt(0);
+        if (p != 'u' && p != 'g') {
+            return false;
+        }
+        for (int i = 1; i < key.length(); i++) {
+            char c = key.charAt(i);
+            if (c < '0' || c > '9') {
+                return false;
+            }
+        }
+        try {
+            return Long.parseLong(key.substring(1)) > 0L;
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
     /** 未知会话的兜底名字:群消息先到、群列表还没拉到时会用到 */
     public static String placeholderName(String key) {
         long id = idOf(key);

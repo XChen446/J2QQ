@@ -19,6 +19,7 @@ public final class HttpJob implements StepJob {
     private int len;
     private int contentLength;
     private boolean done;
+    private boolean truncated;
     private final byte[] readBuf = new byte[4096];
 
     public HttpJob(String url, int maxBytes) throws IOException {
@@ -31,8 +32,15 @@ public final class HttpJob implements StepJob {
                 throw new IOException("http " + code);
             }
             long cl = conn.getLength();
+            if (cl > this.maxBytes) {
+                truncated = true;
+                contentLength = 0;
+                data = new byte[0];
+                done = true;
+                return; // 已知超限:不下载残缺 body,result() 返回 null
+            }
             if (cl >= 0) {
-                contentLength = cl > this.maxBytes ? this.maxBytes : (int) cl;
+                contentLength = (int) cl;
             } else {
                 contentLength = -1;
             }
@@ -66,11 +74,17 @@ public final class HttpJob implements StepJob {
         int want = Math.min(4096, limit);
         int r = in.read(readBuf, 0, want);
         if (r < 0) {
+            if (contentLength >= 0 && len < contentLength) {
+                truncated = true; // 没读满 Content-Length 就断了
+            }
             done = true;
             return 0;
         }
         append(readBuf, r);
-        if ((contentLength >= 0 && len >= contentLength) || len >= maxBytes) {
+        if (contentLength >= 0 && len >= contentLength) {
+            done = true;
+        } else if (contentLength < 0 && len >= maxBytes) {
+            truncated = true; // 未知长度撞上限:无法确认读完整
             done = true;
         }
         return r;
@@ -98,6 +112,9 @@ public final class HttpJob implements StepJob {
     }
 
     public byte[] result() {
+        if (truncated) {
+            return null;
+        }
         byte[] out = new byte[len];
         System.arraycopy(data, 0, out, 0, len);
         return out;

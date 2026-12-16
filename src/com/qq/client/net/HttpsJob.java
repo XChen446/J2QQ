@@ -37,6 +37,7 @@ public final class HttpsJob implements StepJob {
     private int mode;
     private int remaining;
     private boolean done;
+    private boolean truncated;
 
     // chunked 状态
     private int chunkState;     // 0=读 size 行, 1=读数据, 2=消费块尾 CRLF
@@ -137,7 +138,12 @@ public final class HttpsJob implements StepJob {
                 return;
             }
             if (n > maxBytes) {
-                n = maxBytes;
+                truncated = true;
+                done = true;
+                mode = MODE_FIXED;
+                remaining = 0;
+                data = new byte[0];
+                return;
             }
             mode = MODE_FIXED;
             remaining = (int) n;
@@ -164,12 +170,15 @@ public final class HttpsJob implements StepJob {
             int want = Math.min(MAX_CHUNK, remaining);
             int r = in.read(readBuf, 0, want);
             if (r < 0) {
+                if (remaining > 0) {
+                    truncated = true; // 提前 EOF
+                }
                 done = true;
                 return 0;
             }
             append(readBuf, r);
             remaining -= r;
-            if (remaining <= 0 || len >= maxBytes) {
+            if (remaining <= 0) {
                 done = true;
             }
             return r;
@@ -188,6 +197,7 @@ public final class HttpsJob implements StepJob {
             }
             append(readBuf, r);
             if (len >= maxBytes) {
+                truncated = true; // 未知长度撞上限
                 done = true;
             }
             return r;
@@ -196,6 +206,7 @@ public final class HttpsJob implements StepJob {
         int produced = 0;
         while (produced == 0 && !done) {
             if (len >= maxBytes) {
+                truncated = true;
                 done = true;
                 break;
             }
@@ -283,6 +294,9 @@ public final class HttpsJob implements StepJob {
     }
 
     public byte[] result() {
+        if (truncated) {
+            return null;
+        }
         byte[] out = new byte[len];
         System.arraycopy(data, 0, out, 0, len);
         return out;

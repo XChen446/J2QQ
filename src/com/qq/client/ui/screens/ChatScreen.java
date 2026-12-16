@@ -67,6 +67,9 @@ public class ChatScreen extends Screen {
     private int menuMode = 0;
     private boolean loadingOlder;
     private boolean noMoreOlder;
+    /** 首批历史:每个 ChatScreen 只请求一次;失败/离开后允许重试 */
+    private boolean initialHistoryLoaded;
+    private boolean initialHistoryPending;
     /** 首批 20 条;往上翻一页 50 条(少发几次请求,文本几十条对 CLDC 不算大) */
     private static final int HISTORY_FIRST = 20;
     private static final int HISTORY_PAGE = 50;
@@ -105,6 +108,19 @@ public class ChatScreen extends Screen {
         return friend;
     }
 
+    public boolean hasMessages() {
+        return msgs.size() > 0;
+    }
+
+    public boolean hasPendingSend() {
+        for (int i = 0; i < msgs.size(); i++) {
+            if (((Message) msgs.elementAt(i)).state == Message.ST_SENDING) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** 最后一条消息预览(会话列表用);群聊按 QQ 习惯带发送者前缀 */
     public String getLastPreview() {
         for (int i = msgs.size() - 1; i >= 0; i--) {
@@ -112,12 +128,10 @@ public class ChatScreen extends Screen {
             if (m.countable()) {
                 if (session.isGroup(friend)) {
                     String who = m.sender;
-                    if ((who == null || who.length() == 0) && m.me) {
-                        who = session.user;
+                    if (who == null || who.length() == 0) {
+                        who = m.me ? session.user : "成员";
                     }
-                    if (who != null && who.length() > 0) {
-                        return who + ": " + m.text;
-                    }
+                    return who + ": " + m.text;
                 }
                 return m.text;
             }
@@ -201,23 +215,29 @@ public class ChatScreen extends Screen {
     }
 
     private void sendPickedImage(byte[] data, String name) {
-        if (!session.sendImage(friend, data, name)) {
+        String localId = newLocalId();
+        if (!session.sendImage(friend, data, name, localId)) {
             ui.alert("图片过大或读取失败\n(上限 400KB)");
             return;
         }
-        addLocalImage(data);
+        addLocalImage(data, localId);
     }
 
     /** 本地回显自己发出的图片 */
-    private void addLocalImage(byte[] data) {
+    private void addLocalImage(byte[] data, String localId) {
         Message m = new Message("[图片]", true);
         m.time = System.currentTimeMillis() / 1000;
+        m.localId = localId;
+        m.state = Message.ST_SENDING;
         m.media = Message.MEDIA_IMAGE;
         m.mediaUrl = "local";
         try {
             Image src = Image.createImage(data, 0, data.length);
             int iw = src.getWidth();
             int ih = src.getHeight();
+            if (iw <= 0 || ih <= 0 || (long) iw * ih > 512L * 1024L) {
+                throw new RuntimeException("image too large");
+            }
             int maxW = maxBubbleW() - 16;
             if (maxW > 150) {
                 maxW = 150;
@@ -267,11 +287,12 @@ public class ChatScreen extends Screen {
                                 ui.alert("收藏表情下载失败");
                                 return;
                             }
-                            if (!session.sendImage(friend, data, "face")) {
+                            String localId = newLocalId();
+                            if (!session.sendImage(friend, data, "face", localId)) {
                                 ui.alert("图片过大或发送失败");
                                 return;
                             }
-                            addLocalImage(data);
+                            addLocalImage(data, localId);
                             session.touchConversation(friend);
                             repaint();
                         }
@@ -288,8 +309,10 @@ public class ChatScreen extends Screen {
             f.unread = 0;
         }
         session.clearUnread(friend);
-        if (msgs.size() == 0) {
-            // 空会话先往回翻一屏,别让用户对着空白等新消息
+        if (!session.demoMode && !initialHistoryLoaded && !initialHistoryPending) {
+            // 不要只在空列表时请求:打开前收到的实时消息/系统行也算已有内容,
+            // 首批历史仍应回填,否则这个会话在整个进程生命周期里都没有上下文。
+            initialHistoryPending = true;
             loadingOlder = false;
             noMoreOlder = false;
             session.requestHistory(friend, HISTORY_FIRST);
@@ -299,6 +322,14 @@ public class ChatScreen extends Screen {
 
     public void onHide() {
         cancelVoice(); // 离开聊天页时把还没说完的录音丢掉
+        if (!initialHistoryLoaded) {
+            initialHistoryPending = false; // 回填没回来就离开:下次打开再试
+        }
+    }
+
+    /** 首批历史请求失败:下次打开可以重试。 */
+    public void historyFailed() {
+        initialHistoryPending = false;
     }
 
     // ---------------- 消息追加 ----------------
@@ -311,29 +342,40 @@ public class ChatScreen extends Screen {
      * 用户看到的"重复消息"就是这么来的。
      */
     public void addMessage(Message m) {
+        // 相同协议编号:入站去重;自己的回显则补齐本地气泡的协议字段。
+        if (m.id != null && m.id.length() > 0) {
+            for (int i = msgs.size() - 1; i >= 0; i--) {
+                Message old = (Message) msgs.elementAt(i);
+                if (m.id.equals(old.id)) {
+                    if (m.me) {
+                        mergeEcho(old, m);
+                    }
+                    if (ui != null) {
+                        ui.repaint();
+                    }
+                    return;
+                }
+            }
+        }
         if (m.me && m.id != null && m.id.length() > 0) {
             for (int i = msgs.size() - 1; i >= 0; i--) {
                 Message old = (Message) msgs.elementAt(i);
                 if (!old.me || old.state == Message.ST_RECALLED) {
                     continue;
                 }
-                // 情况一:发送响应已经把 message_id 写回本地气泡
-                if (m.id.equals(old.id)) {
-                    old.state = Message.ST_NORMAL;
-                    return;
+                if (old.id != null && old.id.length() > 0) {
+                    continue; // 已经拿到协议编号的走上面的 id 分支
                 }
-                // 情况二:回显比发送响应先到,本地气泡还挂着 "L..." 的临时 id。
-                // 按"同文本 + 时间相近 + 临时 id"认领它。
-                boolean tempId = old.id == null || old.id.length() == 0
-                        || old.id.charAt(0) == 'L';
+                if (old.localId == null || old.localId.length() == 0) {
+                    continue;
+                }
+                // 回显比发送响应先到:按"同文本 + 时间相近 + 临时标识"认领本地气泡。
                 long dt = old.time - m.time;
-                if (tempId && m.text != null && m.text.equals(old.text)
+                if (m.text != null && m.text.equals(old.text)
                         && dt >= -10 && dt <= 10) {
                     old.id = m.id;
-                    old.state = Message.ST_NORMAL;
-                    if (old.time == 0) {
-                        old.time = m.time;
-                    }
+                    old.localId = null;
+                    mergeEcho(old, m);
                     if (ui != null) {
                         ui.repaint();
                     }
@@ -352,49 +394,79 @@ public class ChatScreen extends Screen {
             scrollPx += delta; // 保持视口锚定
         }
         totalH += delta;
+        trimToWindow();
         if (ui != null) {
             ui.repaint();
         }
     }
 
-    /**
-     * 回填历史消息(从旧到新)。只在当前会话还空着时生效 ——
-     * 否则每次进聊天页都会把同一段历史再插一遍。
-     */
-    public void prependHistory(Vector older) {
-        if (older == null || older.size() == 0 || msgs.size() > 0) {
+    /** 回显补齐协议字段,但不要覆盖已经显示的内容。 */
+    private void mergeEcho(Message old, Message m) {
+        if (old.state == Message.ST_RECALLED) {
             return;
         }
-        sortByTime(older);
-        for (int i = 0; i < older.size(); i++) {
-            Message m = (Message) older.elementAt(i);
+        old.state = Message.ST_NORMAL;
+        if (old.time == 0) {
+            old.time = m.time;
+        }
+        if (m.seq > 0) {
+            old.seq = m.seq;
+        }
+        if ((old.mediaUrl == null || old.mediaUrl.length() == 0
+                || old.mediaUrl.startsWith("local"))
+                && m.mediaUrl != null && m.mediaUrl.length() > 0) {
+            old.mediaUrl = m.mediaUrl;
+        }
+        if ((old.sender == null || old.sender.length() == 0)
+                && m.sender != null && m.sender.length() > 0) {
+            old.sender = m.sender;
+            old.senderId = m.senderId;
+        }
+    }
+
+    /** 每会话最多保留 500 条;旧消息可以靠历史接口重新取,内存不能无限涨。 */
+    private static final int MAX_MESSAGES = 500;
+
+    private void trimToWindow() {
+        while (msgs.size() > MAX_MESSAGES) {
+            int h = msgHeight((Message) msgs.elementAt(0),
+                    (Vector) msgLines.elementAt(0)) + 8;
+            msgs.removeElementAt(0);
+            msgLines.removeElementAt(0);
+            totalH -= h;
+            if (totalH < 0) {
+                totalH = 0;
+            }
+        }
+        clampScroll();
+    }
+
+    private void replaceMessages(Vector list) {
+        msgs.removeAllElements();
+        msgLines.removeAllElements();
+        totalH = 0;
+        for (int i = 0; i < list.size(); i++) {
+            Message m = (Message) list.elementAt(i);
             Vector wl = new Vector();
             UI.wrap(m.text, UI.F_MED, maxBubbleW(), wl);
             msgs.addElement(m);
             msgLines.addElement(wl);
             totalH += msgHeight(m, wl) + 8;
         }
-        scrollPx = 0;
-        atBottom = true;
-        noMoreOlder = older.size() < HISTORY_FIRST;
-        if (ui != null) {
-            ui.repaint();
-        }
     }
 
-    /** 往上翻一页:保留视口位置,去重后按时间重排 */
-    public void prependOlder(Vector older, boolean hasMore) {
-        loadingOlder = false;
-        noMoreOlder = !hasMore;
-        if (older == null || older.size() == 0) {
-            if (ui != null) {
-                ui.repaint();
-            }
-            return;
+    /**
+     * 回填首批历史(从旧到新)。即使打开前已经收到实时消息,也要把历史并进来,
+     * 否则有未读的会话会永远缺上下文。
+     */
+    public void prependHistory(Vector older) {
+        initialHistoryPending = false;
+        initialHistoryLoaded = true;
+        if (older == null) {
+            older = new Vector();
         }
-        int oldTotal = totalH;
+        boolean hadMessages = msgs.size() > 0;
         int oldScroll = scrollPx;
-        // 只对"新拿到的更早一页"排序/去重;现有列表(含系统行)保持原顺序
         Vector batch = new Vector();
         addUnique(batch, older);
         sortByTime(batch);
@@ -408,19 +480,63 @@ public class ChatScreen extends Screen {
         for (int i = 0; i < msgs.size(); i++) {
             merged.addElement(msgs.elementAt(i));
         }
-        msgs.removeAllElements();
-        msgLines.removeAllElements();
-        totalH = 0;
-        for (int i = 0; i < merged.size(); i++) {
-            Message m = (Message) merged.elementAt(i);
-            Vector wl = new Vector();
-            UI.wrap(m.text, UI.F_MED, maxBubbleW(), wl);
-            msgs.addElement(m);
-            msgLines.addElement(wl);
-            totalH += msgHeight(m, wl) + 8;
+        replaceMessages(merged);
+        if (hadMessages) {
+            // scrollPx 从底部起算:前插时保持旧值,旧首条才会停在原屏幕位置。
+            scrollPx = oldScroll;
+            clampScroll();
+        } else {
+            scrollPx = 0;
+            atBottom = true;
         }
-        scrollPx = oldScroll + (totalH - oldTotal);
-        clampScroll();
+        noMoreOlder = older.size() < HISTORY_FIRST;
+        trimToWindow();
+        if (ui != null) {
+            ui.repaint();
+        }
+    }
+
+    /** 往上翻一页:保留视口锚点,去重后按时间重排;无新增消息则停止继续请求。 */
+    public void prependOlder(Vector older, boolean hasMore) {
+        loadingOlder = false;
+        noMoreOlder = !hasMore;
+        if (older == null || older.size() == 0) {
+            if (ui != null) {
+                ui.repaint();
+            }
+            return;
+        }
+        int oldTotal = totalH;
+        int oldScroll = scrollPx;
+        int before = msgs.size();
+        // 只对"新拿到的更早一页"排序/去重;现有列表(含系统行)保持原顺序
+        Vector batch = new Vector();
+        addUnique(batch, older);
+        sortByTime(batch);
+        Vector merged = new Vector();
+        for (int i = 0; i < batch.size(); i++) {
+            Message m = (Message) batch.elementAt(i);
+            if (!containsMessage(msgs, m)) {
+                merged.addElement(m);
+            }
+        }
+        boolean progress = merged.size() > 0;
+        for (int i = 0; i < msgs.size(); i++) {
+            merged.addElement(msgs.elementAt(i));
+        }
+        replaceMessages(merged);
+        if (oldTotal > 0) {
+            // 不把新增页高度加进 scrollPx:视口留在旧首条,不跳到新页顶部。
+            scrollPx = oldScroll;
+            clampScroll();
+        } else {
+            scrollPx = 0;
+            atBottom = true;
+        }
+        if (!progress) {
+            noMoreOlder = true; // 满页但全是重复:游标没有前进,停止打转
+        }
+        trimToWindow();
         if (ui != null) {
             ui.repaint();
         }
@@ -445,7 +561,8 @@ public class ChatScreen extends Screen {
             }
             if ((m.id == null || m.id.length() == 0)
                     && m.time == o.time && m.text != null
-                    && m.text.equals(o.text)) {
+                    && m.text.equals(o.text) && m.me == o.me
+                    && m.senderId == o.senderId) {
                 return true;
             }
         }
@@ -552,19 +669,27 @@ public class ChatScreen extends Screen {
         msgs.addElement(m);
         msgLines.addElement(wl);
         totalH += msgHeight(m, wl) + 8;
+        trimToWindow();
         if (ui != null) {
             ui.repaint();
         }
     }
 
-    /** 发送成功:把"发送中"改成正常,并把本地 ID 换成协议端的 message_id */
+    private static long localSeq;
+
+    private static synchronized String newLocalId() {
+        localSeq++;
+        return "L" + System.currentTimeMillis() + "-" + localSeq;
+    }
+
+    /** 发送成功:把"发送中"改成正常,并写入协议端 message_id(本地标识保留到回显合完) */
     public void markSent(String localId, String messageId) {
         if (localId == null || localId.length() == 0) {
             return;
         }
         for (int i = msgs.size() - 1; i >= 0; i--) {
             Message m = (Message) msgs.elementAt(i);
-            if (localId.equals(m.id) && m.state == Message.ST_SENDING) {
+            if (localId.equals(m.localId) && m.state == Message.ST_SENDING) {
                 m.state = Message.ST_NORMAL;
                 if (messageId != null && messageId.length() > 0) {
                     m.id = messageId;
@@ -584,7 +709,7 @@ public class ChatScreen extends Screen {
         }
         for (int i = msgs.size() - 1; i >= 0; i--) {
             Message m = (Message) msgs.elementAt(i);
-            if (localId.equals(m.id) && m.state == Message.ST_SENDING) {
+            if (localId.equals(m.localId) && m.state == Message.ST_SENDING) {
                 m.state = Message.ST_FAILED;
                 m.failWhy = why;
                 if (ui != null) {
@@ -616,9 +741,14 @@ public class ChatScreen extends Screen {
         if (m == null || m.text == null || m.text.length() == 0) {
             return;
         }
-        String localId = "L" + System.currentTimeMillis();
+        if (m.media != Message.MEDIA_TEXT) {
+            ui.alert("图片/语音暂不支持重发");
+            return;
+        }
+        String localId = newLocalId();
         session.sendMsg(friend, m.text, localId);
-        m.id = localId;
+        m.localId = localId;
+        m.id = null;
         m.state = Message.ST_SENDING;
         m.failWhy = null;
         setFocus(input);
@@ -701,10 +831,10 @@ public class ChatScreen extends Screen {
             return;
         }
         input.clear();
-        String localId = "L" + System.currentTimeMillis();
+        String localId = newLocalId();
         Message m = new Message(text, true);
         m.time = System.currentTimeMillis() / 1000;
-        m.id = localId;
+        m.localId = localId;
         m.state = Message.ST_SENDING;
         addMessage(m);
         session.sendMsg(friend, text, localId);
@@ -822,8 +952,8 @@ public class ChatScreen extends Screen {
             if (session.isGroup(friend)) {
                 AvatarView.drawRound(g, 4, top + 2, 18, ac,
                         m.sender != null && m.sender.length() > 0
-                                ? m.sender : session.displayName(friend),
-                        m.senderId != 0 ? m.senderId : Friend.idOf(friend));
+                                ? m.sender : "成员",
+                        m.senderId); // 0 -> 首字兜底,绝不能拿群号当 QQ 头像
             } else {
                 AvatarView.draw(g, 4, top + 2, 18, ac,
                         session.displayName(friend), Friend.idOf(friend));
@@ -1074,12 +1204,15 @@ public class ChatScreen extends Screen {
             ui.alert("录音为空");
             return;
         }
-        if (!session.sendRecord(friend, data)) {
+        String localId = newLocalId();
+        if (!session.sendRecord(friend, data, localId)) {
             ui.alert("语音过大或发送失败");
             return;
         }
         Message m = new Message("[语音]", true);
         m.time = System.currentTimeMillis() / 1000;
+        m.localId = localId;
+        m.state = Message.ST_SENDING;
         m.media = Message.MEDIA_VOICE;
         addMessage(m);
         session.touchConversation(friend);
@@ -1280,9 +1413,11 @@ public class ChatScreen extends Screen {
             Vector wl = (Vector) msgLines.elementAt(i);
             int mh = msgHeight(m, wl);
             if (py >= y && py < y + mh) {
-                // 自己发出的、带消息ID的气泡:整块都可点(可撤回 / 可重发)
-                if (m.me && (m.state == Message.ST_NORMAL || m.state == Message.ST_FAILED)
-                        && m.id != null && m.id.length() > 0) {
+                // 已发送的按协议 id;发送失败的按本地 id(还没有协议 id)
+                if (m.me && ((m.state == Message.ST_NORMAL
+                        && m.id != null && m.id.length() > 0)
+                        || (m.state == Message.ST_FAILED
+                        && m.localId != null && m.localId.length() > 0))) {
                     return m;
                 }
                 return null;
@@ -1319,46 +1454,58 @@ public class ChatScreen extends Screen {
         m.imgState = 1;
         repaint();
         ImageLoader.load(m.mediaUrl, new ImageLoader.Listener() {
-            public void imageLoaded(String url, Image img) {
-                if (img == null) {
-                    m.imgState = 3;
-                } else {
-                    int iw = img.getWidth();
-                    int ih = img.getHeight();
-                    if (iw <= 0 || ih <= 0) {
-                        m.imgState = 3;
-                    } else {
-                        int maxW = maxBubbleW() - 16;
-                        if (maxW > 150) {
-                            maxW = 150;
+            public void imageLoaded(String url, final Image img) {
+                // 回调在下载 worker 线程:图片状态/尺寸/重排必须回 UI 线程。
+                try {
+                    ui.getMidlet().getDisplay().callSerially(new Runnable() {
+                        public void run() {
+                            applyLoadedImage(m, img);
                         }
-                        int maxH = 150;
-                        int sw = iw;
-                        int sh = ih;
-                        if (sw > maxW) {
-                            sh = sh * maxW / sw;
-                            sw = maxW;
-                        }
-                        if (sh > maxH) {
-                            sw = sw * maxH / sh;
-                            sh = maxH;
-                        }
-                        if (sw < 1) {
-                            sw = 1;
-                        }
-                        if (sh < 1) {
-                            sh = 1;
-                        }
-                        m.img = scaleNearest(img, sw, sh);
-                        m.imgW = sw;
-                        m.imgH = sh;
-                        m.imgState = 2;
-                    }
+                    });
+                } catch (Throwable ignored) {
                 }
-                recalcTotals();
-                repaint();
             }
         });
+    }
+
+    private void applyLoadedImage(Message m, Image img) {
+        if (img == null) {
+            m.imgState = 3;
+        } else {
+            int iw = img.getWidth();
+            int ih = img.getHeight();
+            if (iw <= 0 || ih <= 0 || (long) iw * ih > 512L * 1024L) {
+                m.imgState = 3; // 大图 decode 后的原图会瞬间吃掉 CLDC 堆
+            } else {
+                int maxW = maxBubbleW() - 16;
+                if (maxW > 150) {
+                    maxW = 150;
+                }
+                int maxH = 150;
+                int sw = iw;
+                int sh = ih;
+                if (sw > maxW) {
+                    sh = sh * maxW / sw;
+                    sw = maxW;
+                }
+                if (sh > maxH) {
+                    sw = sw * maxH / sh;
+                    sh = maxH;
+                }
+                if (sw < 1) {
+                    sw = 1;
+                }
+                if (sh < 1) {
+                    sh = 1;
+                }
+                m.img = scaleNearest(img, sw, sh);
+                m.imgW = sw;
+                m.imgH = sh;
+                m.imgState = 2;
+            }
+        }
+        recalcTotals();
+        repaint();
     }
 
     /** 最近邻缩放(MIDP 没有 drawImage 缩放,用 getRGB/createRGBImage 实现) */
@@ -1666,8 +1813,8 @@ public class ChatScreen extends Screen {
             return;
         }
         if (menuMode == 0 && index == 0 && selMsg != null) {
-            session.sendRecall(selMsg.id);
-            selMsg.state = Message.ST_RECALLED;
+            session.sendRecall(friend, selMsg.id);
+            // 等 delete_msg 回执成功后再标已撤回;失败保持原气泡。
             selMsg = null;
             repaint();
             return;

@@ -95,22 +95,30 @@ public final class HttpApi {
         }
     }
 
-    /** 保证 done 只回调一次(HTTP 失败重试时尤其重要) */
-    private static final class JobSink implements Api.Sink {
+    /** 保证 done 只回调一次(HTTP 失败重试时尤其重要);连接停止后不再回调到 Session。 */
+    private final class JobSink implements Api.Sink {
 
         private final Job job;
+        private boolean consumed;
 
         JobSink(Job job) {
             this.job = job;
         }
 
         public void consume(Json.Reader r) throws IOException {
+            if (!running) {
+                throw new IOException("HTTP 已停止");
+            }
+            consumed = true;
             if (job.sink != null) {
                 job.sink.consume(r);
             }
         }
 
         public void done(boolean ok, String message) {
+            if (!running) {
+                return;
+            }
             HttpApi.done(job, ok, message);
         }
     }
@@ -416,27 +424,27 @@ public final class HttpApi {
             } catch (HttpException he) {
                 closeConn();
                 int delay = he.retryable ? retryDelayMs(httpRetry) : -1;
-                if (running && !timedOut && delay >= 0) {
+                if (running && !timedOut && delay >= 0 && !js.consumed) {
                     httpRetry++;
                     if (!sleepBackoff(delay)) {
-                        done(job, false, "HTTP 已停止");
+                        js.done(false, "HTTP 已停止");
                         finish(job);
                         return;
                     }
                     continue;
                 }
                 lastError = he.getMessage();
-                done(job, false, lastError);
+                js.done(false, lastError);
                 finish(job);
                 return;
             } catch (Throwable t) {
                 closeConn();
-                if (running && !timedOut && !ioRetried) {
+                if (running && !timedOut && !ioRetried && !js.consumed) {
                     ioRetried = true;
                     continue;
                 }
                 lastError = Api.describe(t);
-                done(job, false, timedOut ? "响应超时" : ("HTTP 请求失败: " + lastError));
+                js.done(false, timedOut ? "响应超时" : ("HTTP 请求失败: " + lastError));
                 finish(job);
                 return;
             }

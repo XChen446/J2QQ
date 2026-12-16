@@ -59,6 +59,7 @@ public class ApiSelfTest {
     private static void runAll() throws Exception {
         testRequestShape();
         testEchoCorrelation();
+        testStaleEchoIgnored();
         testErrorResponse();
         testStreamingSmall();
         testStreamingLarge();
@@ -131,6 +132,28 @@ public class ApiSelfTest {
         check("user_id 解析正确",
                 Json.lng(Json.map(got[0]), "user_id") == 10001L);
         check("昵称解码", "机器人".equals(Json.str(Json.map(got[0]), "nickname")));
+        api.stop();
+    }
+
+    private static void testStaleEchoIgnored() throws Exception {
+        System.out.println("[2b] 错 echo 的迟到响应不能确认当前请求");
+        Fake f = new Fake();
+        Api api = new Api(f);
+        final int[] calls = new int[1];
+        final boolean[] okFlag = new boolean[1];
+        api.getStatus(new Api.Result() {
+            public void onResult(Object data, boolean ok, String message) {
+                calls[0]++;
+                okFlag[0] = ok;
+            }
+        });
+        String echo = Json.str(f.last(), "echo");
+        feed(api, "{\"status\":\"ok\",\"retcode\":0,\"data\":{\"online\":true},"
+                + "\"echo\":\"stale-0\"}");
+        check("错 echo 不完成当前请求", calls[0] == 0);
+        feed(api, "{\"status\":\"ok\",\"retcode\":0,\"data\":{\"online\":true},"
+                + "\"echo\":\"" + echo + "\"}");
+        check("随后正确的 echo 才完成", calls[0] == 1 && okFlag[0]);
         api.stop();
     }
 

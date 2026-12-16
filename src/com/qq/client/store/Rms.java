@@ -26,6 +26,8 @@ public final class Rms {
     private static final String STORE_SELF = "j2qq_self";
     private static final String STORE_CHATS = "j2qq_chats";
     private static final String STORE_FACES = "j2qq_faces";
+    /** 记录缓存属于哪个上游地址;冷启动时用来判断缓存是否还能用 */
+    private static final String STORE_META = "j2qq_meta";
 
     /** 上限:防止异常数据把 RMS 撑爆(真实账号远达不到) */
     private static final int MAX_RECORDS = 4000;
@@ -169,14 +171,77 @@ public final class Rms {
         }
     }
 
+    // ---------------- 快照行(由调用方在状态线程生成,写线程只搬运) ----------------
+
+    public static boolean saveFriendLines(Vector lines) {
+        return writeAll(STORE_FRIENDS, limit(lines, MAX_RECORDS));
+    }
+
+    public static boolean saveGroupLines(Vector lines) {
+        return writeAll(STORE_GROUPS, limit(lines, MAX_RECORDS));
+    }
+
+    public static boolean saveChatLines(Vector lines) {
+        return writeAll(STORE_CHATS, limit(lines, 300));
+    }
+
+    public static boolean saveFaceLines(Vector lines) {
+        return writeAll(STORE_FACES, limit(lines, 200));
+    }
+
+    public static boolean saveSelfLines(Vector lines) {
+        return writeAll(STORE_SELF, limit(lines, 1));
+    }
+
+    public static boolean saveUpstream(String url) {
+        Vector v = new Vector();
+        v.addElement(url == null ? "" : url);
+        return writeAll(STORE_META, v);
+    }
+
+    public static String loadUpstream() {
+        Vector v = readAll(STORE_META);
+        return v.size() > 0 ? (String) v.elementAt(0) : "";
+    }
+
+    /** 删除所有账号相关缓存(切换上游/账号/退出登录时用)。 */
+    public static void clearAccountData() {
+        synchronized (LOCK) {
+            clear(STORE_FRIENDS);
+            clear(STORE_GROUPS);
+            clear(STORE_SELF);
+            clear(STORE_CHATS);
+            clear(STORE_FACES);
+        }
+    }
+
+    private static Vector limit(Vector lines, int max) {
+        Vector out = new Vector();
+        if (lines == null) {
+            return out;
+        }
+        for (int i = 0; i < lines.size() && i < max; i++) {
+            out.addElement(lines.elementAt(i));
+        }
+        return out;
+    }
+
     // ---------------- 底层 ----------------
 
+    private static final String HEADER_PREFIX = "#J2QQ-CACHE 1\t";
+
+    /**
+     * 写一份可校验快照:第一条记录是 "记录数" 头,后面是数据。
+     * 中断/部分写入时读端看到数量不匹配,整份丢弃(缓存可重建),不会把半份当完整。
+     */
     private static boolean writeAll(String name, Vector lines) {
         synchronized (LOCK) {
             clear(name);
             RecordStore rs = null;
             try {
                 rs = RecordStore.openRecordStore(name, true);
+                byte[] h = (HEADER_PREFIX + lines.size()).getBytes("UTF-8");
+                rs.addRecord(h, 0, h.length);
                 for (int i = 0; i < lines.size(); i++) {
                     byte[] d = ((String) lines.elementAt(i)).getBytes("UTF-8");
                     rs.addRecord(d, 0, d.length);
@@ -192,19 +257,19 @@ public final class Rms {
 
     private static Vector readAll(String name) {
         synchronized (LOCK) {
-            Vector out = new Vector();
+            Vector raw = new Vector();
             RecordStore rs = null;
             try {
                 rs = RecordStore.openRecordStore(name, false);
                 int n = rs.getNumRecords();
-                if (n > MAX_RECORDS) {
-                    n = MAX_RECORDS;
+                if (n > MAX_RECORDS + 1) {
+                    n = MAX_RECORDS + 1;
                 }
                 for (int id = 1; id <= n; id++) {
                     try {
                         byte[] d = rs.getRecord(id);
                         if (d != null && d.length > 0) {
-                            out.addElement(new String(d, "UTF-8"));
+                            raw.addElement(new String(d, "UTF-8"));
                         }
                     } catch (Throwable skipped) {
                         // 单条坏了就跳过,不要把整个列表拖没
@@ -215,7 +280,27 @@ public final class Rms {
             } finally {
                 close(rs);
             }
-            return out;
+            if (raw.size() == 0) {
+                return raw;
+            }
+            String first = (String) raw.elementAt(0);
+            if (first.startsWith(HEADER_PREFIX)) {
+                int expected;
+                try {
+                    expected = Integer.parseInt(first.substring(HEADER_PREFIX.length()));
+                } catch (Throwable t) {
+                    return new Vector();
+                }
+                if (expected != raw.size() - 1) {
+                    return new Vector(); // 半份快照:丢弃,等下一次完整保存
+                }
+                Vector out = new Vector();
+                for (int i = 1; i < raw.size(); i++) {
+                    out.addElement(raw.elementAt(i));
+                }
+                return out;
+            }
+            return raw; // 旧版本没有头:兼容读取
         }
     }
 

@@ -24,6 +24,8 @@ public class ConversationSelfTest {
         check("空预览可往返", f != null && "g1".equals(f.key) && f.preview.length() == 0);
 
         check("坏行返回 null", Conversation.fromLine("bad") == null);
+        check("u0 坏键返回 null", Conversation.fromLine("u0\t1\t0\t0\t") == null);
+        check("错前缀键返回 null", Conversation.fromLine("x1\t1\t0\t0\t") == null);
 
         System.out.println();
         System.out.println("passed=" + passed + " failed=" + failed);

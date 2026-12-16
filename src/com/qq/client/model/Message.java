@@ -30,6 +30,8 @@ public class Message {
     public boolean me;
     /** 秒级时间戳,0=未知 */
     public long time;
+    /** 本地乐观气泡的临时标识;发送确认后清空。id 只放协议的 message_id。 */
+    public String localId;
     /** OneBot message_id(字符串形式,用于撤回匹配);null=无 */
     public String id;
     /** OneBot message_seq(历史分页用;协议端可能缺省为 0) */

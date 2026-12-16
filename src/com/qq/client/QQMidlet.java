@@ -51,6 +51,7 @@ public class QQMidlet extends MIDlet implements CommandListener {
         cmdOk = new Command("确定", Command.OK, 1);
         Settings.load();
         applyUpstreamProperty();
+        session.prepareCache(Settings.upstreamUrl);
         session.loadCached();
 
         if (isDemo()) {

@@ -284,6 +284,13 @@ public final class Api {
         Pending p;
         synchronized (lock) {
             p = current;
+            if (p != null) {
+                String echo = Json.str(fields, "echo");
+                if (echo.length() > 0 && !echo.equals(p.echo)) {
+                    // 超时后迟到的旧回执:不能确认到当前请求上,保持 current 等真正响应。
+                    return;
+                }
+            }
             current = null;
         }
 

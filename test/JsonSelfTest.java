@@ -24,6 +24,7 @@ public class JsonSelfTest {
         testStringifyRoundTrip();
         testBase64();
         testBigStreamMemory();
+        testLargeInteger();
 
         System.out.println();
         System.out.println("passed=" + passed + " failed=" + failed);
@@ -195,6 +196,16 @@ public class JsonSelfTest {
     }
 
     // ---- 7. 大数组不建整棵树 ----
+    private static void testLargeInteger() throws Exception {
+        System.out.println("[9] 超出 int64 的整数不回绕");
+        Hashtable huge = Json.map(Json.parse("{\"id\":9223372036854775808}"));
+        check("超过 Long.MAX 不变成负数", Json.lng(huge, "id", -1L) == -1L);
+        Hashtable min = Json.map(Json.parse("{\"id\":-9223372036854775808}"));
+        check("Long.MIN 仍可解析", Json.lng(min, "id", 0L) == Long.MIN_VALUE);
+        Hashtable max = Json.map(Json.parse("{\"id\":9223372036854775807}"));
+        check("Long.MAX 仍可解析", Json.lng(max, "id", 0L) == Long.MAX_VALUE);
+    }
+
     private static void testBigStreamMemory() throws Exception {
         System.out.println("[7] 300KB 级数组流式消费");
         int n = 8000;

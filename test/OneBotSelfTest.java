@@ -105,6 +105,22 @@ public class OneBotSelfTest {
                 + "\"data\":{\"file\":\"v.amr\",\"url\":\"http://x/v.amr\"}}]}";
         EventParser.Parsed p = EventParser.parse(parse(ev), 10001L);
         check("record 事件 media = MEDIA_VOICE", p.message.media == Message.MEDIA_VOICE);
+
+        String mixed = "[{\"type\":\"image\",\"data\":{\"file\":\"only-id.jpg\"}},"
+                + "{\"type\":\"record\",\"data\":{\"file\":\"next.amr\","
+                + "\"url\":\"http://x/next.amr\"}}]";
+        Vector mixedSegs = Json.vec(Json.parse(mixed));
+        Segment.Media fm = Segment.firstMedia(mixedSegs);
+        check("媒体类型与引用取自同一段",
+                fm != null && "image".equals(fm.type) && "only-id.jpg".equals(fm.url));
+        String mixedEv = "{\"post_type\":\"message\",\"message_type\":\"private\","
+                + "\"self_id\":10001,\"message_id\":78,\"user_id\":20002,"
+                + "\"time\":1735000000,"
+                + "\"message\":" + mixed + "}";
+        EventParser.Parsed mp = EventParser.parse(parse(mixedEv), 10001L);
+        check("图片不会串用下一段语音 URL",
+                mp.message.media == Message.MEDIA_IMAGE
+                        && "only-id.jpg".equals(mp.message.mediaUrl));
     }
 
     // ---- 3. 发送用的消息段 ----
@@ -238,6 +254,14 @@ public class OneBotSelfTest {
         check("文本 = 旧消息", p.message != null && "旧消息".equals(p.message.text));
         check("message_id 保留", p.message != null && "555".equals(p.message.id));
         check("时间保留", p.message != null && p.message.time == 1700000000L);
+
+        String own = "{\"message_type\":\"group\",\"self_id\":10001,"
+                + "\"message_id\":556,\"group_id\":55501,\"user_id\":10001,"
+                + "\"time\":1700000001,"
+                + "\"sender\":{\"user_id\":10001,\"nickname\":\"我\"},"
+                + "\"message\":[{\"type\":\"text\",\"data\":{\"text\":\"我自己说的\"}}]}";
+        EventParser.Parsed ownP = EventParser.parse(parse(own), 10001L);
+        check("历史里自己的群消息标为 me", ownP.message != null && ownP.message.me);
     }
 
     // ---- 10. 好友持久化 ----
@@ -279,5 +303,8 @@ public class OneBotSelfTest {
         check("私聊 kind", Friend.kindOf("u456") == Friend.KIND_PRIVATE);
         check("越界键不炸", Friend.idOf("uabc") == 0L);
         check("占位名带出号", Friend.placeholderName("g789").indexOf("789") >= 0);
+        check("合法键", Friend.isValidKey("u123") && Friend.isValidKey("g456"));
+        check("零编号/错前缀非法", !Friend.isValidKey("u0") && !Friend.isValidKey("x1")
+                && !Friend.isValidKey("u-1") && !Friend.isValidKey(null));
     }
 }

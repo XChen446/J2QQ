@@ -119,6 +119,39 @@ public final class Segment {
         return null;
     }
 
+    /** 一段媒体的类型与引用必须来自同一个消息段,避免图片没 URL 时串到下一段语音。 */
+    public static final class Media {
+        public String type;
+        public String url;
+    }
+
+    public static Media firstMedia(Vector segs) {
+        if (segs == null) {
+            return null;
+        }
+        for (int i = 0; i < segs.size(); i++) {
+            Hashtable seg = Json.map(segs.elementAt(i));
+            if (seg == null) {
+                continue;
+            }
+            String type = Json.str(seg, "type");
+            if (!"image".equals(type) && !"record".equals(type)
+                    && !"video".equals(type) && !"file".equals(type)) {
+                continue;
+            }
+            Hashtable data = Json.map(seg, "data");
+            String url = Json.str(data, "url");
+            if (url.length() == 0) {
+                url = Json.str(data, "file");
+            }
+            Media m = new Media();
+            m.type = type;
+            m.url = url.length() > 0 ? url : null;
+            return m;
+        }
+        return null;
+    }
+
     /** 第一个媒体段的类型:image / record / video / file;没有则 null */
     public static String mediaType(Vector segs) {
         if (segs == null) {

@@ -31,6 +31,9 @@ public class Conversation {
 
     public void setPreview(String p) {
         preview = sanitize(p);
+        if (preview.length() > 200) {
+            preview = preview.substring(0, 200); // RMS 每行有上限,预览留个字节预算
+        }
     }
 
     // ---------------- 持久化 ----------------
@@ -56,7 +59,7 @@ public class Conversation {
         }
         try {
             String k = (String) p.elementAt(0);
-            if (k.length() == 0) {
+            if (!Friend.isValidKey(k)) {
                 return null;
             }
             Conversation c = new Conversation(k);

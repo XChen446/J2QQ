@@ -73,13 +73,14 @@ public final class EventParser {
         return uid;
     }
 
-    /** 会话键 */
+    /** 会话键;目标编号无效时返回 null(不要制造 u0/g0 会话)。 */
     public static String convKey(Hashtable ev, long selfId) {
         String mt = Json.str(ev, "message_type");
-        if ("group".equals(mt)) {
-            return Friend.key(Json.lng(ev, "group_id"), Friend.KIND_GROUP);
+        long id = "group".equals(mt) ? Json.lng(ev, "group_id") : targetId(ev, selfId);
+        if (id <= 0L) {
+            return null;
         }
-        return Friend.key(targetId(ev, selfId), Friend.KIND_PRIVATE);
+        return Friend.key(id, "group".equals(mt) ? Friend.KIND_GROUP : Friend.KIND_PRIVATE);
     }
 
     /** 发言者显示名:群名片 > 昵称 > 号 */
@@ -134,8 +135,14 @@ public final class EventParser {
     private static void parseMessage(Parsed p, Hashtable ev, long selfId, boolean sentByMe) {
         p.kind = KIND_MESSAGE;
         p.key = convKey(ev, selfId);
+        if (p.key == null) {
+            p.kind = KIND_OTHER;
+            p.unknown = "message/no_target";
+            return;
+        }
         long uid = Json.lng(ev, "user_id");
-        p.self = sentByMe || (selfId != 0 && uid == selfId && !"group".equals(Json.str(ev, "message_type")));
+        // 群历史条目没有 post_type;只要作者编号等于自己就是自己发的,不能按聊天类型排除。
+        p.self = sentByMe || (selfId != 0 && uid == selfId);
         p.senderId = sentByMe ? selfId : uid;
         p.senderName = senderName(ev, selfId);
 
@@ -152,16 +159,16 @@ public final class EventParser {
             m.text = Json.str(ev, "raw_message");
         } else {
             m.text = Segment.toText(segs);
-            String mt = Segment.mediaType(segs);
-            if ("image".equals(mt)) {
-                m.media = Message.MEDIA_IMAGE;
-                m.mediaUrl = Segment.mediaUrl(segs);
-            } else if ("record".equals(mt)) {
-                m.media = Message.MEDIA_VOICE;
-                m.mediaUrl = Segment.mediaUrl(segs);
-            } else if (mt != null) {
-                m.media = Message.MEDIA_FILE;
-                m.mediaUrl = Segment.mediaUrl(segs);
+            Segment.Media media = Segment.firstMedia(segs);
+            if (media != null) {
+                if ("image".equals(media.type)) {
+                    m.media = Message.MEDIA_IMAGE;
+                } else if ("record".equals(media.type)) {
+                    m.media = Message.MEDIA_VOICE;
+                } else {
+                    m.media = Message.MEDIA_FILE;
+                }
+                m.mediaUrl = media.url;
             }
         }
         if (p.key != null && Friend.kindOf(p.key) == Friend.KIND_GROUP && !p.self) {

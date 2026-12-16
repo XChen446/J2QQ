@@ -360,11 +360,13 @@ public final class Json {
             if (fractional) {
                 return new Num(neg ? ("-" + digits) : digits);
             }
-            long v = 0;
-            for (int i = 0; i < digits.length(); i++) {
-                v = v * 10 + (digits.charAt(i) - '0');
+            String raw = neg ? ("-" + digits) : digits;
+            try {
+                return new Long(Long.parseLong(raw));
+            } catch (NumberFormatException e) {
+                // 超出 int64:保留原文,由 lng() 返回默认值,绝不让累加回绕成假编号
+                return new Num(raw);
             }
-            return new Long(neg ? -v : v);
         }
     }
 

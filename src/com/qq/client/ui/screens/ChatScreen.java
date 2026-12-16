@@ -90,11 +90,11 @@ public class ChatScreen extends Screen {
     private VoiceRecorder voiceRecorder;
     private int voiceSeq;
 
-    /** 长按输入框进入语音模式:按下时记时间,松开时够 500ms 才算 */
-    private boolean inputPressed;
-    private int inputPressX;
-    private int inputPressY;
-    private long inputPressMs;
+    /** 麦克风按钮:短按切语音,长按开相册 */
+    private boolean attachPressed;
+    private int attachPressX;
+    private int attachPressY;
+    private long attachPressMs;
     private static final long LONG_PRESS_MS = 500;
 
     public ChatScreen(String friend) {
@@ -158,6 +158,7 @@ public class ChatScreen extends Screen {
         btnEmoji.primary = false;
         btnAttach.x = 46; btnAttach.y = inputY + 3; btnAttach.width = 32; btnAttach.height = 34;
         btnAttach.primary = false;
+        btnAttach.label = ""; // 图标由 paintMicIcon 画,避免字体没有麦克风字形
         input.x = 82; input.y = inputY + 3; input.width = w - 82 - 58; input.height = 34;
         btnSend.x = w - 54; btnSend.y = inputY + 3; btnSend.width = 50; btnSend.height = 34;
         btnEmoji.action = new Runnable() {
@@ -735,6 +736,7 @@ public class ChatScreen extends Screen {
             paintVoiceBar(g);
         } else {
             btnAttach.paint(g);
+            paintMicIcon(g);
             input.paint(g);
             btnSend.paint(g);
             if (emojiOpen) {
@@ -894,6 +896,17 @@ public class ChatScreen extends Screen {
     }
 
     // ---------------- 语音 ----------------
+
+    /** 麦克风图标:胶囊麦克风 + 下方半圆托架 + 立杆 */
+    private void paintMicIcon(Graphics g) {
+        int cx = btnAttach.x + btnAttach.width / 2;
+        int cy = btnAttach.y + btnAttach.height / 2;
+        g.setColor(UI.C_ACCENT_D);
+        g.fillRoundRect(cx - 4, cy - 10, 8, 14, 8, 8);
+        g.drawArc(cx - 8, cy - 10, 16, 18, 180, 180);
+        g.drawLine(cx, cy + 8, cx, cy + 12);
+        g.drawLine(cx - 5, cy + 12, cx + 5, cy + 12);
+    }
 
     private boolean voiceBarHit(int px, int py) {
         return px >= input.x && px < w - 6
@@ -1434,6 +1447,16 @@ public class ChatScreen extends Screen {
             repaint();
             return;
         }
+        if (!voiceMode && btnAttach.pointerHit(px, py)) {
+            // 麦克风按钮:短按切语音模式,长按开相册。不能交给 Button.handlePointer(它在按下时就 click)
+            attachPressed = true;
+            attachPressX = px;
+            attachPressY = py;
+            attachPressMs = System.currentTimeMillis();
+            setFocus(btnAttach);
+            repaint();
+            return;
+        }
         if (voiceMode) {
             if (btnEmoji.pointerHit(px, py)) {
                 super.pointerPressed(px, py);
@@ -1443,15 +1466,6 @@ public class ChatScreen extends Screen {
                 startVoiceRecording(py);
                 return;
             }
-        } else if (input.pointerHit(px, py)) {
-            // 长按输入框切语音:按下先别弹系统输入框,松手时才决定
-            inputPressed = true;
-            inputPressX = px;
-            inputPressY = py;
-            inputPressMs = System.currentTimeMillis();
-            setFocus(input);
-            repaint();
-            return;
         }
         if (py >= msgAreaY && py < inputY) {
             // 点消息区时把焦点回给输入框,这样点完能直接继续打字(语音模式下不要动按钮焦点)
@@ -1479,7 +1493,7 @@ public class ChatScreen extends Screen {
             repaint();
             return;
         }
-        if (inputPressed) {
+        if (attachPressed) {
             return;
         }
         if (hasPopup()) {
@@ -1509,14 +1523,16 @@ public class ChatScreen extends Screen {
             }
             return;
         }
-        if (inputPressed) {
-            inputPressed = false;
-            boolean same = Math.abs(py - inputPressY) < 6
-                    && Math.abs(px - inputPressX) < 6;
-            if (same && System.currentTimeMillis() - inputPressMs >= LONG_PRESS_MS) {
-                setVoiceMode(true);
-            } else if (same) {
-                super.pointerPressed(px, py); // 原路:点输入框弹系统输入框
+        if (attachPressed) {
+            attachPressed = false;
+            boolean same = Math.abs(py - attachPressY) < 6
+                    && Math.abs(px - attachPressX) < 6;
+            if (same) {
+                if (System.currentTimeMillis() - attachPressMs >= LONG_PRESS_MS) {
+                    openPicker(); // 长按麦克风:相册/文件
+                } else {
+                    setVoiceMode(true); // 短按麦克风:直接进语音模式
+                }
             }
             return;
         }

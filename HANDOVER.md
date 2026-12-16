@@ -431,9 +431,9 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 
 ## 8.7 语音发送(JSR-135)
 
-- 交互：**长按输入框**（松开时判 >500ms）切到语音模式：输入框换成「按住 说话」条，
-  `收藏` 按钮变 `键盘`（点它或返回键退出）。按住语音条开始录音，松手发送；
-  上滑超过 40px 变「松开 取消」；最长 60 秒（到点自动当发送处理）；上限 512KB。
+- 交互：`+` 换成一个自绘麦克风按钮。**短按麦克风**直接切到语音模式：输入框换成「按住 说话」条，
+  `收藏` 按钮变 `键盘`（点它或返回键退出）。**长按麦克风**（>500ms）打开相册（`PickerScreen`）。
+  按住语音条开始录音，松手发送；上滑超过 40px 变「松开 取消」；最长 60 秒（到点自动当发送处理）；上限 512KB。
 - JSR-135 流程（`net/VoiceRecorder`）：`Manager.createPlayer("capture://audio")` → `realize()` →
   `getControl("RecordControl")` → `setRecordStream(ByteArrayOutputStream)` → `startRecord()` →
   `Player.start()`；停止时 `stopRecord()` → `commit()` → `Player.close()`。

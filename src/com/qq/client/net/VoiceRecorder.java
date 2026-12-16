@@ -3,6 +3,7 @@ package com.qq.client.net;
 import java.io.ByteArrayOutputStream;
 
 import javax.microedition.media.Manager;
+import javax.microedition.media.MediaException;
 import javax.microedition.media.Player;
 import javax.microedition.media.control.RecordControl;
 
@@ -91,7 +92,12 @@ public final class VoiceRecorder implements Runnable {
         String error = null;
 
         try {
-            player = Manager.createPlayer("capture://audio");
+            try {
+                player = Manager.createPlayer("capture://audio");
+            } catch (MediaException me) {
+                // 例如 KEmulator 的 MMAPI 没有 capture://audio,只抛 Unknown content type
+                throw new Exception("本机不支持录音(capture://audio)");
+            }
             player.realize();
             String ct = player.getContentType();
             if (ct != null) {

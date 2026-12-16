@@ -419,7 +419,8 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
   `AVATAR_POOL(2,300ms,8192,2)`（HTTP 用户头像）、`RAW_POOL(1,300ms,8192,2)`（loadRaw）。
   `HttpsJob` / `HttpJob` 实现 `StepJob`；群聊气泡头像用 `Message.senderId`；
   形状：群聊上下文圆形（透明 alpha 裁剪），私聊/好友/用户方形；回退首字同样分圆/方。
-  `cache/pending/failed` 语义不变。
+  `cache/pending/failed` 语义不变。群聊会话预览按 QQ 习惯显示 `发送者: 内容`
+  （`ChatScreen.getLastPreview` 统一生成，实时/历史/缓存路径一致）。
 - 连接/TLS 握手/响应头仍在 `open` 里阻塞（交给网络层，不做超时）；park 只在 `step()` 返回后
   发生，没数据时 worker 仍会被卡；不扫描 EOF，resume 时 read 返回 -1 才知道结束。
   没有 watchdog、没有 body 总超时（尽力而为）。

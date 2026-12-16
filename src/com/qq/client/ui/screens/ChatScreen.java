@@ -82,11 +82,20 @@ public class ChatScreen extends Screen {
         return friend;
     }
 
-    /** 最后一条消息预览(会话列表用) */
+    /** 最后一条消息预览(会话列表用);群聊按 QQ 习惯带发送者前缀 */
     public String getLastPreview() {
         for (int i = msgs.size() - 1; i >= 0; i--) {
             Message m = (Message) msgs.elementAt(i);
             if (m.countable()) {
+                if (session.isGroup(friend)) {
+                    String who = m.sender;
+                    if ((who == null || who.length() == 0) && m.me) {
+                        who = session.user;
+                    }
+                    if (who != null && who.length() > 0) {
+                        return who + ": " + m.text;
+                    }
+                }
                 return m.text;
             }
         }

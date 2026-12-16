@@ -1023,7 +1023,11 @@ public class Session implements OneBotWs.Listener {
             c.addMessage(m);
             Conversation v = conversation(key);
             if (m.countable()) {
-                v.setPreview(m.text);
+                String pv = c.getLastPreview();
+                if (pv.length() == 0) {
+                    pv = m.text;
+                }
+                v.setPreview(pv);
             }
             if (m.time > 0) {
                 v.time = m.time;

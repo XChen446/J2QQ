@@ -1,6 +1,8 @@
 # J2QQ 交接文档
 
 > 写给接管这个仓库的人/agent。**目标、硬约束、已定决策、踩过的坑、剩下什么活，都在这里。**
+>
+> 每个会话先读的首屏上下文是 [AGENTS.md](AGENTS.md)；本文保留更详细的历史、决策依据和验收记录。
 
 ---
 
@@ -96,7 +98,7 @@ MIDlet-Permissions: javax.microedition.io.Connector.socket,\
 | JSON | 自写流式解析 | CLDC 无泛型无反射 |
 | 大响应 | **`data` 交给 Sink 边读边丢，不进 byte[]** | `get_friend_list` 没分页，几百好友就是几百 KB |
 | WS 请求并发 | **WS 上仍然串行队列，同一时刻只有一条在飞**；读取类动作走 HTTP，独立请求 | WS 的 JSON 没"先读类型再读内容"的便宜路；HTTP 不需要 echo，重试也独立 |
-| 响应超时/重试 | WS 看门狗 20s；HTTP 独立 20s 看门狗 + 403/429/5xx 按 3s/5s/10s 退避（只读）；WS 发送不自动重试 | 任何一条永远不回来都不能把界面卡死，但也不能把发送重试成重复消息；403 常是 CF 边缘 1034 |
+| 响应超时/重试 | WS 看门狗 20s；HTTP 独立 20s 看门狗 + 403/408/425/429/5xx 按 3s/5s/10s 退避（只读）；WS 发送不自动重试 | 任何一条永远不回来都不能把界面卡死，但也不能把发送重试成重复消息；403 常是 CF 边缘 1034 |
 | HTTP 端点 | **从 `ws/wss` 地址推导**（同 host:port + 路径前缀），不支持单独端口 | 协议端默认同一监听器同时开 HTTP/WS，少一个配置项 |
 | **扩展接口** | **当前提条件，不做兜底** | `get_friends_with_category` / `get_*_msg_history` 不在标准里，但主流协议端都有；不做降级分支，README 声明 |
 | 消息正文持久化 | **不做** | 服务端为唯一真相。本地留正文会出现撤回不同步、双份去重问题 |
@@ -140,10 +142,10 @@ j2qq/
 │  ├─ QQMidlet.java      入口：Demo / 有地址直接连 / 否则去连接页
 │  ├─ Session.java       会话中枢（事件分发、联系人、会话、发送、落盘）
 │  ├─ Settings.java      上游地址与 token
-│  ├─ model/             Friend / Group / Message / Presence
-│  ├─ net/               OneBotWs(连接) WsFrame(帧) Json Base64 ImageLoader FileUtil Sender
+│  ├─ model/             Friend / Group / Message / Conversation / Presence
+│  ├─ net/               OneBotWs(连接) WsFrame(帧) Json Base64 ImageLoader StepJob StepPool HttpJob HttpsJob HttpFetch VoiceRecorder FileUtil Sender
 │  ├─ onebot/            Api(WS 发送+echo) HttpApi(HTTP 读取) EventParser(事件归一) Segment(消息段)
-│  ├─ store/Rms.java     好友/群/自身 持久化
+│  ├─ store/Rms.java     好友/群/自身/会话/收藏表情 持久化
 │  └─ ui/                UI Screen Widget Field Button ... + screens/ 7 个界面
 ├─ res/ test/ docs/ tools/
 ├─ tools/ClassFixer.java 降版本 + 去 MethodParameters
@@ -156,8 +158,8 @@ j2qq/
 
 ### 5.1 `legacy/`
 按原计划本应归档进仓库；实际**留在磁盘但不入库**（`.gitignore`）。
-原因：里面有旧签名材料、内网地址与部署脚本，且体积远大于活代码。
-仓库历史是重新初始化的，第一版带密钥的快照已丢弃。
+原因：里面有旧签名材料、内网地址、部署脚本与历史凭据，且体积远大于活代码。
+当前 git 历史中没有跟踪过 `legacy/`；发布时也不要从工作目录整目录打包（用 `git archive` 或只发布 tracked 文件）。
 
 ### 5.2 相对原计划的偏离
 
@@ -183,7 +185,7 @@ j2qq/
    `ChatScreen.addMessage` 里按 message_id / 临时 id + 同文本 + 时间窗去重。
 6. **读帧必须按长度读满**，跨分片自动拼接（`WsFrame.Payload`）。
 7. **`.bat` 必须 CRLF 且纯 ASCII**；`echo x -> y` 里的 `>` 是重定向符。
-8. **替代头像走明文 HTTP**；媒体 URL 常是 https，`ImageLoader` 保留 https→http 重试。
+8. **用户头像走明文 HTTP（q1.qlogo.cn）；媒体/群头像常是 https，走自带 TLS；`ImageLoader` 不再做 https→http 降级。**
 9. **`Hashtable` 不存 null**：JSON null 用 `Json.NULL` 哨兵。
 10. **老机 CPU 慢**：列表解析都在 WS 线程做，只把结果 Vector 交给 UI 线程。
 11. **看门狗线程会让测试 JVM 不退出**：测试 `main` 结尾必须显式 `System.exit`。
@@ -205,7 +207,7 @@ j2qq/
     平台自带 TLS 这条路在模拟器里走不通——只能自带实现。
 19. **JDK 17+ 跑 KEmulator 要 `--add-opens`**（java.net / java.io），否则它反射
     `Socket$SocketInputStream` 私有字段会被模块系统拒。
-20. **焦点会跑**：点过「发送/表情/+」后焦点在按钮上，键盘输入不再进输入框。
+20. **焦点会跑**：点过「发送/表情/麦克风/相册」后焦点在按钮上，键盘输入不再进输入框。
     已修：发送后、点表情后、点消息区后都 `setFocus(input)`。
 21. **TLS 1.2 会话恢复要求 Extended Master Secret**（RFC 7627）：JDK 服务端会以
     "missing Extended Master Secret" 中止缩略握手。已实现
@@ -231,10 +233,10 @@ j2qq/
 | 1 | 清洗 + 迁移到平铺结构 | `src/` 只剩活代码 |
 | 2 | `WsFrame` + `OneBotWs` | 39 项离线断言 |
 | 3 | `onebot/Api` | 29 项 |
-| 4 | `model/` + `EventParser` + `Segment` | 64 项 |
+| 4 | `model/` + `EventParser` + `Segment` | 70 项 |
 | 5 | `store/Rms` | 好友/群/自身/会话 |
 | 6 | UI 改造 | 4 标签 + 聊天页 + 资料 + 设置 + 连接页 |
-| 7 | 删死界面 + 补权限 | jar 无 javax、jad 三条权限 |
+| 7 | 删死界面 + 补权限 | jar 无 javax、jad 四条权限 |
 | 8 | **真机等价验证** | KEmulator + NapCat 实测通过（§8） |
 | 9 | TLS 客户端 | 1.0–1.3 + GCM/ECDHE_ECDSA + 会话恢复 + 0-RTT，TLS 自测 28 项（§8.1） |
 | 10 | `onebot/HttpApi` | HTTP 读取 29 项离线断言；KEmulator 实测 HTTP+WS 双连接（§8.2） |
@@ -242,6 +244,8 @@ j2qq/
 | 12 | 历史滚动加载 | `message_id` + `message_seq` 双游标向上翻页，去重 + 保视口 + 限速（§8.4） |
 | 13 | 收藏表情 | `fetch_custom_face` URL 列表，客户端下载后 base64 发送；本地缩略图（§8.5） |
 | 14 | 图片加载池 + park/resume | 2 媒体 + 2 头像 worker；HTTPS body 按 4KB 块读，慢则 park（§8.6） |
+| 15 | 群头像 / 圆形头像 / 群预览前缀 | 群头像按 QQ CDN 约定；群聊圆形、私聊方形；群聊预览 `发送者: 内容` |
+| 16 | 全屏看图 + JSR-135 语音 + 麦克风交互 | 黑底看图；录音走 RecordControl；麦克风短按语音、长按相册（§8.7） |
 
 ### 剩下 / 可选
 | # | 任务 | 说明 |
@@ -254,7 +258,7 @@ j2qq/
 ## 8. 怎么验证
 
 ```bat
-check.bat     :: 语法 + 252 项断言（0-RTT 用例需要本机 openssl,没有则 SKIP）,应当几秒内退出 0
+check.bat     :: 语法 + 252 项断言（0-RTT 用例需要环境里有 openssl,没有则 SKIP）,应当几秒内退出 0
 build.bat     :: 产物 bin\J2QQ.jar + bin\J2QQ.jad（已含 ClassFixer）
 ```
 
@@ -326,14 +330,12 @@ src/com/qq/client/tls/
 **Cloudflare 实测注意**：命名隧道的主机名受所在 zone 的安全策略约束。开了托管质询
 （Bot Fight Mode / Under Attack）时，请求必须带 `User-Agent`；`OneBotWs` / `HttpApi` 都发
 `J2QQ/2.0 (J2ME; CLDC-1.1)`，WS 能拿到 101、HTTP 能拿到 200；不带 UA 的请求（如裸 curl）会被
-403 challenge 挡在边缘，到不了 cloudflared。本机到 Cloudflare 边缘的直连被阻断
-（openssl 报 errno 113、Java 连接被 reset），端到端实测是经本地 7890 代理 + 临时
-hosts 覆盖完成，产品代码不依赖这一套。
+403 challenge 挡在边缘，到不了 cloudflared。受限网络环境下曾用代理加临时 hosts 覆盖完成端到端实测；产品代码不依赖这套环境。
 
 ## 8.2 HTTP + WS 分工
 
 ```
-src/com/qq/client/onebot/HttpApi.java    HTTP/1.1 客户端(keep-alive、chunked、Bearer、20s 超时、403/429/5xx 退避)
+src/com/qq/client/onebot/HttpApi.java    HTTP/1.1 客户端(keep-alive、chunked、Bearer、20s 超时、403/408/425/429/5xx 退避)
 ```
 
 - WS（`OneBotWs` + `Api`）：事件推送 + 发送/撤回；仍然串行队列，但不再被列表类请求堵住
@@ -342,7 +344,7 @@ src/com/qq/client/onebot/HttpApi.java    HTTP/1.1 客户端(keep-alive、chunked
   `get_group_info` / `get_stranger_info` / `get_group_msg_history` /
   `get_friend_msg_history`
 - 端点从上游地址推导（同 host:port，路径前缀沿用）；HTTP 与 WS 各一条连接，HTTP 用 keep-alive
-- HTTP 只读请求对 403/429/5xx 按 3s/5s/10s 退避重试（403 常见于 Cloudflare 边缘 1034）；网络错误立即重开一次；WS 发送不自动重试
+- HTTP 只读请求对 403/408/425/429/5xx 按 3s/5s/10s 退避重试（403 常见于 Cloudflare 边缘 1034）；网络错误立即重开一次；WS 发送不自动重试
 - 首次连接完整加载；重连只用 `get_login_info` 探活，self_id 没变就跳过列表/分组/版本，只恢复在线态
 - 验证：`check.bat` 的 `HttpApiSelfTest` 29 项 —— 请求格式、定长/chunked、大数组流式、
   retcode/HTTP 错误、keep-alive、路径前缀、退避策略；KEmulator + Cloudflare 命名隧道实测：
@@ -368,7 +370,7 @@ src/com/qq/client/store/Rms.java             STORE_CHATS = j2qq_chats
 - 设置「后台保持连接」默认开；关闭后 `pauseApp` 断开，`startApp` 重连（仍走轻量探活）
 - RMS 读写加了一把进程内锁：保存线程各自 new，同一个 RecordStore 并发写会互相踩
 - 验证：`ConversationSelfTest` 7 项（字段往返、预览压单行、空预览、坏行）；
-  `check.bat` 共 237 项
+  `check.bat` 共 252 项
 - **限制**：OneBot 11 没有未读接口；切后台期间若进程被杀，只能得到“有新消息”近似；
   消息正文不持久化
 
@@ -378,7 +380,7 @@ src/com/qq/client/store/Rms.java             STORE_CHATS = j2qq_chats
 
 ```
 get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_seq
-本机协议端认 message_id、忽略 message_seq；拿 seq 当 id 传会返回空
+实测协议端认 message_id、忽略 message_seq；拿 seq 当 id 传会返回空
 ```
 
 - 初始一页不传游标，取最近 20 条；往上翻一页 50 条；按 time 升序重排
@@ -400,7 +402,7 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 
 - 硬编码 QQ 原生表情已删除：它显示的是 `:)` 之类文本，协议端回显却是 `[表情]`，
   自消息去重对不上，会重复一条；而且用户看不出实际表情。
-- 收藏表情走可选扩展 `fetch_custom_face`（NapCat/LLOneBot 系；本机协议端实测 `retcode 0`，
+- 收藏表情走可选扩展 `fetch_custom_face`（NapCat/LLOneBot 系；实测协议端 `retcode 0`，
   `data` 是图片 URL 字符串数组，`count` 控上限）。
 - 发送时由**客户端**下载图片（自带 TLS 能取到 qpic），再以 `base64://` 放进 image 段。
   URL 直发试过：当前 SnowLuma 进程对 qpic/qlogo 的 fetch 全部 `fetch failed`（它自己的

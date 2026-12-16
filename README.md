@@ -46,7 +46,7 @@
 需要 JDK（8 以上均可，本仓库在 JDK 25 上验证）。
 
 ```bat
-check.bat     :: 语法检查 + 全部离线自测（252 项断言；0-RTT 用例需要本机 openssl，没有则 SKIP）
+check.bat     :: 语法检查 + 全部离线自测（252 项断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP）
 build.bat     :: 编译 + 打包 + 校验 + 生成 jad
 ```
 
@@ -55,7 +55,7 @@ build.bat     :: 编译 + 打包 + 校验 + 生成 jad
 - `bin\J2QQ.jar`  —— 可直接安装
 - `bin\J2QQ.jad`  —— 含 `MIDlet-Permissions`（socket / http / rms / RecordControl）
 
-**为什么是这套构建**：本机没有 WTK，JDK 25 也已移除 `-bootclasspath`。
+**为什么是这套构建**：构建环境没有 WTK，JDK 25 也已移除 `-bootclasspath`。
 所以路线是 `javac -source 8 -target 8` + `tools/stubs` 里的 MIDP 桩库。
 两点关键：
 
@@ -131,7 +131,7 @@ OneBot 的端口同时提供 HTTP API 与 WS，客户端按动作性质拆分：
   `wss://` → `https://`；端口沿用，缺省 80/443。**HTTP API 必须和 WS 在同一个 host:port（及路径前缀）**。
 - HTTP/1.1 keep-alive、单连接串行（低频足够）、Bearer token、`User-Agent: J2QQ/2.0 (J2ME; CLDC-1.1)`；
   支持 Content-Length / chunked；`data` 仍用 `Sink` 流式消费。
-- 20s 超时看门狗；HTTP **403/429/5xx** 按 3s/5s/10s 退避重试（403 常见于
+- 20s 超时看门狗；HTTP **403/408/425/429/5xx** 按 3s/5s/10s 退避重试（403 常见于
   Cloudflare 边缘 1034），网络错误立即重开一次；WS 发送不自动重试（避免重复消息）。
 - 首次连接完整加载；重连只 `get_login_info` 探活，账号（self_id）没变时跳过列表/分组/版本，
   只恢复在线态。
@@ -156,7 +156,7 @@ OneBot 的端口同时提供 HTTP API 与 WS，客户端按动作性质拆分：
 
 ## 4. 现在能做什么
 
-- 私聊 / 群聊收发（文本、图片、账号收藏表情、语音）
+- 私聊 / 群聊收发（文本、图片、收藏表情、语音）
 - 语音：输入栏左侧的麦克风按钮，**点一下切到「按住 说话」**（再点左侧「键盘」回去），
   **长按麦克风按钮开相册**；按住语音条录音，松手发送，上滑取消，最长 60 秒。
   走 JSR-135 的 `capture://audio` + `RecordControl`，录到的字节以 `record` 段 + `base64://` 发送
@@ -165,7 +165,7 @@ OneBot 的端口同时提供 HTTP API 与 WS，客户端按动作性质拆分：
   重启后从 RMS 恢复，冷启动用
   `get_recent_contact` 对照 lastSeen 标“有新消息”红点；SnowLuma 的该接口是占位实现，
   恒返回空数组，此时只能靠 RMS 里已有的会话）
-- 好友列表（含 `get_friends_with_category` 分组，探测不到就降级）
+- 好友列表（含 `get_friends_with_category` 分组；拿不到就只是没有分组名，不做兜底/降级）
 - 群列表（`get_group_list`，独立的「群」标签页）
 - 聊天图片点一下全屏看原图（黑底等比缩放，原图没下过会先取原图），再点一下退出；
   长按图片弹出「保存图片到手机」
@@ -208,7 +208,7 @@ Nokia 700 是 Symbian Belle 真机，官方从未为它单独提供模拟器。
 | 用途 | 工具 | 说明 |
 |---|---|---|
 | **快速迭代（推荐日常用）** | [KEmulator nnmod](https://github.com/shinovon/kemulator)（[下载](https://nnproject.cc/kem/)） | 桌面运行，跨平台，启动快。把屏幕设成 360×640、开启触屏/指针，就能覆盖这个客户端的界面与逻辑 |
-| **真机近似 / 真正连上协议端** | [J2ME Loader](https://github.com/nikita36078/J2ME-Loader)（Android） | 可指定分辨率与设备档位（设 360×640）。它是 Android 应用，**和 NapCat 在同一局域网**，所以只有它能实测「连上真实协议端、收发消息」这条判据 |
+| **真机近似 / 真正连上协议端** | [J2ME Loader](https://github.com/nikita36078/J2ME-Loader)（Android） | 可指定分辨率与设备档位（设 360×640）。它是 Android 应用，**可以和协议端在同一局域网**，所以只有它能实测「连上真实协议端、收发消息」这条判据 |
 | **最接近 Nokia 700** | 一台真的 Nokia 700 / Belle 手机 | 二手很便宜。但需要：补 `preverify`、对 jar 自签名，否则权限会反复弹框 |
 
 推荐组合：**KEmulator 做日常迭代 + J2ME Loader 做端到端验收**。
@@ -243,19 +243,23 @@ java --add-opens java.base/java.net=ALL-UNNAMED --add-opens java.base/java.io=AL
 
 ```
 src/com/qq/client/
-  QQMidlet.java        入口：决定去连接页还是主界面
+  QQMidlet.java        入口：Demo / 直连 / 连接页
   Session.java         会话中枢：连接、联系人、会话、事件分发
-  Settings.java        上游地址与 token（RMS）
-  model/               Friend / Group / Message / Presence
-  net/                 OneBotWs（连接）/ WsFrame（帧）/ Json / Base64 / ImageLoader / FileUtil / Sender
-  onebot/              Api（动作与 echo）/ EventParser（事件归一）/ Segment（消息段）
-  store/Rms.java       好友、群、自身信息持久化
-  ui/                  自绘控件与 7 个界面
+  Settings.java        上游地址、token、keepAlive（RMS）
+  model/               Friend / Group / Message / Conversation / Presence
+  net/                 OneBotWs / WsFrame / Json / Base64 / Sender / ImageLoader /
+                       StepJob / StepPool / HttpJob / HttpsJob / HttpFetch / VoiceRecorder / FileUtil
+  onebot/              Api（WS 动作与 echo）/ HttpApi（HTTP 读取）/ EventParser（事件归一）/ Segment（消息段）
+  tls/                 自带 TLS 1.0–1.3（握手/记录层/会话恢复/0-RTT）
+  store/Rms.java       好友、群、自身、会话缓存、收藏表情的持久化
+  ui/                  自绘控件与界面（ChatScreen / Tabs 等）
 test/                  可在桌面 JDK 直接跑的离线自测
 tools/stubs/           MIDP 桩库（仅编译用）
 tools/make-jad.ps1     生成 jad
-docs/                  frp-tunnel.md（穿透办法）/ protocol-j2qq-legacy.md（旧私有协议存档）
+docs/                  protocol-j2qq-legacy.md（旧私有协议存档，已废弃）
 ```
+
+更详细的架构、约束和踩坑见 [AGENTS.md](AGENTS.md) 与 [HANDOVER.md](HANDOVER.md)。
 
 ---
 

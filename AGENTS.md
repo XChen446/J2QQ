@@ -1,72 +1,451 @@
-# 仓库约定
+# J2QQ 项目全景与协作约定（AGENTS.md）
 
-这个仓库正从「J2ME QQ 仿制 + Java 桥」重写成**手机端自己当 OneBot 11 应用端**。
-动手前先读 [HANDOVER.md](HANDOVER.md)：目标与完成判据、硬约束、已定决策、清洗规则、待办都在那里。
+> 给每一个刚进入本仓库的 agent / 开发者。**这是每个会话的首屏上下文**：读完这一篇，你应该知道项目是什么、当前做到哪、哪些红线不能碰、代码如何分层、数据模型长什么样、怎么构建验证、哪些坑已经踩过。
+>
+> 文档分工：
+> - [README.md](README.md)：面向使用者与贡献者的功能、部署、构建和限制说明。
+> - [AGENTS.md](AGENTS.md)：本文，项目全景与协作规则。**每个会话先读这篇**。
+> - [HANDOVER.md](HANDOVER.md)：详细的决策记录、验收证据和历史踩坑。
+> - [docs/protocol-j2qq-legacy.md](docs/protocol-j2qq-legacy.md)：已退役的私有行协议存档，**不要按它改代码**。
+>
+> 代码是最终事实；文档与代码冲突时，以当前源码为准，并顺手修正文档。
 
-## 动手前必看的两条
+## 0. 一句话
 
-1. **客户端是 CLDC 1.1 子集。** 只用 `StringBuffer` / `Hashtable` / `Vector`；
-   构建用 `javac -source 8 -target 8 -cp tools\stubs`（本机没有 WTK，`-bootclasspath` 也已被 JDK 25 移除）。
-2. **新类必须能在 JDK 上直接跑自测再谈打包。** `-source 8` 只保证语法，不保证 API 在 CLDC 上存在；
-   `test/JsonSelfTest.java` 是范本。
+**J2QQ 是运行在 J2ME 手机（CLDC 1.1 / MIDP 2.0 子集）上的 OneBot 11 应用端**：手机通过 WebSocket + HTTP 直连 OneBot 11 协议端，自己收事件、发消息，不再有任何桥、私服或私有行协议。
 
-## 归属
+```
+旧: J2ME 手机 --私有行协议(5933/5934)--> Java 桥 --OneBot 11--> 协议端
+新: J2ME 手机 --OneBot 11 over WebSocket--> 协议端
+```
 
-- 活代码：`src/`
-- 参考实现（旧客户端 UI / 桥 / 私服，待归档）：`client/`、`bridge/`、`server/`、`legacy/`
-- 桩库与工具：`tools/stubs/`
+## 1. 当前状态（先看这一节）
 
-改动范围与完成判据以 HANDOVER.md §7 为准；仓库没有 `.git` 时，删除前进先建基线。
+- **重写已经完成**：手机端是 OneBot 11 应用端，旧的桥、私服、私有行协议全部退役。
+- 三条验收判据都已达成：
+  1. `jar tf` 里没有 `javax/microedition`；jad 里有四条 `MIDlet-Permissions`；
+  2. KEmulator nnmod 2.22.1 + 真实协议端验证过 `get_login_info`、私聊/群聊收发；
+  3. `src/` 下不存在对 `Protocol` / `NetThread` / `Session.login` 的引用。
+- 当前仓库只有 `src/` 是活代码；旧的客户端/桥/私服/部署脚本留在 `legacy/`，**已 gitignore，不在构建和运行路径中，也绝不作为参考实现**。
+- 已实现功能：私聊/群聊文本、图片、收藏表情、JSR-135 语音发送；历史回填和向上分页；撤回；群通知/戳一戳；会话列表 RMS 缓存和冷启动近似未读；好友分组、群列表；群头像和群聊发言人；全屏看图；自带 TLS 1.0–1.3（含会话恢复和 0-RTT）；断线重连；后台保活设置；离线演示模式。
+- 唯一门禁是 `check.bat`（当前 252 项断言）；产物只通过 `build.bat` 生成：
+  - `bin/J2QQ.jar`：最终 jar；
+  - `bin/J2QQ.jad`：含四条权限。
+- 仍然受限或未做的事项见 §12；不要因为“顺手”去补兜底逻辑。
 
-## 传输分工
+## 2. 不能碰的硬约束
 
-- 事件推送、发送/撤回：WS（`OneBotWs` + `Api`）。
-- 只读查询（登录信息/列表/资料/历史）：HTTP（`HttpApi`）；大列表/历史禁止走 WS。
-- 裁定粒度是「动作」，不是每次调用：同一动作只选一条通道，不做 HTTP↔WS 自动 fallback；
-  例外要在代码注释或提交里写明理由。
-- HTTP 只读请求对 403/429/5xx 按 3s/5s/10s 退避重试（403 常见于 Cloudflare
-  边缘 1034，换节点可能通过）；网络错误立即重开一次；WS 发送不自动重试（避免重复消息）。
-- 重连先 `get_login_info` 探活：self_id 没变就跳过列表/分组/版本，只恢复在线态；
-  变了再走完整加载。首次连接仍完整加载。
-- 登录/重连高峰期允许把个别只读请求临时改走 WS（防 HTTP 429），
-  但要在代码/提交里写明是哪条、为什么，且不改变该动作的常规通道。
-- 新增动作必须补对应自测（WS → `ApiSelfTest`；HTTP → `HttpApiSelfTest`）。
+### 2.1 CLDC 1.1 子集（最容易踩死的地方）
 
-## TLS
+客户端只能用 CLDC 1.1 里存在的 API，且只能用 Java 8 语法编译。
 
-- 客户端自带 TLS（`tls/` 包），不要引入系统 `HttpsConnection`。
-- 证书只校验有效期，不做链校验；改 TLS 必须跑 `check.bat` 的 TLS 段
-  （JDK SSLServerSocket 的版本/套件矩阵 + OpenSSL 0-RTT），并保持 CLDC 子集。
-- KEmulator 跑 jar 必须带
-  `--add-opens java.base/java.net=ALL-UNNAMED --add-opens java.base/java.io=ALL-UNNAMED`。
+- 可用：`StringBuffer`、`Hashtable`、`Vector`、`ByteArrayInputStream/ByteArrayOutputStream`、`Integer` / `Long`、`java.util.Random`、`Thread`、`synchronized`/`wait`/`notify`。
+- **不可用**：泛型、增强 for、`StringBuilder`、`String.split`、`String.isEmpty`、`HashMap`、`java.util.Base64`、`SecureRandom`、`java.util.regex`、`java.util.concurrent`、`Thread.setDaemon`。
+- `Hashtable` 不存 null；JSON 的 null 用 `Json.NULL` 哨兵，取不到键时用 `Json.str`/`Json.lng` 等访问器，不要拿返回的 `null` 直接进 `Hashtable`。
+- `model/` 包**不能依赖 MIDP**：`Message.img` 声明成 `Object` 而不是 `javax.microedition.lcdui.Image`，就是为了让模型在桌面 JDK 上自测。新增模型字段时保持这条。
+- `-source 8 -target 8` 只保证语法，不保证 CLDC 上有那个 API。**每个新类都必须能在裸 JDK 上跑自测**（参照 `test/JsonSelfTest.java` 和 `check.bat`）。
+- 语言细节：泛型擦除没了、匿名内部类可以、枚举要小心（CLDC 无 `Enum`，用 `int` 常量）；没有 `String.format` 等桌面便利方法。
 
-## 扩展接口
+### 2.2 构建和字节码（两条历史级坑）
 
-- `get_friends_with_category` / `get_*_msg_history` 是 README 声明的前提条件，不做兜底/降级分支。
-- 收藏表情是可选扩展 `fetch_custom_face`：返回 URL 列表；客户端用自带 TLS 下载后以
-  `base64://` 放进 image 段发送（URL 直发依赖协议端 fetch，实测 SnowLuma 会 fetch failed）。
-  不支持时面板为空。
-- OneBot 11 没有 `get_supported_actions`（那是 OneBot 12 的元动作）；不要假设能枚举协议端能力。
-  要探能力只能启动时对已知扩展动作试探、按 `retcode 1404` 判定，且不要做成静默降级。
-- 历史分页同时带 `message_id` 和 `message_seq`（各自传真实值，不要强相等）；响应会包含游标本身，
-  客户端按 `message_id` 去重。
-- 协议端可能只认其中一个（本机认 `message_id`、忽略 `message_seq`，拿 seq 当 id 会返回空）；
-  seq 确实缺失时才按 id 解析兜底。
-- 滚动上翻不要按拖动事件连发：到顶松手后安静 250ms 才请求，一次手势最多一页，
-  翻页 50 条，带 `loadingOlder` 防重入。
-  这个动作天然串行，不需要为了“省请求”改走 WS（WS 不会减少请求数，反而和发送抢串行队列）。
+- `check.bat`：唯一门禁，语法检查 + 全部离线自测。提交前必须退出 0。
+- `build.bat`：七步产物链：桩库 → 编译 → 资源 → 构建 fixer/checker → jar + ClassFixer → 校验 → jad。**不要手改 jar，也不要跳过 ClassFixer。**
+- `tools/stubs/` 只有 .java 源码：必须先用 `javac -source 8 -target 8 -d bin\stubs` 编成 classpath，再编译 `src`，并加 `-sourcepath src -implicit:none`，否则 javac 会把桩库源码一起编进输出目录。
+- **最终 jar 里不能有 `javax/microedition` 的 class**（`build.bat` 第 6 步强制检查）。混进去真机会报 `MIDlet cannot be cast to javax.microedition.midlet.MIDlet`。
+- **class 文件版本必须 ≤ 48**，并且**不能带 `MethodParameters` 属性**：
+  - KEmulator 的 `CustomClassAdapter` 拒绝 ≥ 49 的版本；
+  - javac 25 会给匿名内部类构造函数写 `MethodParameters`，KEmulator 的 ASM 没实现 `visitParameter`，会以很远的 `NoClassDefFoundError` 爆出来；
+  - `tools/ClassFixer.java` 负责降版本并去掉该属性，`tools/ClassCheck.java` 负责验证。
+- 没有 `preverify`（需要 WTK）：KEmulator 和 J2ME Loader 能吃未 preverify 的 jar；真机需要另外补 `preverify` 和签名。
+- `.bat` 必须 **CRLF + 纯 ASCII**；不要用 LF 保存，也不要在里面写中文注释。修改脚本后注意检查编码。
+- 产物在 `bin/`（gitignore）。构建日志、测试证书、临时 jar 都不入库。
 
-## 线程
+### 2.3 权限和清单
 
-Session 有 WS 线程、HttpApi 工作线程、UI 线程；跨线程只走 `postEvent`
-(display.callSerially)，不要在 WS/HTTP 回调里直接改 friends/groups/chats。
+`tools/make-jad.ps1` 生成的 jad 必须同时有这四条 `MIDlet-Permissions`：
 
-## 验证与卫生
+```
+javax.microedition.io.Connector.socket
+javax.microedition.io.Connector.http
+javax.microedition.rms
+javax.microedition.media.control.RecordControl
+```
 
-- `check.bat` 是唯一门禁；产物只通过 `build.bat` 生成，不要手改 jar。
-- 测试用的 token / QQ 号 / 昵称 / 隧道 hostname / 截图不入库；
-  带 token 的临时 jar 只放 `bin\`（已 gitignore），测完删除。
-- KEmulator 的 MMAPI 没有 `capture://audio`（只有 capture://image / video），
-  语音录音只能在带 JSR-135 录音实现的真机上验；`VoiceSelfTest` 用 `tools/stubs` 的模拟 Player。
-- jar 旁边的同名 `.jad` 会覆盖 manifest 的 `J2QQ-OneBot` / `J2QQ-Token`，测试时别放。
+- 前三条是最初的验收项，第四条是语音发送。
+- 支持三种配置来源，优先级从高到低：
+  1. manifest 的 `J2QQ-OneBot`（`ws://...`）和可选的 `J2QQ-Token`；
+  2. RMS 里保存的上游地址/token（连接页填写）；
+  3. 都没有时进连接页。
+- `J2QQ-Demo: true` 会走离线演示模式，不连网络。
+- **jar 旁边的同名 `.jad` 会盖掉 manifest 属性**：MIDP 里 JAD 属性优先，`J2QQ-OneBot` / `J2QQ-Demo` 会被读成 null。测试时别把同名 jad 放在 jar 旁边。
 
+### 2.4 协议与降级规则
+
+- 上报格式必须是 **array**（`message` 是消息段数组）；客户端不做 CQ 码字符串解析。
+- 必须打开**上报自身消息**；否则电脑 QQ 发的消息不会推给手机。
+- WS 的 `ws://` 或 `wss://` 必须可达；HTTP API 与 WS 必须在同一 `host:port`（路径前缀沿用）。
+- **前提扩展接口**（不是可选项，不做兜底/降级）：
+  - `get_friends_with_category`（好友分组）
+  - `get_group_msg_history` / `get_friend_msg_history`（历史回填/分页）
+  - 不支持的后果只是没有分组名/历史消息；不提示、不切换模式、不造假数据。
+- 可选扩展：`fetch_custom_face`（收藏表情 URL 列表；不支持时面板为空）；`get_recent_contact`（仅用于冷启动近似“有新消息”，不支持/占位实现时静默忽略）。
+- OneBot 11 没有 `get_supported_actions`（那是 OneBot 12）；不要假设能枚举能力。对已知扩展只能直接试，失败按不支持处理。
+- **传输按动作裁定**：同一动作只走固定通道，不做 HTTP↔WS 自动 fallback；确需临时改道必须在代码注释或提交信息说明哪条、为什么。
+
+### 2.5 线程规则
+
+`Session` 有三个线程域：
+
+- **WS 线程**：读帧、解析事件（`OneBotWs` / `Api`）。
+- **HttpApi 工作线程**：只读请求、列表/资料/历史回调（`HttpApi`）。
+- **UI 线程**：所有对 `friends` / `groups` / `chats` / `conversations` 的改动，以及所有界面回调和重绘。
+
+跨线程只走 `Session.postEvent()`（内部是 `display.callSerially`）。不要在 WS/HTTP 回调里直接改集合或碰 `ChatScreen`；在回调里先做局部解析，再把结果交给 `postEvent`。`ImageLoader`、`VoiceRecorder` 的回调也在工作线程上，调用方要切回 UI 线程（`ChatScreen` 已有这套处理）。
+
+### 2.6 Git 与开源卫生
+
+- **永远不要 amend 或 rebase 历史**，也不要 force push；清理靠新提交。
+- 提交信息统一 `<type>: <中文简述>`（如 `feat: ...`、`fix: ...`、`docs: ...`、`refactor: ...`）。
+- **测试用 token / 真实 QQ 号 / 昵称 / 隧道 hostname / 截图不入库**；带 token 的临时 jar 只放 `bin/`（gitignore），测完删除。README 里的地址和 token 必须是占位符。
+- `legacy/` 里有旧部署配置和历史凭据，**绝不能被整目录打包**，也不能被代码引用；发布用 git 跟踪内容或 `git archive`。
+- 不要把绝对路径、个人邮箱、个人代理环境写进代码或新文档。
+
+## 3. 目录地图
+
+```
+j2qq/
+├─ src/com/qq/client/
+│  ├─ QQMidlet.java        MIDlet 入口；启动决策（Demo / 直连 / 连接页）
+│  ├─ Session.java         会话中枢：连接、联系人、会话、事件分发、发送、缓存调用
+│  ├─ Settings.java        上游地址、token、keepAlive（RMS j2qq_upstream）
+│  ├─ model/
+│  │  ├─ Friend.java       私聊好友/群的会话主体；key() 会话键；行编解码
+│  │  ├─ Group.java        get_group_list 的群列表项；toFriend()
+│  │  ├─ Message.java      聊天气泡模型；ST_* / MEDIA_*；图片/语音字段
+│  │  ├─ Conversation.java 会话列表缓存：key/time/unread/lastSeen/preview/hasNew
+│  │  └─ Presence.java     在线状态常量与自身状态推导
+│  ├─ net/
+│  │  ├─ OneBotWs.java     WS 连接线程：握手、事件、发送队列、重连
+│  │  ├─ WsFrame.java      WS 帧编解码（纯 java.io，可离线测试）
+│  │  ├─ Json.java         自写流式 JSON 解析（无反射/泛型）
+│  │  ├─ Base64.java       自写 Base64
+│  │  ├─ Sender.java       发送接口（OneBotWs 实现）
+│  │  ├─ ImageLoader.java  异步图片/头像/原始字节加载；三个 StepPool
+│  │  ├─ StepJob.java      `step/isDone/result/close` 任务接口
+│  │  ├─ StepPool.java     固定 worker + park/resume + parked 上限
+│  │  ├─ HttpJob.java      HTTP StepJob（平台 HttpConnection）
+│  │  ├─ HttpsJob.java     HTTPS StepJob（自带 TLS）
+│  │  ├─ HttpFetch.java    HTTPS GET（TLS + 极简 HTTP，支持 0-RTT）
+│  │  ├─ VoiceRecorder.java JSR-135 录音线程与生命周期
+│  │  └─ FileUtil.java     本地文件（保存媒体等）
+│  ├─ onebot/
+│  │  ├─ Api.java          WS 动作/echo 匹配/Sink/Result；发送与撤回
+│  │  ├─ HttpApi.java      HTTP/1.1 只读动作：keep-alive、chunked、Bearer、退避
+│  │  ├─ EventParser.java  事件归一（message/message_sent/notice/meta/历史消息）
+│  │  └─ Segment.java      消息段数组 ↔ 显示文本；媒体段 URL/类型；出站段构造
+│  ├─ tls/
+│  │  ├─ TlsConnection.java TLS 1.0–1.3 握手 + 记录层
+│  │  ├─ TlsSession.java / TlsSessionCache.java 会话恢复
+│  │  ├─ P256.java / Ecdsa.java / Pss.java / TlsCert.java
+│  │  ├─ Aes.java / AesGcm.java
+│  │  └─ Sha256/Sha1/Md5/Hmac/Hkdf/TlsPrf.java
+│  ├─ store/Rms.java       RMS 持久化：friends/groups/self/chats/faces
+│  └─ ui/
+│     ├─ UIManager.java    全屏 Canvas 与屏幕栈/弹层/原生 TextBox 协作
+│     ├─ Screen.java / Widget.java / Button / Field / Label / CheckBox / ListView / UI / AvatarView
+│     └─ screens/
+│        ├─ HomeScreen.java      主界面 + 四个标签（Tabs）
+│        ├─ Tabs.java            消息 / 好友 / 群 / 我的
+│        ├─ ChatScreen.java      聊天页：气泡、历史、看图、语音、撤回菜单
+│        ├─ ConnectScreen.java   连接页
+│        ├─ ProfileScreen.java   资料页
+│        ├─ SettingsScreen.java  设置页
+│        └─ PickerScreen.java    相册/文件选择
+├─ test/                  可在桌面 JDK 直接跑的离线自测
+├─ tools/stubs/           MIDP 桩库（仅编译用，不打包）
+├─ tools/ClassFixer.java  降 class 版本并去掉 MethodParameters
+├─ tools/ClassCheck.java  校验 jar 里的 class
+├─ tools/make-jad.ps1     生成 jad
+├─ META-INF/MANIFEST.MF   MIDlet 清单
+├─ docs/                  历史协议文档（见 §13）
+├─ legacy/                旧私服/桥/部署脚本（gitignore，勿用）
+├─ bin/                   构建产物/临时测试文件（gitignore）
+├─ build.bat / check.bat
+└─ README.md / HANDOVER.md / AGENTS.md
+```
+
+## 4. 启动、连接与事件流
+
+### 4.1 启动
+
+`QQMidlet.startApp()` 的决策顺序：
+
+1. 读 `Settings.load()`（RMS 里的上游地址/token/keepAlive）；
+2. 读 manifest 的 `J2QQ-OneBot` / `J2QQ-Token`，非空时覆盖 RMS 配置（零配置分发）；
+3. `session.loadCached()`：把 RMS 里的好友、群、自身、会话、收藏表情先摆到内存，界面不用等网络；
+4. 若 `J2QQ-Demo: true` → `session.seedDemo()` + `HomeScreen`；否则有上游地址 → `HomeScreen` 并立刻 `session.connect(url, token)`；都没有 → `ConnectScreen`。
+
+`pauseApp()`：默认保持连接；设置里关掉「后台保持连接」后才断网，`startApp()` 再走轻量重连。
+
+### 4.2 连接和加载顺序
+
+`Session.connect()` 同时构造 `HttpApi`（HTTP 读取）和 `OneBotWs`（WS 事件/发送），然后 `ws.start()`。`Session.onOpen()`：
+
+- 首次连接（`!fullLoaded`）→ `fullLogin()`：`get_login_info` → 得到 self_id/昵称 → 再拉 `get_status` / `get_version_info` / `get_friend_list` / `get_group_list` / `get_friends_with_category`；
+- 重连（`fullLoaded`）→ `reconnectProbe()`：只发 `get_login_info`；self_id 不变就只恢复在线态，不重拉列表/分组/版本；self_id 变了才走完整加载；
+- 首次完整加载以 `friendsLoaded && groupsLoaded` 都成功标记 `fullLoaded`。
+
+### 4.3 事件与响应
+
+- **WS 线程**：`OneBotWs` 读帧 → `Json` → `EventParser.parse()` → `Session.postEvent(evt, data)`。
+- **HTTP 线程**：`HttpApi` 的响应在回调里解析；大列表/历史用 `Sink` 流式消费或 `collect` 物化局部 Vector，再 `postEvent`。
+- **UI 线程**：`Session.dispatch()` 更新 `friends/groups/conversations` 并通知当前 `ChatScreen` / `HomeScreen`。
+- 发送：`ChatScreen` 先插入本地的“发送中”气泡；`Session` 调 `Api` 发 WS 动作；收到 echo 或 `message_sent` 回显时按 message_id/临时 id + 文本 + 时间窗去重；成功/失败分别回 `EVT_SEND_OK` / `EVT_SEND_FAIL`。
+- 事件号定义都在 `Session` 顶部（`EVT_LOGIN_OK`、`EVT_MSG`、`EVT_HISTORY`、`EVT_HISTORY_OLDER` 等）；新增事件必须同步分发和 UI 处理。
+
+## 5. 数据/领域模型（当前实现）
+
+> 这一节是当前代码的事实描述，给模型评审/改造提供底图。不要把它当成“设计已经完美”的背书。
+
+### 5.1 实体
+
+| 类 | 关键字段 | 身份/职责 | 持久化 |
+|---|---|---|---|
+| `Friend` | `long id`、`int kind`（0 私聊/1 群）、`name`、`remark`、`unread`、`status`、`category` | 会话主体，同时表示好友和群；`key()` 返回 `u<id>` / `g<id>`，**会话唯一标识是 key，不是昵称**；`idOf/kindOf/placeholderName` | `toLine/fromLine`：id、kind、name、remark、category；保留转义（反斜杠 / 制表符 / 换行） |
+| `Group` | `long groupId`、`String groupName`、`int memberCount` | 仅表示群列表项；生命周期与会话不同（登录时全量拉取 vs 消息触发创建）；`toFriend()` 转成群会话 | `toLine` = groupId、memberCount、Friend.toLine |
+| `Message` | `text`、`me`、`time`（秒）、`id`（String，可 null）、`seq`（long）、`state`、`media`、`mediaUrl`、`imgState`、`imgW`、`imgH`、`img`、`failWhy`、`sender`、`senderId` | 一条聊天气泡；`state` 为 `ST_NORMAL/RECALLED/SYSTEM/SENDING/FAILED`；`media` 为 `MEDIA_TEXT/IMAGE/FILE/VOICE`；`countable()` 排除系统行/撤回行和空文本 | 不持久化；只活在 ChatScreen 的消息列表里 |
+| `Conversation` | `key`、`preview`、`time`、`unread`、`lastSeen`、`hasNew` | 会话列表轻量缓存；`unread` 只有本次运行内准确；`hasNew` 是内存态近似 | `toLine/fromLine`：key、time、unread、lastSeen、preview；preview 压成单行 |
+| `Presence` | 常量 `OFFLINE/ONLINE/BUSY/AWAY/UNKNOWN` | 好友列表没有在线状态，好友一律 `UNKNOWN`；自身状态由 `get_status` 的 online/good 推导 | 不持久化（`Friend.status` 也只是内存字段） |
+
+补充规则：
+
+- 模型中的“空”与“缺失”：字段多为 `String` 或 `long`，没有统一的 Optional；`Message.id == null` 表示没有 message_id，`seq == 0` 表示协议端未给；`Message.time <= 0` 时 `EventParser` 用客户端当前时间补上。
+- `Message.sender` / `senderId` 只在**群聊且非自己**的消息里由 `EventParser` 填充；自己发的群消息预览会回退到 `Session.user`（`ChatScreen.getLastPreview`）。
+- 群聊会话预览格式为 `发送者: 内容`（QQ 习惯）；私聊预览就是文本；撤回/系统行不参与预览。
+- `Message.countable()` 排除 `ST_SYSTEM` / `ST_RECALLED` 和空文本。
+- `ChatScreen.getLastPreview()` 负责生成最近一条可计数消息的预览；实时消息、历史回填、RMS 缓存最终都走同一个方法。
+
+### 5.2 RMS 持久化
+
+`store/Rms.java` 只有字节搬运，行编解码在 model 层，方便桌面自测。五个 RecordStore：
+
+| store | 内容 | 上限/格式 |
+|---|---|---|
+| `j2qq_friends` | `Friend` 行 | 最多 4000 条；一行一个对象 |
+| `j2qq_groups` | `Group` 行 | 最多 4000 条 |
+| `j2qq_self` | `selfId\t nickname` | 1 条 |
+| `j2qq_chats` | `Conversation` 行 | 最多 300 条 |
+| `j2qq_faces` | 收藏表情 URL | 最多 200 条 |
+
+- 每个对象一条记录（不是整个列表一条），绕开某些机型 RMS 单条记录 64KB 的限制，也让一条坏记录只影响一条。
+- 写：`writeAll` 先 `clear` 再 `addRecord`；读：`readAll` 逐条读，单条坏就跳过。**没有 schema 版本/迁移**：`fromLine` 只按当前字段数解析，字段变化要自己兼容或清空重建。
+- RMS 全局锁 `LOCK`：保存线程各自 new，同一个 RecordStore 并发写会互相踩；不要绕过 `Rms` 直接开写。
+- `Settings` 独立使用 `j2qq_upstream`，格式为 `url\n token\n keepAlive`；**token 明文存 RMS**（J2ME 没有密钥库；这是已知限制）。
+- 会话正文不入 RMS；重启后进入聊天页再走历史接口回填。`Conversation` 只够消息页冷启动画一行。
+- 读缓存后 `Session.loadCached()` 把 friends/groups/self/chats/faces 填入内存集合；若协议端数据成功返回，会覆盖并重新保存。
+
+### 5.3 Session 运行时状态
+
+- `public Vector friends`（Friend，私聊联系人）、`public Vector groups`（Group）、`public Vector favoriteFaces`（String URL）。
+- 私有 `Hashtable chats`（key → ChatScreen）、`Hashtable conversations`（key → Conversation）。
+- `long qq`、`String user`、`int status`、`String versionInfo`、`boolean demoMode`、`boolean fullLoaded`。
+- `ChatScreen` 的消息列表（`Vector msgs`）是界面层状态；Model `Message` 本身不持有列表归属。
+- `Friend` 的持久化行**不包含** `unread`/`status`；这些是运行时状态。
+
+### 5.4 当前模型里值得在评审中确认的点
+
+- 身份：`Friend.key()` 的 `u/g` 前缀是唯一键；某些地方直接 `Long.parseLong(key.substring(1))`，非法 key 会得到 0；协议端 id 是 int64。
+- 模型与 UI：`Message` 同时携带协议字段（id/seq/mediaUrl/senderId）和 UI 状态（img/imgState/failWhy/state）；图片解码对象用 `Object` 存。要在“可测试”和“职责清晰”之间取舍。
+- 语义：`unread` 仅本次运行准确，`hasNew` 是近似；冷启动显示“有新消息”而不是准确数字。
+- 持久化：没有 schema 版本；`writeAll` 清空重写不是原子事务；RMS 里 token 明文。
+- 规模：图片缓存/失败表没有淘汰；没有总内存上限；会话列表 300、收藏 200、联系人 4000 是硬上限。
+
+## 6. OneBot 11 契约与传输分工
+
+### 6.1 用到的标准动作和事件
+
+- WS 动作（发送/撤回）：`send_private_msg`、`send_group_msg`、`delete_msg`。
+- HTTP 动作（只读）：`get_login_info`、`get_status`、`get_version_info`、`get_friend_list`、`get_group_list`、`get_friends_with_category`、`get_group_info`、`get_stranger_info`、`get_group_msg_history`、`get_friend_msg_history`。
+- 事件：`message`、`message_sent`、`notice`、`request`、`meta_event`（含 heartbeat/lifecycle）。`message` 和 `message_sent` 都归一为 `KIND_MESSAGE`；`message_sent` 的私聊对方在 `target_id`；群消息忽略 `target_id`。
+- `get_friend_list` 只有 `user_id` / `nickname` / `remark`：没有分组、没有在线状态。
+- 历史接口返回的条目没有 `post_type`，但字段形状和 message 一样；`EventParser` 也接受这种条目（必须走同一套解析，否则会是两套消息模型）。
+
+### 6.2 WS + HTTP 分工（不要改回纯 WS）
+
+| 通道 | 使用场景 | 关键性质 |
+|---|---|---|
+| WS (`OneBotWs` + `Api`) | 事件推送、发送/撤回 | 一条长连接；请求串行队列；看门狗 20s；发送不自动重试 |
+| HTTP (`HttpApi`) | 登录信息、状态、版本、好友/群/分组/资料、历史 | 独立 keep-alive 单连接；一问一答；20s 超时；大列表/历史不堵 WS 发送 |
+
+- HTTP 端点从上游地址推导：`ws://host:port/prefix` → `http://host:port/prefix/<action>`；`wss://` → `https://`；端口沿用，缺省 80/443。**HTTP 和 WS 必须同 host:port 及路径前缀。**
+- HTTP 请求头：`Bearer token`（有 token 时）、`User-Agent: J2QQ/2.0 (J2ME; CLDC-1.1)`；支持 `Content-Length` / `chunked`；响应 `data` 可以交给 Sink 流式消费，不物化成一棵堆树。
+- HTTP 只读请求对 `403/408/425/429/5xx` 按 3s/5s/10s 退避重试；网络错误重开一次；WS 发送和撤回**不自动重试**（避免重复消息）。
+- 重连先 `get_login_info` 探活：self_id 没变就跳过列表/分组/版本，只恢复在线态。
+- 没有 SSE。事件已经有 WS；不要为了“省一条连接”把读取动作塞回 WS。
+
+### 6.3 历史分页（容易改坏的细节）
+
+- 初始一页不传游标，取最近 20 条；向上翻页一次 50 条；返回按 time 升序重排（私聊的 message_seq 不保证单调）。
+- 向上翻页同时传当前最旧一条的 `message_id` 和 `message_seq`（各自真实值，**不要强相等**）；响应会包含游标本身，按 `message_id` 去重；`seq` 缺失时才按 `message_id` 解析兜底。
+- 返回量 < 50 视为没有更早的；到顶后**松手安静 250ms** 才请求；一次手势最多一页；`loadingOlder` 防重入；不做固定 2s 冷却。
+- 插入更早页时保留现有列表顺序（系统行不能被 time=0 排到最前），并按新增高度调整 `scrollPx` 保持视口。
+- 这个动作天然串行，HTTP keep-alive 单连接已经够；不要改走 WS（WS 不会减少 action 数，反而和发送共用串行队列）。
+
+### 6.4 扩展接口和“不兜底”约定
+
+- `get_friends_with_category` / `get_group_msg_history` / `get_friend_msg_history` 是 README 声明的前提条件。代码里没有降级分支；失败时只是没有分组/历史；不要加“猜协议端”或“退回 WS”的代码。
+- `fetch_custom_face`（可选）：数据是图片 URL 字符串数组；客户端自己下载（自带 TLS 取 qpic），以 `base64://` 放进 image 段发送。URL 直发不可靠。不支持时面板为空。
+- `get_recent_contact`（可选）：冷启动与 `lastSeen` 比较得到 `hasNew` 近似；协议端可能只有占位实现（返回空数组），不能据此判断真实未读。
+- 旧私有协议、私服登录、好友请求、动态/空间等已经退役；没有“兼容开关”。
+
+## 7. TLS / wss
+
+- **客户端自带 TLS（`tls/` 包）**，不要用 `HttpsConnection` 或 `SecureConnection`：CLDC 没有能支撑 WebSocket 的系统 TLS；KEmulator 的 Connector 也没有 `ssl://`。
+- 一个 ClientHello 同时给出 TLS 1.3 / 1.2 / 1.1 / 1.0，由服务端选版本。套件：
+  - TLS 1.3：`TLS_AES_128_GCM_SHA256`；
+  - TLS 1.2/1.1/1.0：`ECDHE_{RSA,ECDSA}_AES128_{CBC_SHA256,CBC_SHA,GCM_SHA256}`。
+- 支持 SNI、P-256 ECDHE、Extended Master Secret、RSA PKCS#1 v1.5 / RSA-PSS / ECDSA 验签。
+- 会话恢复：TLS 1.3 PSK ticket、TLS 1.2 session id / RFC 5077 ticket；`TlsSessionCache` 按主机缓存；重连自动尝试。
+- 0-RTT：有 `max_early_data_size` 时 `HttpFetch` 把 GET 作为 early data 发出；服务端不接受时握手完成后重发；`TlsConnection.setEarlyData()` 是入口。
+- `ImageLoader` 的 `https://` 走自带 TLS（`HttpsJob` → `HttpFetch`），`http://` 走平台 `HttpConnection`；**旧的 https→http 降级已删**，不要加回来。
+- **限制**：只验证书有效期（notBefore/notAfter），不校验证书链（J2ME 没有根证书库）；`TlsConnection.setPinSha256()` 预留指纹 pin 入口但未接 UI；不支持客户端证书、ALPN/HTTP/2。
+- Cloudflare 命名隧道若开了托管质询，请求必须带 `User-Agent`；`OneBotWs` / `HttpApi` 固定发 `J2QQ/2.0 (J2ME; CLDC-1.1)`。
+- 改 TLS 必须跑 `check.bat` 的第 5 步：JDK `SSLServerSocket` 的版本/套件矩阵 + OpenSSL `s_server` 0-RTT（约 28 项）。
+- **KEmulator 启动**需要至少：
+  ```
+  --add-opens java.base/java.net=ALL-UNNAMED --add-opens java.base/java.io=ALL-UNNAMED
+  ```
+  否则它反射 `Socket$SocketInputStream` 的私有字段会被模块系统拒绝。开发环境 JDK 25 + nnmod 2.22.1 的实际启动命令还带了 `java.lang/java.lang.reflect/java.lang.ref/java.util/java.nio/jdk.unsupported/sun.misc/java.desktop` 的 `--add-opens` 与 `--enable-native-access=ALL-UNNAMED`；若遇到反射异常，按这个方向补。
+
+## 8. UI 与交互（自绘 Canvas）
+
+- 全屏 `Canvas`（`UIManager`）；目标 360×640 触屏优先。主界面四标签：**消息 / 好友 / 群 / 我的**；另有连接页、资料页、设置页、相册/文件选择页。
+- `ChatScreen` 的主要行为：
+  - 左右气泡 + 头像；群聊气泡显示发言人，群聊头像圆形，私聊/好友/用户头像方形（回退首字同样分圆/方）。
+  - 进聊天页回填最近 20 条；滚动到顶松手 250ms 后向上翻一页 50 条；去重、保视口、`loadingOlder`。
+  - 点自己发的消息弹撤回菜单；别人撤回显示灰字；点图片全屏看原图（黑底、等比缩放、不放大、再点/按键退出，原图未缓存时异步升级）。
+  - 长按图片/文件弹「保存到手机」；`MEDIA_FILE` 点按走外部/保存；`MEDIA_VOICE` 目前只显示 `[语音]` 占位，没有播放。
+  - 发送区左侧是自绘**麦克风按钮**（不再用“+”）：**短按 <500ms** 进语音模式（输入框→「按住 说话」），**长按 ≥500ms** 打开相册/文件选择；语音模式下左侧按钮显示「键盘」，点它或返回键退出语音模式。
+  - 语音模式：按住语音条录音，松手发送；上滑 >40px 显示「松开 取消」并取消；最长 60s；上限 512KB；录音失败弹「录音失败/不支持」文案；退出页面/隐藏会取消并丢弃迟到回调。
+  - 焦点：发送后、表情/收藏后、点消息区后要把焦点回输入框（语音模式不要抢按钮焦点），否则键盘输入不进去。
+  - 会话预览：`发送者: 内容`（群聊）；系统/撤回行不算预览。
+- 图片/头像加载（`ImageLoader` + `StepPool`）：
+  - 三个池：`MEDIA_POOL(2 worker, parked≤4)`（HTTPS 媒体/群头像）、`AVATAR_POOL(2, parked≤2)`（HTTP 用户头像）、`RAW_POOL(1, parked≤2)`（`loadRaw`）。
+  - HTTPS body 每 4KB 一块读，慢则 park 回队尾；超过 parked 上限淘汰最老 parked 连接。连接/TLS/响应头仍阻塞，没有 body 总超时。
+  - 图片缓存 `cache`、原始字节 `rawCache`、`pending`、`failed` 都是静态 Hashtable；当前**没有 LRU/容量淘汰，失败项不会过期重试**（已知限制）。
+  - 群头像按 QQ CDN 约定 `https://p.qlogo.cn/gh/<群号>/<群号>/100`；用户头像 `http://q1.qlogo.cn/g?b=qq&nk=<QQ>&s=100`。
+- 语音录音（`net/VoiceRecorder`）：`Manager.createPlayer("capture://audio")` → `realize()` → `getControl("RecordControl")` → `setRecordStream(ByteArrayOutputStream)` → `startRecord()` → `Player.start()`；停止时 `stopRecord()` → `commit()` → `Player.close()`。回调经 `Display.callSerially` 回 UI；`voiceSeq` 丢弃退出后的迟到回调。发送走 `Session.sendRecord()` → `Segment.recordSegment("base64://...")` + WS。
+- **KEmulator 的 MMAPI 没有 `capture://audio`**（只有 `capture://image`/`video`）：KEmulator 只能走 UI/错误路径，真实录音只能在带 JSR-135 录音实现的真机上验证；`VoiceSelfTest` 用 `tools/stubs` 的模拟 Player 覆盖线程/生命周期。
+- KEmulator 交互注意：**不要点输入框**（会弹出原生 `TextBox`，要靠软键/F1 返回）；输入法不可用，中文只能粘贴；英文数字可直敲，回车发送。
+- 主题/尺寸：`UI` 提供颜色/字体/圆角/裁剪工具；新增界面尽量用现有 Widget，不要引入第三方 UI 库。
+
+## 9. 构建、测试和验收
+
+### 9.1 命令
+
+```bat
+check.bat    :: 语法检查 + 252 项离线断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP
+build.bat    :: stubs -> 编译 -> jar -> ClassFixer -> 校验 -> jad
+```
+
+- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 7 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言 252：
+  - Json 42、WsFrame 39、OneBot 70、Api 29、HttpApi 29、Conversation 7、Voice 8、TLS 28。
+- `build.bat` 七步：stubs → compile client → resources → ClassFixer/ClassCheck → jar + class fix → verify（无 `javax/microedition` + ClassCheck） → jad。
+- 成功标准：`check.bat` 退出 0；`build.bat` 退出 0；生成 `bin/J2QQ.jar` 和 `bin/J2QQ.jad`。
+- 手动复核：
+
+```bat
+jar tf bin\J2QQ.jar | findstr javax     :: 应无输出
+type bin\J2QQ.jad                       :: 应含 MIDlet-Permissions(socket/http/rms/RecordControl)
+```
+
+### 9.2 模拟器和真机
+
+- **KEmulator nnmod** 适合日常 UI/逻辑迭代；分辨率设 360×640，开触屏/指针；JDK 17+ 必带 `--add-opens`（见 §7）。
+- **J2ME Loader（Android）** 适合端到端连真实协议端（能部署到和协议端同一局域网）；设 360×640。
+- **真机**（如 Symbian/Nokia 700）需要补 `preverify` 和对 jar 自签名；没有真机时不要声称验证过录音/网络。
+- KEmulator 的 MMAPI 没有 `capture://audio`，输入法不可用，点击输入框会弹原生 TextBox。
+- 测试 token 不写进仓库；临时 manifest/jar 只在 `bin/`，测完删除。
+
+## 10. 已踩过的坑（不要再改回去）
+
+**构建/字节码**
+
+1. 直接让 javac 在 `src` 里解析桩库，会把 `javax.microedition.*` 编进输出目录；必须先编译 `bin/stubs` 并加 `-sourcepath src -implicit:none`。
+2. 匿名内部类在 javac 25 下带 `MethodParameters`，KEmulator 的 ASM 会抛 `visitParameter` → 远处的 `NoClassDefFoundError`；`ClassFixer` 已剥离。
+3. class 版本必须 ≤48；≤48 同时兼容 KEmulator 和 J2ME Loader。
+4. `.bat` 必须是 CRLF + 纯 ASCII。
+
+**WS / HTTP / 协议**
+
+5. `Api.readEnvelope` 必须消费开头的 `{`，否则后续响应全错位。
+6. `data` 只要存在 Sink 就交给它；`collect` 物化/列表 Sink 流式消费；响应解析完要把剩余 body drain 掉，否则 keep-alive 下一条响应错位。
+7. `message_sent` 和 `get_*_msg_history` 的条目都要被 `EventParser` 归一；只按 `post_type == "message"` 会静默吞掉电脑端消息。
+8. `message_sent` 私聊的 `user_id` 可能是“我”，对方在 `target_id`；群消息的会话键用 `group_id`。
+9. 自己的消息可能本地乐观气泡 + 服务器回显各一条，`ChatScreen` 按 message_id / 临时 id + 同文本 + 时间窗去重。
+10. 历史游标必须同时传真实的 `message_id` 和 `message_seq`；有的协议端只认其中一个（实测认 id、忽略 seq，拿 seq 当 id 会返回空）；seq 缺失时才用 id 解析兜底。
+11. WS 帧必须按长度读满，跨分片拼接；不要用 `available()` 猜帧边界。
+12. HTTP 的 403 也值得重试（Cloudflare 边缘 1034/挑战，换边缘可能过）；但 WS 发送不能自动重试。
+
+**TLS**
+
+13. TLS 1.2 的 PRF 对所有套件都是 P_SHA256；`sha256Suite` 只影响记录层 MAC 哈希。
+14. 不提供 DHE/RSA 密钥交换（SunJCE 的 premaster 格式有分歧）；只提供 ECDHE。
+15. TLS 1.2 会话恢复要求 Extended Master Secret；缺了 JDK 服务端会中止缩略握手。
+16. TLS 1.2 `session_ticket` 扩展体就是票据原文；TLS 1.3 `pre_shared_key` 的 binders 向量长度是 2 字节。
+17. 缩略握手的 Finished 顺序：服务端先 Finished、客户端后 Finished；客户端 Finished 覆盖服务端 Finished。
+18. 0-RTT 的 `EndOfEarlyData` 仍用 0-RTT 密钥加密，发完才切回握手密钥；`client_early_traffic_secret` 用完整 ClientHello（含 binder）的 transcript hash。
+19. KEmulator 的 Connector 没有 `ssl://`，系统 TLS 不可用；不要尝试切到平台 TLS。
+20. JDK 17+ 跑 KEmulator 要 `--add-opens`（至少 `java.net` / `java.io`）。
+
+**UI / 模型 / 存储**
+
+21. `Hashtable` 不存 null；JSON null 用 `Json.NULL` 哨兵。
+22. 看门狗线程会阻止测试 JVM 退出：自测 `main` 结尾显式 `System.exit()`。
+23. 焦点会跑：发送/表情/点击消息区后把焦点还给输入框；语音模式不要乱抢。
+24. 长按输入框不再触发语音；语音入口是麦克风按钮：短按语音模式、长按相册。
+25. `ImageLoader` 的失败项不会自动重试，缓存没有容量上限；改图片池时不要破坏 `pending/failed/cache` 语义。
+26. RMS 写会先清空再逐条加；并发写同一 store 会互相踩，`Rms.LOCK` 不能绕。
+27. `Conversation.toLine` 的 preview 没有转义，而是压成单行；不要把未清洗的换行写进记录。
+28. 会话正文不落盘；`unread` 只在本次运行准确；冷启动 `hasNew` 是近似，不是未读数。
+
+## 11. 修改流程和完成判据
+
+1. 先读本文件要求的相关章节；改模型/缓存读 §5，改 WS/HTTP 读 §6，改 TLS 读 §7，改 UI/语音/图片读 §8。
+2. 找到合适的层：动作 → `Api`（WS）或 `HttpApi`（HTTP）；事件字段 → `EventParser`；消息段 → `Segment`；实体/持久化 → `model/` + `Rms`；界面 → `ui/screens/*`。
+3. 新增动作必须补自测：
+   - WS → `ApiSelfTest`；
+   - HTTP → `HttpApiSelfTest`；
+   - 事件/消息模型 → `OneBotSelfTest` / `JsonSelfTest`；
+   - 会话缓存 → `ConversationSelfTest`；
+   - 语音 → `VoiceSelfTest`（stub Player）；
+   - TLS → `TlsSelfTest`。
+4. 更新相关文档：README（用户可见行为）、HANDOVER（决策/验收证据）、本文件（模型/约束/坑）。文档与代码不一致时以代码为准并改文档。
+5. 跑 `check.bat`；改构建/字节码时再跑 `build.bat`；检查 jar 无 `javax/microedition`、jad 权限四条。
+6. 提交前确认 `git status` 只有预期改动；不提交 `bin/`、`legacy/`、日志、证书、带 token 的 jar、真实账号信息；不改写历史。
+
+**判断“该不该做”的几条**：
+
+- 新功能如果依赖协议端扩展，先在 README/本文声明为前提，不做静默降级；如果确实可选，失败必须是空/明确提示，不能是假数据。
+- 不要为了“看起来完整”添加兜底分支；本仓库的原则是区分“不支持”与“出错”，不要糊成一种。
+- 没有自测的新纯逻辑类不要合；`-source 8` 不是 CLDC 兼容证明。
+- UI/语音/图片加载改完要在 KEmulator 里走真实页面（或真机）；离线测试只能覆盖逻辑，不覆盖画布和 MIDP 行为。
+
+## 12. 已知限制 / 待办
+
+- 真机还需要 `preverify` + jar 签名；目前只在 KEmulator/J2ME Loader 验证。
+- 图片发送进度/上限提示：现在超过 400KB 直接失败；`ImageLoader` 的 `cache` / `rawCache` / `failed` 没有容量/过期策略。
+- 语音只发送与占位显示，没有基于 JSR-135 的语音播放；录音只在真机上可验证（KEmulator 无 `capture://audio`）。
+- `@` 提及只显示 `@QQ号`，没有解析群成员昵称。
+- `get_recent_contact` 在部分协议端是占位实现；冷启动未读只能近似。
+- 无证书链校验；无客户端证书/ALPN/HTTP2；TLS 1.2/1.3 会话恢复与 0-RTT 只按现有自测范围验证。
+- 消息正文不持久化；没有本地消息搜索；未读只在本次运行准确。
+- `legacy/` 里是旧部署材料（含历史凭据），不能作为发布内容。
+
+## 13. 文档索引
+
+- [README.md](README.md)：安装、部署前提、构建、功能、限制、模拟器说明。
+- [HANDOVER.md](HANDOVER.md)：项目历史、决策依据、验收记录、详细 TLS/协议/缓存/历史/语音说明。
+- [docs/protocol-j2qq-legacy.md](docs/protocol-j2qq-legacy.md)：旧的私有行协议 v1 存档；**已废弃，仅作历史参考**。
+- 旧的 `docs/frp-tunnel.md`（旧网关端口 5934 时代的穿透说明）已移除；现在客户端直连协议端的 `ws://`/`wss://`，不再需要这条网关链路。
+- 如果新增文档：放在 `docs/`，并在 README 与本文的文档索引里各加一条链接。

@@ -913,7 +913,7 @@ public class ChatScreen extends Screen {
                 && py >= input.y && py < input.y + input.height;
     }
 
-    /** 长按输入框后进入/退出语音模式(输入框换成「按住 说话」条) */
+    /** 切换语音模式(输入框换成「按住 说话」条);由麦克风短按/键盘按钮触发 */
     private void setVoiceMode(boolean on) {
         if (voiceMode == on) {
             return;

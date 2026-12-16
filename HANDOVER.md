@@ -467,6 +467,8 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
   解码/原始缓存各约 2MB 上限；截断的 HTTP/HTTPS body 返回失败。
 - **测试**：新增 Json 大整数、OneBot 群历史自身消息/媒体段配对、Api 错 echo、
   Conversation 坏键等断言；`check.bat` 264 项全部通过。
+- **性能**：前插历史只对新增页做 `UI.wrap`，现有消息复用换行结果；会话缓存写盘
+  在 500ms 窗口内合并；头像缩放缓存最多 96 项。
 
 ## 9. 合规
 

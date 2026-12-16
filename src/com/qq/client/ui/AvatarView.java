@@ -1,6 +1,7 @@
 package com.qq.client.ui;
 
 import java.util.Hashtable;
+import java.util.Vector;
 
 import javax.microedition.lcdui.Graphics;
 import javax.microedition.lcdui.Image;
@@ -17,6 +18,8 @@ public final class AvatarView {
 
     private static final Hashtable attempted = new Hashtable();
     private static final Hashtable scaledCache = new Hashtable();
+    private static final Vector scaledOrder = new Vector();
+    private static final int MAX_SCALED_CACHE = 96;
 
     private AvatarView() {
     }
@@ -54,7 +57,15 @@ public final class AvatarView {
                 if (small == null) {
                     small = scaleSquare(img, d, round);
                     if (small != null) {
+                        if (!scaledCache.containsKey(key)) {
+                            scaledOrder.addElement(key);
+                        }
                         scaledCache.put(key, small);
+                        while (scaledOrder.size() > MAX_SCALED_CACHE) {
+                            String victim = (String) scaledOrder.elementAt(0);
+                            scaledOrder.removeElementAt(0);
+                            scaledCache.remove(victim);
+                        }
                     }
                 }
                 if (small != null) {

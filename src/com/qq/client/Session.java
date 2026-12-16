@@ -117,6 +117,11 @@ public class Session implements OneBotWs.Listener {
     private final Object saveLock = new Object();
     private Thread saveThread;
     private volatile int saveEpoch;
+    /** 会话预览/未读的写盘在 500ms 窗口内合并,避免每条消息都全量重写 RMS */
+    private static final long CHAT_SAVE_DELAY_MS = 500;
+    private long lastChatSaveAt = 0;
+    private volatile boolean chatSaveDirty;
+    private volatile boolean chatSaveScheduled;
 
     /** 协议端返回的 self_id(我的 QQ 号) */
     public long qq = 0;
@@ -1531,11 +1536,57 @@ public class Session implements OneBotWs.Listener {
     }
 
     private void saveChatsLater() {
-        enqueueSave(SAVE_CHATS, snapshotChatLines(), false);
+        long now = System.currentTimeMillis();
+        if (now - lastChatSaveAt >= CHAT_SAVE_DELAY_MS) {
+            lastChatSaveAt = now;
+            chatSaveDirty = false;
+            enqueueSave(SAVE_CHATS, snapshotChatLines(), false);
+            return;
+        }
+        chatSaveDirty = true;
+        scheduleChatSave();
+    }
+
+    private void scheduleChatSave() {
+        if (chatSaveScheduled) {
+            return;
+        }
+        chatSaveScheduled = true;
+        try {
+            new Thread(new Runnable() {
+                public void run() {
+                    try {
+                        Thread.sleep(CHAT_SAVE_DELAY_MS);
+                    } catch (InterruptedException ignored) {
+                    }
+                    try {
+                        display.callSerially(new Runnable() {
+                            public void run() {
+                                chatSaveScheduled = false;
+                                if (chatSaveDirty) {
+                                    chatSaveDirty = false;
+                                    lastChatSaveAt = System.currentTimeMillis();
+                                    enqueueSave(SAVE_CHATS, snapshotChatLines(), false);
+                                }
+                            }
+                        });
+                    } catch (Throwable ignored) {
+                        chatSaveScheduled = false;
+                    }
+                }
+            }).start();
+        } catch (Throwable t) {
+            chatSaveScheduled = false;
+            chatSaveDirty = false;
+            lastChatSaveAt = System.currentTimeMillis();
+            enqueueSave(SAVE_CHATS, snapshotChatLines(), false);
+        }
     }
 
     /** destroy/pause 前同步落一次,并等待队列里所有旧任务完成 */
     public void flushChatsNow() {
+        chatSaveDirty = false;
+        lastChatSaveAt = System.currentTimeMillis();
         enqueueSave(SAVE_CHATS, snapshotChatLines(), true);
     }
 
@@ -1563,6 +1614,7 @@ public class Session implements OneBotWs.Listener {
 
     private void clearAccountData() {
         saveEpoch++;
+        chatSaveDirty = false;
         enqueueSave(SAVE_CLEAR, null, true);
         friends.removeAllElements();
         groups.removeAllElements();

@@ -441,18 +441,37 @@ public class ChatScreen extends Screen {
         clampScroll();
     }
 
-    private void replaceMessages(Vector list) {
-        msgs.removeAllElements();
-        msgLines.removeAllElements();
-        totalH = 0;
-        for (int i = 0; i < list.size(); i++) {
-            Message m = (Message) list.elementAt(i);
+    /**
+     * 把已去重/排序的一页更早消息前插到列表头。只对新增页做 UI.wrap,
+     * 现有消息的换行结果直接复用,避免每翻一页都重排/重折所有消息。
+     */
+    private int prependWrapped(Vector batch) {
+        if (batch == null || batch.size() == 0) {
+            return 0;
+        }
+        Vector newMsgs = new Vector();
+        Vector newLines = new Vector();
+        int addH = 0;
+        for (int i = 0; i < batch.size(); i++) {
+            Message m = (Message) batch.elementAt(i);
             Vector wl = new Vector();
             UI.wrap(m.text, UI.F_MED, maxBubbleW(), wl);
-            msgs.addElement(m);
-            msgLines.addElement(wl);
-            totalH += msgHeight(m, wl) + 8;
+            newMsgs.addElement(m);
+            newLines.addElement(wl);
+            addH += msgHeight(m, wl) + 8;
         }
+        for (int i = 0; i < msgs.size(); i++) {
+            newMsgs.addElement(msgs.elementAt(i));
+            newLines.addElement(msgLines.elementAt(i));
+        }
+        msgs.removeAllElements();
+        msgLines.removeAllElements();
+        for (int i = 0; i < newMsgs.size(); i++) {
+            msgs.addElement(newMsgs.elementAt(i));
+            msgLines.addElement(newLines.elementAt(i));
+        }
+        totalH += addH;
+        return addH;
     }
 
     /**
@@ -470,17 +489,14 @@ public class ChatScreen extends Screen {
         Vector batch = new Vector();
         addUnique(batch, older);
         sortByTime(batch);
-        Vector merged = new Vector();
+        Vector fresh = new Vector();
         for (int i = 0; i < batch.size(); i++) {
             Message m = (Message) batch.elementAt(i);
             if (!containsMessage(msgs, m)) {
-                merged.addElement(m);
+                fresh.addElement(m);
             }
         }
-        for (int i = 0; i < msgs.size(); i++) {
-            merged.addElement(msgs.elementAt(i));
-        }
-        replaceMessages(merged);
+        prependWrapped(fresh);
         if (hadMessages) {
             // scrollPx 从底部起算:前插时保持旧值,旧首条才会停在原屏幕位置。
             scrollPx = oldScroll;
@@ -508,23 +524,19 @@ public class ChatScreen extends Screen {
         }
         int oldTotal = totalH;
         int oldScroll = scrollPx;
-        int before = msgs.size();
         // 只对"新拿到的更早一页"排序/去重;现有列表(含系统行)保持原顺序
         Vector batch = new Vector();
         addUnique(batch, older);
         sortByTime(batch);
-        Vector merged = new Vector();
+        Vector fresh = new Vector();
         for (int i = 0; i < batch.size(); i++) {
             Message m = (Message) batch.elementAt(i);
             if (!containsMessage(msgs, m)) {
-                merged.addElement(m);
+                fresh.addElement(m);
             }
         }
-        boolean progress = merged.size() > 0;
-        for (int i = 0; i < msgs.size(); i++) {
-            merged.addElement(msgs.elementAt(i));
-        }
-        replaceMessages(merged);
+        boolean progress = fresh.size() > 0;
+        prependWrapped(fresh);
         if (oldTotal > 0) {
             // 不把新增页高度加进 scrollPx:视口留在旧首条,不跳到新页顶部。
             scrollPx = oldScroll;

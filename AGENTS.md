@@ -240,7 +240,7 @@ j2qq/
 
 - 每个对象一条记录（不是整个列表一条），绕开某些机型 RMS 单条记录 64KB 的限制，也让一条坏记录只影响一条。
 - 写：`writeAll` 先 `clear`，第一条写 `#J2QQ-CACHE 1\t<条数>` 头，再逐条 `addRecord`；读：`readAll` 校验条数，不匹配（半份写入）就整份丢弃，旧版无头数据仍兼容读取。**没有 schema 版本/迁移**：`fromLine` 只按当前字段数解析，字段变化要自己兼容或清空重建。
-- 所有缓存保存由 `Session` 的单写线程按 FIFO 执行，调用线程先生成不可变行快照（`save*Later` 不再把可变对象交给线程）；`Rms.LOCK` 只做最终 I/O 串行化，不要绕过 `Rms`/`Session` 直接写。
+- 所有缓存保存由 `Session` 的单写线程按 FIFO 执行，调用线程先生成不可变行快照（`save*Later` 不再把可变对象交给线程）；会话缓存 500ms 窗口内合并一次写盘；`Rms.LOCK` 只做最终 I/O 串行化，不要绕过 `Rms`/`Session` 直接写。
 - `Settings` 独立使用 `j2qq_upstream`，格式为 `url\n token\n keepAlive`；**token 明文存 RMS**（J2ME 没有密钥库；这是已知限制）。
 - 会话正文不入 RMS；重启后进入聊天页再走历史接口回填。`Conversation` 只够消息页冷启动画一行。
 - 读缓存后 `Session.loadCached()` 把 friends/groups/self/chats/faces 填入内存集合；若协议端数据成功返回，会覆盖并重新保存。

@@ -195,6 +195,23 @@ OneBot 的端口同时提供 HTTP API 与 WS，客户端按动作性质拆分：
 
 ## 6. 测试环境与模拟器选型
 
+### 6.1 需要准备的环境
+
+本仓库不附带模拟器、协议端或真机，以下都是外部依赖：
+
+| 项 | 获取方式 | 用途 / 说明 |
+|---|---|---|
+| JDK 8+（推荐 17/21/25） | [Eclipse Temurin](https://adoptium.net/temurin/releases/) | 编译、`check.bat`、`build.bat`；`java -version` 和 `javac -version` 能运行即可。仓库不含 WTK，构建用 `tools/stubs` 桩库。 |
+| Git for Windows（可选） | [git-scm.com](https://git-scm.com/download/win) | 自带 `openssl`，供 `check.bat` 的 0-RTT 用例；没有 OpenSSL 时该组用例会 SKIP，其余自测仍会跑。 |
+| KEmulator nnmod | [GitHub](https://github.com/shinovon/kemulator) / [下载页](https://nnproject.cc/kem/) | 日常 UI/逻辑验证；下载 Windows x64 包，解压后得到 `KEmulator.jar`。 |
+| J2ME Loader | [GitHub releases](https://github.com/nikita36078/J2ME-Loader/releases) | Android 真机近似；安装 APK，把 `bin/J2QQ.jar` 拷到手机后用 J2ME Loader 打开。 |
+| OneBot 11 协议端 | [NapCat](https://github.com/NapNeko/NapCatQQ) / [Lagrange](https://github.com/LagrangeDev/Lagrange.Core) / [go-cqhttp](https://github.com/Mrs4s/go-cqhttp) | 端到端验证需要。按 §1 配成 array 上报、打开「上报自身消息」、ws/wss 可达，并让 HTTP 与 WS 同 host:port。 |
+| 真机（可选） | 二手 Nokia 700 / Symbian Belle 等 | 只有带 JSR-135 录音实现的真机才能验证语音；需要补 `preverify` 与 jar 自签名。 |
+
+> `check.bat` / `build.bat` 是 Windows 批处理；macOS/Linux 可按脚本里的 `javac` 命令手动执行，或参考 [AGENTS.md](AGENTS.md) 的构建步骤。
+
+### 6.2 模拟器 / 真机选型
+
 **结论先说：Nokia 700 没有官方模拟器。**
 
 Nokia 的官方 Java 模拟器停在了 Series 40 那一代
@@ -208,13 +225,13 @@ Nokia 700 是 Symbian Belle 真机，官方从未为它单独提供模拟器。
 | 用途 | 工具 | 说明 |
 |---|---|---|
 | **快速迭代（推荐日常用）** | [KEmulator nnmod](https://github.com/shinovon/kemulator)（[下载](https://nnproject.cc/kem/)） | 桌面运行，跨平台，启动快。把屏幕设成 360×640、开启触屏/指针，就能覆盖这个客户端的界面与逻辑 |
-| **真机近似 / 真正连上协议端** | [J2ME Loader](https://github.com/nikita36078/J2ME-Loader)（Android） | 可指定分辨率与设备档位（设 360×640）。它是 Android 应用，**可以和协议端在同一局域网**，所以只有它能实测「连上真实协议端、收发消息」这条判据 |
+| **真机近似 / 端到端验证** | [J2ME Loader](https://github.com/nikita36078/J2ME-Loader)（Android） | 可指定分辨率与设备档位（设 360×640）。Android 应用，适合在同一局域网直连协议端做端到端验收；KEmulator 也可在本机连协议端。 |
 | **最接近 Nokia 700** | 一台真的 Nokia 700 / Belle 手机 | 二手很便宜。但需要：补 `preverify`、对 jar 自签名，否则权限会反复弹框 |
 
 推荐组合：**KEmulator 做日常迭代 + J2ME Loader 做端到端验收**。
 真想上 Symbian 真机，再去补 preverify 与签名。
 
-### 在 KEmulator nnmod 里跑（实测可行）
+### 6.3 在 KEmulator nnmod 里跑（实测可行）
 
 1. 打开 KEmulator，把 jar 拖进去（或 `KEmulator.bat <jar>`）。
 2. 第一次会弹 **Application Settings**：`Device preset` 选 `360x640 (COMMON - full screen)`，
@@ -236,6 +253,21 @@ java --add-opens java.base/java.net=ALL-UNNAMED --add-opens java.base/java.io=AL
   英文数字可直接敲，回车发送。
 - **不要点输入框**：点它会弹出 MIDlet 的 `TextBox`，返回要靠软键（左下角「确定」或 F1）。
   我们的输入框支持键盘直通，聚焦后直接打字更省事。
+
+### 6.4 在 J2ME Loader 里跑（Android / 端到端）
+
+1. 从 [J2ME Loader releases](https://github.com/nikita36078/J2ME-Loader/releases) 安装 APK。
+2. 把 `bin/J2QQ.jar` 拷到手机（或通过文件管理器下载）。
+3. 打开 J2ME Loader → 添加应用 → 选择 `J2QQ.jar`；设备档位设 360×640。
+4. 在应用的连接页填协议端的 `ws://host:port/path` 与 token，或把 `J2QQ-OneBot` 写进 jar 的 manifest；确保手机能访问该地址。
+
+### 6.5 端到端验证清单
+
+1. `check.bat` 退出 0（有 OpenSSL 时包含 0-RTT 用例）。
+2. `build.bat` 退出 0，得到 `bin\J2QQ.jar` 与 `bin\J2QQ.jad`。
+3. `jar tf bin\J2QQ.jar | findstr javax` 无输出；`type bin\J2QQ.jad` 有四条 `MIDlet-Permissions`。
+4. KEmulator 或 J2ME Loader 打开 jar，连接页填协议端地址，确认握手成功、`get_login_info` 拿到账号、好友/群列表能加载。
+5. 用测试小号向另一账号发一条消息并从对端确认收到；群聊同样走一遍，再验证图片/语音/历史翻页。
 
 ---
 

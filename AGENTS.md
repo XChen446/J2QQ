@@ -359,11 +359,17 @@ jar tf bin\J2QQ.jar | findstr javax     :: 应无输出
 type bin\J2QQ.jad                       :: 应含 MIDlet-Permissions(socket/http/rms/RecordControl)
 ```
 
-### 9.2 模拟器和真机
+### 9.2 获取模拟器和验证环境
 
-- **KEmulator nnmod** 适合日常 UI/逻辑迭代；分辨率设 360×640，开触屏/指针；JDK 17+ 必带 `--add-opens`（见 §7）。
-- **J2ME Loader（Android）** 适合端到端连真实协议端（能部署到和协议端同一局域网）；设 360×640。
-- **真机**（如 Symbian/Nokia 700）需要补 `preverify` 和对 jar 自签名；没有真机时不要声称验证过录音/网络。
+本仓库不附带模拟器、协议端或真机，需要从外部获取：
+
+- **JDK**：8+ 可构建（推荐 JDK 17/21/25；本仓库在 JDK 25 验证）。下载：[Eclipse Temurin](https://adoptium.net/temurin/releases/)。
+- **OpenSSL（可选）**：`check.bat` 的 0-RTT 用例需要；Windows 可装 [Git for Windows](https://git-scm.com/download/win)（自带 `openssl`），没有时该组 SKIP，其余自测照跑。
+- **KEmulator nnmod**：日常 UI/逻辑迭代。下载 [GitHub](https://github.com/shinovon/kemulator) / [下载页](https://nnproject.cc/kem/) 的 Windows x64 包，解压后得到 `KEmulator.jar`；分辨率设 360×640，开触屏/指针；JDK 17+ 必带 `--add-opens`（见 §7）。
+- **J2ME Loader（Android）**：端到端连协议端。下载 [GitHub releases](https://github.com/nikita36078/J2ME-Loader/releases)，安装 APK，把 `bin/J2QQ.jar` 拷到手机；设 360×640。
+- **OneBot 11 协议端**：端到端验证需要 NapCat / Lagrange / go-cqhttp 等；按 §6 配成 array 上报、打开「上报自身消息」、ws/wss 可达，并让 HTTP 与 WS 同 host:port。
+- **真机**（如 Symbian/Nokia 700）：需要补 `preverify` 和对 jar 自签名；没有真机时不要声称验证过录音/网络。
+- `check.bat` / `build.bat` 是 Windows 批处理；macOS/Linux 按脚本里的 `javac` 命令手动执行。
 - KEmulator 的 MMAPI 没有 `capture://audio`，输入法不可用，点击输入框会弹原生 TextBox。
 - 测试 token 不写进仓库；临时 manifest/jar 只在 `bin/`，测完删除。
 

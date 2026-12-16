@@ -156,6 +156,9 @@ public final class EventParser {
             if ("image".equals(mt)) {
                 m.media = Message.MEDIA_IMAGE;
                 m.mediaUrl = Segment.mediaUrl(segs);
+            } else if ("record".equals(mt)) {
+                m.media = Message.MEDIA_VOICE;
+                m.mediaUrl = Segment.mediaUrl(segs);
             } else if (mt != null) {
                 m.media = Message.MEDIA_FILE;
                 m.mediaUrl = Segment.mediaUrl(segs);

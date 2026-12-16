@@ -21,7 +21,7 @@ J2ME 手机 ←OneBot 11 over WebSocket→ 协议端
 
 | # | 判据 | 状态 |
 |---|---|---|
-| 1 | `jar tf` 里没有 `javax/microedition`；jad 里有三条 `MIDlet-Permissions` | ✅ `build.bat` 第 6 步强制 + 已人工复核 |
+| 1 | `jar tf` 里没有 `javax/microedition`；jad 里有四条 `MIDlet-Permissions` | ✅ `build.bat` 第 6 步强制 + 已人工复核 |
 | 2 | 模拟器里连上真实协议端，`get_login_info` 拿到 user_id，能收能发私聊与群聊 | ✅ **已验**：KEmulator nnmod 2.22.1 + NapCat（见 §8） |
 | 3 | `src/` 下不存在对 `Protocol` / `NetThread` / `Session.login` 的引用 | ✅ grep 干净 |
 
@@ -43,7 +43,7 @@ J2ME 手机 ←OneBot 11 over WebSocket→ 协议端
 ### 2.2 构建
 
 ```bat
-check.bat    :: 语法检查 + 173 项离线断言
+check.bat    :: 语法检查 + 252 项离线断言
 build.bat    :: stubs -> 编译 -> jar -> 类文件后处理 -> 校验 -> jad
 ```
 
@@ -63,11 +63,12 @@ javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options \
 
 ### 2.3 权限
 
-`tools/make-jad.ps1` 生成，三条必须都在：
+`tools/make-jad.ps1` 生成，四条必须都在（前三条是最初的验收项，第四条是语音）：
 
 ```
 MIDlet-Permissions: javax.microedition.io.Connector.socket,\
- javax.microedition.io.Connector.http, javax.microedition.rms
+ javax.microedition.io.Connector.http, javax.microedition.rms,\
+ javax.microedition.media.control.RecordControl
 ```
 
 ### 2.4 jar 里不能出现 `javax/microedition`
@@ -253,7 +254,7 @@ j2qq/
 ## 8. 怎么验证
 
 ```bat
-check.bat     :: 语法 + 238 项断言（0-RTT 用例需要本机 openssl,没有则 SKIP）,应当几秒内退出 0
+check.bat     :: 语法 + 252 项断言（0-RTT 用例需要本机 openssl,没有则 SKIP）,应当几秒内退出 0
 build.bat     :: 产物 bin\J2QQ.jar + bin\J2QQ.jad（已含 ClassFixer）
 ```
 
@@ -261,7 +262,7 @@ build.bat     :: 产物 bin\J2QQ.jar + bin\J2QQ.jad（已含 ClassFixer）
 
 ```bat
 jar tf bin\J2QQ.jar | findstr javax      :: 应无输出
-type bin\J2QQ.jad                          :: 应有 MIDlet-Permissions 三行
+type bin\J2QQ.jad                          :: 应含 MIDlet-Permissions(socket/http/rms/RecordControl)
 ```
 
 ### KEmulator nnmod 端到端（实测路径）
@@ -424,8 +425,27 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - 连接/TLS 握手/响应头仍在 `open` 里阻塞（交给网络层，不做超时）；park 只在 `step()` 返回后
   发生，没数据时 worker 仍会被卡；不扫描 EOF，resume 时 read 返回 -1 才知道结束。
   没有 watchdog、没有 body 总超时（尽力而为）。
-- 验证：`check.bat` 238 项不变（图片加载需要真机/KEmulator 网络路径，未做离线单测）；
+- 验证：`check.bat` 252 项（新增 VoiceSelfTest 8 项用 JDK stub 模拟）；
+  图片加载需要真机/KEmulator 网络路径，未做离线单测；
   build 后需在 KEmulator 里实测媒体/头像加载与慢请求是否继续推进。
+
+## 8.7 语音发送(JSR-135)
+
+- 交互：**长按输入框**（松开时判 >500ms）切到语音模式：输入框换成「按住 说话」条，
+  `收藏` 按钮变 `键盘`（点它或返回键退出）。按住语音条开始录音，松手发送；
+  上滑超过 40px 变「松开 取消」；最长 60 秒（到点自动当发送处理）；上限 512KB。
+- JSR-135 流程（`net/VoiceRecorder`）：`Manager.createPlayer("capture://audio")` → `realize()` →
+  `getControl("RecordControl")` → `setRecordStream(ByteArrayOutputStream)` → `startRecord()` →
+  `Player.start()`；停止时 `stopRecord()` → `commit()` → `Player.close()`。
+  录音线程回调经 `Display.callSerially` 回 UI 线程；`voiceSeq` 丢弃退出后的迟到回调。
+- 发送：`Session.sendRecord` → `Segment.recordSegment("base64://...")` 走 WS；
+  SnowLuma 的 record 解析（`pickMediaSource` / `isInlineMediaSource`）认 `base64://`，
+  并由自带 ffmpeg addon 转 SILK 后上传。
+- 权限：jad 追加 `javax.microedition.media.control.RecordControl`。
+- 边界：KEmulator 的 MMAPI 只有 `capture://image` / `capture://video`，没有 `capture://audio`，
+  所以 KEmulator 里只能走 UI/错误路径，录音只能在带 JSR-135 实现（如 Nokia 700 的
+  Java Runtime 2.3/2.5 声明支持 JSR 135）的真机上验；`VoiceSelfTest` 用 `tools/stubs` 的
+  模拟 Player 只覆盖线程/生命周期。
 
 ---
 

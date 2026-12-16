@@ -84,6 +84,8 @@ public class Session implements OneBotWs.Listener {
 
     /** 单张图片上限。base64 会膨胀 4/3,CLDC 的堆经不起更大的了。 */
     private static final int MAX_IMAGE_BYTES = 400 * 1024;
+    /** 单条语音上限(与 VoiceRecorder 的录制上限一致)。 */
+    private static final int MAX_VOICE_BYTES = 512 * 1024;
 
     private final QQMidlet midlet;
     private final Display display;
@@ -713,6 +715,27 @@ public class Session implements OneBotWs.Listener {
         }
         String b64 = Base64.encode(data);
         sendVia(a, key, Segment.imageSegment("base64://" + b64), "");
+        return true;
+    }
+
+    /**
+     * 发一条语音(OneBot record 段)。和图片一样用 base64://,
+     * 协议端负责把录到的格式转成 QQ 要的 SILK。
+     */
+    public boolean sendRecord(String key, byte[] data) {
+        if (data == null || data.length == 0) {
+            return false;
+        }
+        if (data.length > MAX_VOICE_BYTES) {
+            return false;
+        }
+        Api a = api;
+        if (a == null) {
+            postEvent(EVT_SEND_FAIL, new String[] { "", "未连接" });
+            return false;
+        }
+        String b64 = Base64.encode(data);
+        sendVia(a, key, Segment.recordSegment("base64://" + b64), "");
         return true;
     }
 

@@ -21,6 +21,8 @@ public class Message {
     public static final int MEDIA_TEXT = 0;
     public static final int MEDIA_IMAGE = 1;
     public static final int MEDIA_FILE = 2;
+    /** 语音(OneBot record 段) */
+    public static final int MEDIA_VOICE = 3;
 
     /** 显示文本(图片消息是"[图片]"这类占位文案) */
     public String text;

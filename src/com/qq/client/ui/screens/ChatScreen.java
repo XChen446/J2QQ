@@ -13,6 +13,7 @@ import com.qq.client.model.Friend;
 import com.qq.client.model.Message;
 import com.qq.client.net.FileUtil;
 import com.qq.client.net.ImageLoader;
+import com.qq.client.net.VoiceRecorder;
 import com.qq.client.ui.AvatarView;
 import com.qq.client.ui.Button;
 import com.qq.client.ui.Field;
@@ -73,6 +74,28 @@ public class ChatScreen extends Screen {
     private static final long OLDER_SETTLE_MS = 250;
     private long lastScrollMs;
     private long olderToken;
+
+    /** 全屏看图(非空即处于看图模式):黑底、按屏幕等比缩放、单击退出 */
+    private Image viewerImg;
+    private int viewerSeq;
+
+    /** 语音模式:输入框换成「按住 说话」条 */
+    private boolean voiceMode;
+    /** 从语音条按下的这一手还没松(用来吞掉相应的 move/release) */
+    private boolean voiceGesture;
+    private boolean voiceCancel;
+    private boolean voiceStarted;
+    private int voiceSeconds;
+    private int voicePressY;
+    private VoiceRecorder voiceRecorder;
+    private int voiceSeq;
+
+    /** 长按输入框进入语音模式:按下时记时间,松开时够 500ms 才算 */
+    private boolean inputPressed;
+    private int inputPressX;
+    private int inputPressY;
+    private long inputPressMs;
+    private static final long LONG_PRESS_MS = 500;
 
     public ChatScreen(String friend) {
         this.friend = friend;
@@ -139,6 +162,10 @@ public class ChatScreen extends Screen {
         btnSend.x = w - 54; btnSend.y = inputY + 3; btnSend.width = 50; btnSend.height = 34;
         btnEmoji.action = new Runnable() {
             public void run() {
+                if (voiceMode) {
+                    setVoiceMode(false);
+                    return;
+                }
                 emojiOpen = !emojiOpen;
                 if (emojiOpen && !session.favoritesLoaded) {
                     session.requestFavoriteFaces();
@@ -267,6 +294,10 @@ public class ChatScreen extends Screen {
             session.requestHistory(friend, HISTORY_FIRST);
         }
         repaint();
+    }
+
+    public void onHide() {
+        cancelVoice(); // 离开聊天页时把还没说完的录音丢掉
     }
 
     // ---------------- 消息追加 ----------------
@@ -686,6 +717,13 @@ public class ChatScreen extends Screen {
     // ---------------- 绘制 ----------------
 
     public void paint(Graphics g) {
+        if (viewerImg != null) {
+            g.setColor(0x000000);
+            g.fillRect(0, 0, w, h);
+            g.drawImage(viewerImg, (w - viewerImg.getWidth()) / 2,
+                    (h - viewerImg.getHeight()) / 2, Graphics.TOP | Graphics.LEFT);
+            return;
+        }
         UI.drawHeader(g, w, session.displayName(friend), ui.canGoBack(), subText());
         paintMessages(g);
         g.setColor(UI.C_LINE);
@@ -693,15 +731,22 @@ public class ChatScreen extends Screen {
         g.setColor(UI.C_CARD);
         g.fillRect(0, inputY + 1, w, h - inputY - 1);
         btnEmoji.paint(g);
-        btnAttach.paint(g);
-        input.paint(g);
-        btnSend.paint(g);
-        if (emojiOpen) {
-            paintFavorites(g);
+        if (voiceMode) {
+            paintVoiceBar(g);
+        } else {
+            btnAttach.paint(g);
+            input.paint(g);
+            btnSend.paint(g);
+            if (emojiOpen) {
+                paintFavorites(g);
+            }
         }
     }
 
     private String subText() {
+        if (voiceMode) {
+            return "语音";
+        }
         if (session.isGroup(friend)) {
             return "群聊";
         }
@@ -808,7 +853,7 @@ public class ChatScreen extends Screen {
                 g.drawString(t, bx + bw / 2, top + bh / 2 - UI.F_SMALL.getHeight() / 2,
                         Graphics.TOP | Graphics.HCENTER);
             }
-        } else if (m.media == Message.MEDIA_FILE) {
+        } else if (m.media == Message.MEDIA_FILE || m.media == Message.MEDIA_VOICE) {
             g.setFont(UI.F_SMALL);
             g.setColor(UI.C_TEXT);
             g.drawString(UI.cut(m.text, 18), bx + bw / 2,
@@ -846,6 +891,185 @@ public class ChatScreen extends Screen {
         g.setFont(UI.F_SMALL_B);
         g.drawString("示例图片", x + iw / 2, y + ih / 2 - UI.F_SMALL_B.getHeight() / 2,
                 Graphics.TOP | Graphics.HCENTER);
+    }
+
+    // ---------------- 语音 ----------------
+
+    private boolean voiceBarHit(int px, int py) {
+        return px >= input.x && px < w - 6
+                && py >= input.y && py < input.y + input.height;
+    }
+
+    /** 长按输入框后进入/退出语音模式(输入框换成「按住 说话」条) */
+    private void setVoiceMode(boolean on) {
+        if (voiceMode == on) {
+            return;
+        }
+        voiceMode = on;
+        emojiOpen = false;
+        if (on) {
+            input.visible = false;
+            btnAttach.visible = false;
+            btnSend.visible = false;
+            btnEmoji.label = "键盘";
+            setFocus(btnEmoji);
+        } else {
+            cancelVoice();
+            input.visible = true;
+            btnAttach.visible = true;
+            btnSend.visible = true;
+            btnEmoji.label = "收藏";
+            setFocus(input);
+        }
+        repaint();
+    }
+
+    private void cancelVoice() {
+        if (voiceRecorder != null) {
+            voiceRecorder.stop(true);
+        }
+        voiceSeq++;
+        voiceRecorder = null;
+        voiceGesture = false;
+        voiceCancel = false;
+        voiceStarted = false;
+        voiceSeconds = 0;
+    }
+
+    /** 语音条:按住录音、松开发送、上滑取消 */
+    private void paintVoiceBar(Graphics g) {
+        int x = input.x;
+        int y = inputY + 3;
+        int bw = w - x - 6;
+        int bh = 34;
+        boolean active = voiceGesture && voiceRecorder != null;
+        String text;
+        if (active) {
+            if (voiceCancel) {
+                g.setColor(UI.C_RED);
+                text = "松开 取消";
+            } else {
+                g.setColor(UI.C_ACCENT_D);
+                text = voiceStarted ? ("松开发送 " + voiceSeconds + "s") : "正在启动录音…";
+            }
+            g.fillRoundRect(x, y, bw, bh, 8, 8);
+            g.setColor(0xFFFFFF);
+        } else {
+            g.setColor(UI.C_CARD);
+            g.fillRoundRect(x, y, bw, bh, 8, 8);
+            g.setColor(UI.C_ACCENT);
+            g.drawRoundRect(x, y, bw - 1, bh - 1, 8, 8);
+            text = "按住 说话";
+        }
+        g.setFont(UI.F_MED);
+        g.drawString(text, x + bw / 2, y + (bh - UI.F_MED.getHeight()) / 2,
+                Graphics.TOP | Graphics.HCENTER);
+    }
+
+    /** 按住语音条:起录音线程。松手在 pointerReleased 里 stop。 */
+    private void startVoiceRecording(int py) {
+        if (voiceRecorder != null) {
+            return;
+        }
+        voiceGesture = true;
+        voiceCancel = false;
+        voiceStarted = false;
+        voiceSeconds = 0;
+        voicePressY = py;
+        msgDragging = false;
+        tapCandidate = null;
+        tapAny = null;
+        final int seq = ++voiceSeq;
+        voiceRecorder = new VoiceRecorder(new VoiceRecorder.Listener() {
+            public void onStarted() {
+                postVoiceUi(seq, new Runnable() {
+                    public void run() {
+                        voiceStarted = true;
+                        repaint();
+                    }
+                });
+            }
+
+            public void onTick(final int seconds) {
+                postVoiceUi(seq, new Runnable() {
+                    public void run() {
+                        voiceSeconds = seconds;
+                        repaint();
+                    }
+                });
+            }
+
+            public void onDone(final byte[] data, final String contentType) {
+                postVoiceUi(seq, new Runnable() {
+                    public void run() {
+                        onVoiceDone(data);
+                    }
+                });
+            }
+
+            public void onCancelled() {
+                postVoiceUi(seq, new Runnable() {
+                    public void run() {
+                        resetVoiceAfterCallback();
+                    }
+                });
+            }
+
+            public void onFailed(final String message) {
+                postVoiceUi(seq, new Runnable() {
+                    public void run() {
+                        resetVoiceAfterCallback();
+                        ui.alert("录音失败:\n" + message);
+                    }
+                });
+            }
+        });
+        voiceRecorder.start();
+        repaint();
+    }
+
+    private void postVoiceUi(final int seq, final Runnable r) {
+        try {
+            ui.getMidlet().getDisplay().callSerially(new Runnable() {
+                public void run() {
+                    if (seq != voiceSeq) {
+                        return;
+                    }
+                    r.run();
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void resetVoiceAfterCallback() {
+        voiceRecorder = null;
+        voiceStarted = false;
+        voiceSeconds = 0;
+        voiceCancel = false;
+        repaint();
+    }
+
+    private void onVoiceDone(byte[] data) {
+        if (voiceRecorder == null) {
+            return; // 已经被退出/取消
+        }
+        voiceRecorder = null;
+        voiceStarted = false;
+        voiceSeconds = 0;
+        if (data == null || data.length == 0) {
+            ui.alert("录音为空");
+            return;
+        }
+        if (!session.sendRecord(friend, data)) {
+            ui.alert("语音过大或发送失败");
+            return;
+        }
+        Message m = new Message("[语音]", true);
+        m.time = System.currentTimeMillis() / 1000;
+        m.media = Message.MEDIA_VOICE;
+        addMessage(m);
+        session.touchConversation(friend);
     }
 
     private void paintFavorites(Graphics g) {
@@ -937,6 +1161,101 @@ public class ChatScreen extends Screen {
             th = 1;
         }
         return scaleNearest(src, tw, th);
+    }
+
+    // ---------------- 全屏看图 ----------------
+
+    /** 当前是否为全屏看图 */
+    public boolean isViewing() {
+        return viewerImg != null;
+    }
+
+    /**
+     * 单击图片进入全屏:黑底、按屏幕等比缩放,再次单击退出。
+     *
+     * 缩略图只有 150px 宽,直接放大只会看到马赛克,所以优先用已经下过的原图字节解码。
+     * 原图没下过就先显示缩略图,再去取原图,取到后原地替换。
+     */
+    private void openViewer(final Message m) {
+        Image src = (Image) m.img;
+        if (src == null) {
+            return;
+        }
+        byte[] raw = ImageLoader.cachedRaw(m.mediaUrl);
+        Image full = null;
+        if (raw != null) {
+            try {
+                full = Image.createImage(raw, 0, raw.length);
+            } catch (Throwable ignored) {
+            }
+        }
+        viewerSeq++;
+        viewerImg = fitScreen(full != null ? full : src);
+        repaint();
+        String url = m.mediaUrl;
+        if (full != null || raw != null || url == null || url.length() == 0
+                || url.startsWith("local") || url.startsWith("demo")) {
+            return;
+        }
+        final int token = viewerSeq;
+        ImageLoader.loadRaw(m.mediaUrl, new ImageLoader.RawListener() {
+            public void bytesLoaded(String u, final byte[] data) {
+                if (data == null || data.length == 0) {
+                    return;
+                }
+                try {
+                    ui.getMidlet().getDisplay().callSerially(new Runnable() {
+                        public void run() {
+                            if (token != viewerSeq || viewerImg == null) {
+                                return; // 已经退出看图 / 换了另一张
+                            }
+                            Image big = null;
+                            try {
+                                big = Image.createImage(data, 0, data.length);
+                            } catch (Throwable ignored) {
+                            }
+                            if (big != null) {
+                                viewerImg = fitScreen(big);
+                                repaint();
+                            }
+                        }
+                    });
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
+    private void closeViewer() {
+        viewerImg = null;
+        viewerSeq++;
+        repaint();
+    }
+
+    /** 等比缩放到屏幕内,绝不放大(放大只会糊) */
+    private Image fitScreen(Image src) {
+        int iw = src.getWidth();
+        int ih = src.getHeight();
+        if (iw <= 0 || ih <= 0) {
+            return src;
+        }
+        if (w <= 0 || h <= 0) {
+            return src;
+        }
+        if (iw <= w && ih <= h) {
+            return src;
+        }
+        int tw = iw;
+        int th = ih;
+        if (tw > w) {
+            th = th * w / tw;
+            tw = w;
+        }
+        if (th > h) {
+            tw = tw * h / th;
+            th = h;
+        }
+        return scaleNearest(src, Math.max(1, tw), Math.max(1, th));
     }
 
     // ---------------- 触屏与菜单 ----------------
@@ -1062,7 +1381,31 @@ public class ChatScreen extends Screen {
         clampScroll();
     }
 
+    public void keyPressed(int keyCode) {
+        if (viewerImg != null) {
+            closeViewer(); // 看图时任意键退出;软键也不再弹栈(否则退得太深)
+            return;
+        }
+        super.keyPressed(keyCode);
+    }
+
+    /** 语音模式下返回键先回键盘模式,不直接退出聊天页 */
+    public boolean onBack() {
+        if (viewerImg != null) {
+            closeViewer();
+            return true;
+        }
+        if (voiceMode) {
+            setVoiceMode(false);
+            return true;
+        }
+        return false;
+    }
+
     public void pointerPressed(int px, int py) {
+        if (viewerImg != null) {
+            return; // 松手时退出,见 pointerReleased
+        }
         if (hasPopup()) {
             super.pointerPressed(px, py);
             return;
@@ -1091,9 +1434,30 @@ public class ChatScreen extends Screen {
             repaint();
             return;
         }
-        if (py >= msgAreaY && py < inputY) {
-            // 点消息区时把焦点回给输入框,这样点完能直接继续打字
+        if (voiceMode) {
+            if (btnEmoji.pointerHit(px, py)) {
+                super.pointerPressed(px, py);
+                return;
+            }
+            if (voiceBarHit(px, py)) {
+                startVoiceRecording(py);
+                return;
+            }
+        } else if (input.pointerHit(px, py)) {
+            // 长按输入框切语音:按下先别弹系统输入框,松手时才决定
+            inputPressed = true;
+            inputPressX = px;
+            inputPressY = py;
+            inputPressMs = System.currentTimeMillis();
             setFocus(input);
+            repaint();
+            return;
+        }
+        if (py >= msgAreaY && py < inputY) {
+            // 点消息区时把焦点回给输入框,这样点完能直接继续打字(语音模式下不要动按钮焦点)
+            if (!voiceMode) {
+                setFocus(input);
+            }
             msgDragging = true;
             msgLastY = py;
             pressStartY = py;
@@ -1107,6 +1471,17 @@ public class ChatScreen extends Screen {
     }
 
     public void pointerDragged(int px, int py) {
+        if (viewerImg != null) {
+            return;
+        }
+        if (voiceGesture) {
+            voiceCancel = voicePressY - py > 40;
+            repaint();
+            return;
+        }
+        if (inputPressed) {
+            return;
+        }
         if (hasPopup()) {
             super.pointerDragged(px, py);
             return;
@@ -1123,13 +1498,35 @@ public class ChatScreen extends Screen {
     }
 
     public void pointerReleased(int px, int py) {
+        if (viewerImg != null) {
+            closeViewer();
+            return;
+        }
+        if (voiceGesture) {
+            voiceGesture = false;
+            if (voiceRecorder != null) {
+                voiceRecorder.stop(voiceCancel);
+            }
+            return;
+        }
+        if (inputPressed) {
+            inputPressed = false;
+            boolean same = Math.abs(py - inputPressY) < 6
+                    && Math.abs(px - inputPressX) < 6;
+            if (same && System.currentTimeMillis() - inputPressMs >= LONG_PRESS_MS) {
+                setVoiceMode(true);
+            } else if (same) {
+                super.pointerPressed(px, py); // 原路:点输入框弹系统输入框
+            }
+            return;
+        }
         if (hasPopup()) {
             super.pointerReleased(px, py);
             return;
         }
         if (msgDragging) {
             msgDragging = false;
-            boolean longPress = System.currentTimeMillis() - pressMs > 500;
+            boolean longPress = System.currentTimeMillis() - pressMs > LONG_PRESS_MS;
             if (Math.abs(py - pressStartY) < 6) {
                 if (longPress && tapAny != null && tapAny.state == Message.ST_NORMAL
                         && ((tapAny.media == Message.MEDIA_IMAGE && tapAny.imgState == 2)
@@ -1150,6 +1547,15 @@ public class ChatScreen extends Screen {
                         tapAny = null;
                         return;
                     }
+                }
+                // 图片点一下就全屏看图:不进"撤回"菜单
+                if (tapAny != null && tapAny.media == Message.MEDIA_IMAGE
+                        && tapAny.imgState == 2 && tapAny.img != null) {
+                    Message img = tapAny;
+                    tapAny = null;
+                    tapCandidate = null;
+                    openViewer(img);
+                    return;
                 }
                 if (tapCandidate != null) {
                     selMsg = tapCandidate;

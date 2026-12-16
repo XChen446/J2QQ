@@ -44,6 +44,11 @@ public class ImageLoader {
     private ImageLoader() {
     }
 
+    /** 已下载的原始字节(全屏看图解码原图用);没下过返回 null */
+    public static byte[] cachedRaw(String url) {
+        return url == null ? null : (byte[]) rawCache.get(url);
+    }
+
     public static Image cached(String url) {
         return url == null ? null : (Image) cache.get(url);
     }
@@ -119,7 +124,7 @@ public class ImageLoader {
         return "https://p.qlogo.cn/gh/" + groupId + "/" + groupId + "/100";
     }
 
-    /** 下载原始字节(保存图片/视频到手机时用) */
+    /** 下载原始字节(保存图片/视频到手机、全屏看图时用) */
     public static void loadRaw(final String url, final RawListener cb) {
         if (url == null || url.length() == 0) {
             return;

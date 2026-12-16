@@ -66,5 +66,7 @@ Session 有 WS 线程、HttpApi 工作线程、UI 线程；跨线程只走 `post
 - `check.bat` 是唯一门禁；产物只通过 `build.bat` 生成，不要手改 jar。
 - 测试用的 token / QQ 号 / 昵称 / 隧道 hostname / 截图不入库；
   带 token 的临时 jar 只放 `bin\`（已 gitignore），测完删除。
+- KEmulator 的 MMAPI 没有 `capture://audio`（只有 capture://image / video），
+  语音录音只能在带 JSR-135 录音实现的真机上验；`VoiceSelfTest` 用 `tools/stubs` 的模拟 Player。
 - jar 旁边的同名 `.jad` 会覆盖 manifest 的 `J2QQ-OneBot` / `J2QQ-Token`，测试时别放。
 

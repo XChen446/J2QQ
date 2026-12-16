@@ -46,14 +46,14 @@
 需要 JDK（8 以上均可，本仓库在 JDK 25 上验证）。
 
 ```bat
-check.bat     :: 语法检查 + 全部离线自测（238 项断言；0-RTT 用例需要本机 openssl，没有则 SKIP）
+check.bat     :: 语法检查 + 全部离线自测（252 项断言；0-RTT 用例需要本机 openssl，没有则 SKIP）
 build.bat     :: 编译 + 打包 + 校验 + 生成 jad
 ```
 
 产物：
 
 - `bin\J2QQ.jar`  —— 可直接安装
-- `bin\J2QQ.jad`  —— 含 `MIDlet-Permissions`（socket / http / rms）
+- `bin\J2QQ.jad`  —— 含 `MIDlet-Permissions`（socket / http / rms / RecordControl）
 
 **为什么是这套构建**：本机没有 WTK，JDK 25 也已移除 `-bootclasspath`。
 所以路线是 `javac -source 8 -target 8` + `tools/stubs` 里的 MIDP 桩库。
@@ -156,14 +156,19 @@ OneBot 的端口同时提供 HTTP API 与 WS，客户端按动作性质拆分：
 
 ## 4. 现在能做什么
 
-- 私聊 / 群聊收发（文本、图片、账号收藏表情）
+- 私聊 / 群聊收发（文本、图片、账号收藏表情、语音）
+- 语音：长按输入框（>500ms）切到「按住 说话」；按住录音，松手发送，上滑取消，最长 60 秒。
+  走 JSR-135 的 `capture://audio` + `RecordControl`，录到的字节以 `record` 段 + `base64://` 发送
+  （协议端转 SILK）。KEmulator 的 MMAPI 没有 `capture://audio`，只有带 JSR-135 录音实现的真机能用
 - 会话列表（未读数、最后一条预览、时间；群聊预览带发送者前缀「昵称: 内容」，
   重启后从 RMS 恢复，冷启动用
   `get_recent_contact` 对照 lastSeen 标“有新消息”红点；SnowLuma 的该接口是占位实现，
   恒返回空数组，此时只能靠 RMS 里已有的会话）
 - 好友列表（含 `get_friends_with_category` 分组，探测不到就降级）
 - 群列表（`get_group_list`，独立的「群」标签页）
-- 消息撤回（自己发的长按撤回；别人撤回显示灰字）
+- 聊天图片点一下全屏看原图（黑底等比缩放，原图没下过会先取原图），再点一下退出；
+  长按图片弹出「保存图片到手机」
+- 消息撤回（点自己发的消息弹出撤回菜单；别人撤回显示灰字）
 - 群系统通知与戳一戳（入群/退群/禁言/管理员/戳一戳）
 - 进聊天页回填最近 20 条；到顶部继续向上分页（`message_id` + `message_seq` 双游标，
   松手后 250ms 无新滚动才请求，一次手势一页；翻页 50 条，`loadingOlder` 防重入）
@@ -180,7 +185,8 @@ OneBot 的端口同时提供 HTTP API 与 WS，客户端按动作性质拆分：
 | 好友在线状态 | `get_friend_list` 只返回 `user_id/nickname/remark`，没有状态字段 |
 | 内置登录（账号密码 / 扫码） | QQ 登录发生在协议端；客户端只连 OneBot |
 | 主动 logout | OneBot 11 没有这个动作，断开连接就是全部 |
-| 超过 400KB 的图片 | base64 会膨胀 4/3，CLDC 的堆经不起更大 |
+| 超过 400KB 的图片 / 512KB 的语音 | base64 会膨胀 4/3，CLDC 的堆经不起更大 |
+| KEmulator 里录音 | 它的 MMAPI 只实现了 capture://image / video，没有 capture://audio；录音要靠真机的 JSR-135 实现 |
 | 本地聊天记录持久化 | 只缓存会话预览/未读/时间，不缓存消息正文；重启后靠历史接口回填 |
 | 精确未读（冷启动） | OneBot 11 没有未读接口，切后台/重启期间的消息只能靠 `get_recent_contact` 近似成“有新消息”，不冒充准确数字 |
 

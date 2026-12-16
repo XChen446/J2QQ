@@ -91,6 +91,20 @@ public class OneBotSelfTest {
 
         String s3 = "[{\"type\":\"text\",\"data\":{\"text\":\"纯文本\"}}]";
         check("纯文本没有媒体", Segment.mediaType(Json.vec(Json.parse(s3))) == null);
+
+        String s4 = "[{\"type\":\"record\",\"data\":{\"file\":\"v.amr\","
+                + "\"url\":\"http://x/v.amr\"}}]";
+        Vector segs4 = Json.vec(Json.parse(s4));
+        check("语音渲染为 [语音]", "[语音]".equals(Segment.toText(segs4)));
+        check("媒体类型 = record", "record".equals(Segment.mediaType(segs4)));
+        check("语音 URL 取 url 字段", "http://x/v.amr".equals(Segment.mediaUrl(segs4)));
+
+        String ev = "{\"post_type\":\"message\",\"message_type\":\"private\","
+                + "\"time\":1735000000,\"self_id\":10001,\"message_id\":77,\"user_id\":20002,"
+                + "\"sender\":{\"user_id\":20002,\"nickname\":\"Tom\"},\"message\":[{\"type\":\"record\","
+                + "\"data\":{\"file\":\"v.amr\",\"url\":\"http://x/v.amr\"}}]}";
+        EventParser.Parsed p = EventParser.parse(parse(ev), 10001L);
+        check("record 事件 media = MEDIA_VOICE", p.message.media == Message.MEDIA_VOICE);
     }
 
     // ---- 3. 发送用的消息段 ----
@@ -108,6 +122,13 @@ public class OneBotSelfTest {
                 "image".equals(Json.str(Json.map(img.elementAt(0)), "type")));
         check("图片段 file 保留 base64 前缀",
                 "base64://AAAA".equals(Json.str(Json.map(Json.map(img.elementAt(0)), "data"),
+                        "file")));
+
+        Vector rec = Segment.recordSegment("base64://AAAA");
+        check("语音段 type = record",
+                "record".equals(Json.str(Json.map(rec.elementAt(0)), "type")));
+        check("语音段 file 保留 base64 前缀",
+                "base64://AAAA".equals(Json.str(Json.map(Json.map(rec.elementAt(0)), "data"),
                         "file")));
     }
 

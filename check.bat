@@ -7,6 +7,7 @@ rem  -source 8 only guarantees SYNTAX, not that the API exists on CLDC
 rem  (javac links against the JDK's rt, not CLDC). So every new class has to
 rem  run its self test on a plain JDK. Covered here: Json / Base64 / WsFrame /
 rem  Segment / EventParser / model -- all pure java.lang + java.util.
+rem  VoiceSelfTest uses the simulated capture://audio player in tools/stubs.
 rem ---------------------------------------------------------------------------
 setlocal
 cd /d "%~dp0"
@@ -30,15 +31,15 @@ if errorlevel 1 goto syntaxfail
 echo [3/5] compile self tests
 if exist bin\test rmdir /s /q bin\test
 mkdir bin\test
-javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options -sourcepath test -implicit:none -cp bin\stubcheck -d bin\test test\*.java
+javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options -sourcepath test -implicit:none -cp "bin\stubcheck;bin\stubs" -d bin\test test\*.java
 if errorlevel 1 goto testfail
 
 echo [4/5] run self tests
 set FAILED=0
-for %%T in (JsonSelfTest WsFrameSelfTest OneBotSelfTest ApiSelfTest HttpApiSelfTest ConversationSelfTest) do (
+for %%T in (JsonSelfTest WsFrameSelfTest OneBotSelfTest ApiSelfTest HttpApiSelfTest ConversationSelfTest VoiceSelfTest) do (
   echo.
   echo === %%T ===
-  java -cp "bin\stubcheck;bin\test" %%T
+  java -cp "bin\stubcheck;bin\test;bin\stubs" %%T
   if errorlevel 1 set FAILED=1
 )
 if "%FAILED%"=="1" goto testfail
@@ -50,7 +51,7 @@ set "OPENSSL="
 for /f "delims=" %%O in ('where openssl 2^>nul') do if not defined OPENSSL set "OPENSSL=%%O"
 if not defined OPENSSL if exist "D:\Program Files\Git\usr\bin\openssl.exe" set "OPENSSL=D:\Program Files\Git\usr\bin\openssl.exe"
 if not defined OPENSSL if exist "C:\Program Files\Git\usr\bin\openssl.exe" set "OPENSSL=C:\Program Files\Git\usr\bin\openssl.exe"
-java -cp "bin\stubcheck;bin\test" TlsSelfTest bin\tls-test.p12 changeit bin\tls-test-ec.p12 "%OPENSSL%"
+java -cp "bin\stubcheck;bin\test;bin\stubs" TlsSelfTest bin\tls-test.p12 changeit bin\tls-test-ec.p12 "%OPENSSL%"
 if errorlevel 1 goto testfail
 
 echo.

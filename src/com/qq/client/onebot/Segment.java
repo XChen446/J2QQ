@@ -187,6 +187,18 @@ public final class Segment {
         return segs;
     }
 
+    /** 单个语音段(用 base64:// 或 file:// 或 http url) */
+    public static Vector recordSegment(String ref) {
+        Vector segs = new Vector();
+        Hashtable seg = new Hashtable();
+        seg.put("type", "record");
+        Hashtable data = new Hashtable();
+        data.put("file", ref);
+        seg.put("data", data);
+        segs.addElement(seg);
+        return segs;
+    }
+
     /** 单个 face 段 */
     public static Vector faceSegment(long faceId) {
         Vector segs = new Vector();

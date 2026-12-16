@@ -17,6 +17,7 @@ $size = (Get-Item -LiteralPath $Jar).Length
 #   Connector.socket -> the WebSocket to the OneBot backend
 #   Connector.http   -> avatar and chat image downloads
 #   rms              -> cached friends / groups / self info
+#   RecordControl    -> JSR-135 microphone recording for voice messages
 $lines = @(
     "MIDlet-1: J2QQ, /icon.png, com.qq.client.QQMidlet"
     "MIDlet-Jar-Size: $size"
@@ -27,7 +28,8 @@ $lines = @(
     "MicroEdition-Configuration: CLDC-1.1"
     "MicroEdition-Profile: MIDP-2.0"
     "MIDlet-Permissions: javax.microedition.io.Connector.socket,\"
-    " javax.microedition.io.Connector.http, javax.microedition.rms"
+    " javax.microedition.io.Connector.http, javax.microedition.rms,\"
+    " javax.microedition.media.control.RecordControl"
 )
 
 $full = [System.IO.Path]::GetFullPath($Jad)

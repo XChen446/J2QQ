@@ -13,6 +13,7 @@ import com.qq.client.model.Friend;
 import com.qq.client.model.Message;
 import com.qq.client.net.FileUtil;
 import com.qq.client.net.ImageLoader;
+import com.qq.client.net.NativeGifPlayer;
 import com.qq.client.net.VoiceRecorder;
 import com.qq.client.onebot.Segment;
 import com.qq.client.ui.AvatarView;
@@ -90,6 +91,9 @@ public class ChatScreen extends Screen {
     /** 全屏看图(非空即处于看图模式):黑底、按屏幕等比缩放、单击退出 */
     private Image viewerImg;
     private int viewerSeq;
+    /** 全屏看图的 MMAPI 原生 GIF 播放(可选,设备不支持就退回静态首帧) */
+    private NativeGifPlayer nativeGif;
+    private boolean gifUnsupportedAlerted;
 
     /** 语音模式:输入框换成「按住 说话」条 */
     private boolean voiceMode;
@@ -331,6 +335,7 @@ public class ChatScreen extends Screen {
 
     public void onHide() {
         cancelVoice(); // 离开聊天页时把还没说完的录音丢掉
+        stopNativeGif();
         if (!initialHistoryLoaded) {
             initialHistoryPending = false; // 回填没回来就离开:下次打开再试
         }
@@ -1428,6 +1433,7 @@ public class ChatScreen extends Screen {
         if (src == null) {
             return;
         }
+        stopNativeGif();
         byte[] raw = ImageLoader.cachedRaw(m.mediaUrl);
         Image full = null;
         if (raw != null) {
@@ -1440,7 +1446,13 @@ public class ChatScreen extends Screen {
         viewerImg = fitScreen(full != null ? full : src);
         repaint();
         String url = m.mediaUrl;
-        if (full != null || raw != null || url == null || url.length() == 0
+        if (raw != null) {
+            if (NativeGifPlayer.isGif(raw)) {
+                tryNativeGif(raw);
+            }
+            return;
+        }
+        if (url == null || url.length() == 0
                 || url.startsWith("local") || url.startsWith("demo")) {
             return;
         }
@@ -1465,6 +1477,9 @@ public class ChatScreen extends Screen {
                                 viewerImg = fitScreen(big);
                                 repaint();
                             }
+                            if (NativeGifPlayer.isGif(data)) {
+                                tryNativeGif(data);
+                            }
                         }
                     });
                 } catch (Throwable ignored) {
@@ -1474,9 +1489,39 @@ public class ChatScreen extends Screen {
     }
 
     private void closeViewer() {
+        stopNativeGif();
         viewerImg = null;
         viewerSeq++;
         repaint();
+    }
+
+    /** 全屏 GIF:优先试设备原生 MMAPI image/gif 播放,不行就保留静态首帧。 */
+    private void tryNativeGif(byte[] data) {
+        if (data == null || !NativeGifPlayer.isGif(data)) {
+            return;
+        }
+        boolean started = false;
+        try {
+            if (nativeGif == null) {
+                nativeGif = new NativeGifPlayer();
+            }
+            started = nativeGif.start(data, ui.getMidlet().getDisplay(), w, h);
+        } catch (Throwable ignored) {
+            started = false; // 没有 VideoControl 类 / 旧机 MMAPI 也能安全退回首帧
+        }
+        if (started) {
+            return;
+        }
+        if (!gifUnsupportedAlerted) {
+            gifUnsupportedAlerted = true;
+            ui.alert("本机不支持 GIF 动画，显示首帧");
+        }
+    }
+
+    private void stopNativeGif() {
+        if (nativeGif != null) {
+            nativeGif.stop();
+        }
     }
 
     /** 等比缩放到屏幕内,绝不放大(放大只会糊) */

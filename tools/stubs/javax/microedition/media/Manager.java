@@ -1,6 +1,7 @@
 package javax.microedition.media;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 
 /**
@@ -10,6 +11,11 @@ import java.io.OutputStream;
  * 真机上是厂商的 MMAPI,KEmulator 根本没有 capture://audio(见 README)。
  */
 public class Manager {
+
+    public static Player createPlayer(InputStream in, String contentType) throws IOException, MediaException {
+        // 桩不模拟 image/gif 原生播放;真机由厂商 MMAPI 决定。
+        throw new MediaException("stub: unsupported content type: " + contentType);
+    }
 
     public static Player createPlayer(String locator) throws IOException, MediaException {
         if (locator != null && locator.startsWith("capture://audio")) {
@@ -29,6 +35,15 @@ public class Manager {
         }
 
         public void start() {
+        }
+
+        public void stop() {
+        }
+
+        public void deallocate() {
+        }
+
+        public void setLoopCount(int count) {
         }
 
         public void close() {

@@ -13,6 +13,12 @@ public interface Player extends Controllable {
 
     void start() throws MediaException;
 
+    void stop() throws MediaException;
+
+    void deallocate() throws MediaException;
+
+    void setLoopCount(int count);
+
     void close();
 
     String getContentType();

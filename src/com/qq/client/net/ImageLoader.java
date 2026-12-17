@@ -15,6 +15,7 @@ import javax.microedition.lcdui.Image;
  * - loadRaw(保存媒体):1 worker,独立池,最多 2 个 parked 连接
  *
  * cache/pending/failed 语义不变;每个 URL 只保留一个 pending 任务。
+ * 所有共享表与预算记账都走同一把 LOCK;回调一律在锁外通知。
  */
 public class ImageLoader {
 
@@ -25,6 +26,8 @@ public class ImageLoader {
     public interface RawListener {
         void bytesLoaded(String url, byte[] data);
     }
+
+    private static final Object LOCK = new Object();
 
     private static final Hashtable rawCache = new Hashtable(); // url -> byte[]
     private static final Vector rawOrder = new Vector();
@@ -44,6 +47,8 @@ public class ImageLoader {
 
     private static final int MAX_IMAGE_BYTES = 512000;
     private static final int MAX_RAW_BYTES = 5242880;
+    /** 解码后像素上限:CLDC 堆里一张 RGBA 图约 4 字节/像素 */
+    public static final long MAX_DECODED_PIXELS = 512L * 1024L;
 
     private static final StepPool MEDIA_POOL =
             new StepPool(2, 300, 8192, 4);
@@ -57,31 +62,48 @@ public class ImageLoader {
 
     /** 已下载的原始字节(全屏看图解码原图用);没下过返回 null */
     public static byte[] cachedRaw(String url) {
-        return url == null ? null : (byte[]) rawCache.get(url);
+        if (url == null) {
+            return null;
+        }
+        synchronized (LOCK) {
+            return (byte[]) rawCache.get(url);
+        }
     }
 
     public static Image cached(String url) {
-        return url == null ? null : (Image) cache.get(url);
+        if (url == null) {
+            return null;
+        }
+        synchronized (LOCK) {
+            return (Image) cache.get(url);
+        }
     }
 
     public static boolean isFailed(String url) {
         if (url == null) {
             return false;
         }
-        Object f = failed.get(url);
-        if (f == null) {
-            return false;
+        synchronized (LOCK) {
+            Object f = failed.get(url);
+            if (f == null) {
+                return false;
+            }
+            long t = f instanceof Long ? ((Long) f).longValue() : 0L;
+            if (System.currentTimeMillis() - t >= FAILED_TTL_MS) {
+                failed.remove(url);
+                return false;
+            }
+            return true;
         }
-        long t = f instanceof Long ? ((Long) f).longValue() : 0L;
-        if (System.currentTimeMillis() - t >= FAILED_TTL_MS) {
-            failed.remove(url);
-            return false;
-        }
-        return true;
     }
 
     public static boolean isLoading(String url) {
-        return url != null && pending.containsKey(url);
+        if (url == null) {
+            return false;
+        }
+        synchronized (LOCK) {
+            return pending.containsKey(url);
+        }
     }
 
     /** 加载图片;已缓存则立即回调。相同 URL 的多个气泡共享结果,不会卡在"加载中"。 */
@@ -89,36 +111,54 @@ public class ImageLoader {
         if (url == null || url.length() == 0) {
             return;
         }
-        Image img = cached(url);
-        if (img != null) {
-            if (cb != null) {
-                cb.imageLoaded(url, img);
-            }
-            return;
-        }
-        Object fail = failed.get(url);
-        if (fail != null) {
-            long t = fail instanceof Long ? ((Long) fail).longValue() : 0L;
-            if (System.currentTimeMillis() - t < FAILED_TTL_MS) {
-                if (cb != null) {
-                    cb.imageLoaded(url, null);
+        Image hit = null;
+        boolean failNow = false;
+        Vector waiting = null;
+        boolean start = false;
+        synchronized (LOCK) {
+            hit = (Image) cache.get(url);
+            if (hit == null) {
+                Object f = failed.get(url);
+                if (f != null) {
+                    long t = f instanceof Long ? ((Long) f).longValue() : 0L;
+                    if (System.currentTimeMillis() - t < FAILED_TTL_MS) {
+                        failNow = true;
+                    } else {
+                        failed.remove(url);
+                    }
                 }
-                return;
             }
-            failed.remove(url);
+            if (hit == null && !failNow) {
+                waiting = (Vector) pending.get(url);
+                if (waiting != null) {
+                    if (cb != null) {
+                        waiting.addElement(cb);
+                    }
+                    return;
+                }
+                waiting = new Vector();
+                if (cb != null) {
+                    waiting.addElement(cb);
+                }
+                pending.put(url, waiting);
+                start = true;
+            }
         }
-        Vector waiting = (Vector) pending.get(url);
-        if (waiting != null) {
+        if (hit != null) {
             if (cb != null) {
-                waiting.addElement(cb);
+                cb.imageLoaded(url, hit);
             }
             return;
         }
-        waiting = new Vector();
-        if (cb != null) {
-            waiting.addElement(cb);
+        if (failNow) {
+            if (cb != null) {
+                cb.imageLoaded(url, null);
+            }
+            return;
         }
-        pending.put(url, waiting);
+        if (!start) {
+            return;
+        }
         final Vector listeners = waiting;
         final String u = url;
         final boolean https = u.startsWith("https://");
@@ -130,16 +170,25 @@ public class ImageLoader {
         };
         StepPool.Callback done = new StepPool.Callback() {
             public void done(String key, byte[] data) {
-                Image img = decode(data);
-                pending.remove(key);
-                if (img != null) {
-                    putCachedImage(key, img);
-                    failed.remove(key);
-                } else {
-                    rememberFailed(key);
+                Image img = decodeImage(data);
+                Vector notify = new Vector();
+                synchronized (LOCK) {
+                    Object cur = pending.get(key);
+                    if (cur == listeners) {
+                        pending.remove(key);
+                    }
+                    if (img != null) {
+                        putCachedImageLocked(key, img);
+                        failed.remove(key);
+                    } else {
+                        rememberFailedLocked(key);
+                    }
+                    for (int i = 0; i < listeners.size(); i++) {
+                        notify.addElement(listeners.elementAt(i));
+                    }
                 }
-                for (int i = 0; i < listeners.size(); i++) {
-                    Listener l = (Listener) listeners.elementAt(i);
+                for (int i = 0; i < notify.size(); i++) {
+                    Listener l = (Listener) notify.elementAt(i);
                     if (l != null) {
                         l.imageLoaded(key, img);
                     }
@@ -149,7 +198,7 @@ public class ImageLoader {
         (https ? MEDIA_POOL : AVATAR_POOL).submit(url, f, done);
     }
 
-    private static void putCachedImage(String url, Image img) {
+    private static void putCachedImageLocked(String url, Image img) {
         Object old = cache.remove(url);
         if (old != null) {
             imageCacheBytes -= pixelBytes((Image) old);
@@ -176,7 +225,7 @@ public class ImageLoader {
         return (long) img.getWidth() * img.getHeight() * 4L;
     }
 
-    private static void rememberFailed(String url) {
+    private static void rememberFailedLocked(String url) {
         failed.put(url, new Long(System.currentTimeMillis()));
         while (failed.size() > MAX_FAILED) {
             java.util.Enumeration e = failed.keys();
@@ -187,15 +236,81 @@ public class ImageLoader {
         }
     }
 
-    private static Image decode(byte[] bytes) {
+    /** 统一的有界解码入口:超过像素上限的图不返回,避免一张图撑爆 CLDC 堆。 */
+    public static Image decodeImage(byte[] bytes) {
         if (bytes == null || bytes.length == 0) {
             return null;
         }
+        long declared = declaredPixels(bytes);
+        if (declared > MAX_DECODED_PIXELS) {
+            return null;
+        }
         try {
-            return Image.createImage(bytes, 0, bytes.length);
+            Image img = Image.createImage(bytes, 0, bytes.length);
+            int w = img.getWidth();
+            int h = img.getHeight();
+            if (w <= 0 || h <= 0 || (long) w * h > MAX_DECODED_PIXELS) {
+                return null;
+            }
+            return img;
         } catch (Throwable e) {
             return null;
         }
+    }
+
+    /** 解码前从 JPEG/PNG/GIF 头读宽高;识别不了返回 -1,交给解码后检查。 */
+    private static long declaredPixels(byte[] b) {
+        try {
+            if (b.length >= 24 && (b[0] & 0xFF) == 0x89 && b[1] == 'P'
+                    && b[2] == 'N' && b[3] == 'G' && b[4] == 0x0D
+                    && b[5] == 0x0A && b[6] == 0x1A && b[7] == 0x0A) {
+                long w = ((long) (b[16] & 0xFF) << 24)
+                        | ((long) (b[17] & 0xFF) << 16)
+                        | ((long) (b[18] & 0xFF) << 8) | (b[19] & 0xFF);
+                long h = ((long) (b[20] & 0xFF) << 24)
+                        | ((long) (b[21] & 0xFF) << 16)
+                        | ((long) (b[22] & 0xFF) << 8) | (b[23] & 0xFF);
+                return w * h;
+            }
+            if (b.length >= 10 && ((b[0] == 'G' && b[1] == 'I' && b[2] == 'F'))) {
+                long w = (b[6] & 0xFF) | ((long) (b[7] & 0xFF) << 8);
+                long h = (b[8] & 0xFF) | ((long) (b[9] & 0xFF) << 8);
+                return w * h;
+            }
+            if (b.length >= 4 && (b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xD8) {
+                int p = 2;
+                while (p + 3 < b.length) {
+                    if ((b[p] & 0xFF) != 0xFF) {
+                        p++;
+                        continue;
+                    }
+                    int marker = b[p + 1] & 0xFF;
+                    if (marker == 0xD8 || marker == 0xD9 || marker == 0x01
+                            || (marker >= 0xD0 && marker <= 0xD7)) {
+                        p += 2;
+                        continue;
+                    }
+                    int seg = ((b[p + 2] & 0xFF) << 8) | (b[p + 3] & 0xFF);
+                    if (seg < 2) {
+                        return -1;
+                    }
+                    if ((marker >= 0xC0 && marker <= 0xC3)
+                            || (marker >= 0xC5 && marker <= 0xC7)
+                            || (marker >= 0xC9 && marker <= 0xCB)
+                            || (marker >= 0xCD && marker <= 0xCF)) {
+                        if (p + 8 >= b.length) {
+                            return -1;
+                        }
+                        long h = ((b[p + 5] & 0xFF) << 8) | (b[p + 6] & 0xFF);
+                        long w = ((b[p + 7] & 0xFF) << 8) | (b[p + 8] & 0xFF);
+                        return w * h;
+                    }
+                    p += 2 + seg;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return -1;
     }
 
     /** QQ 头像地址(桥接模式使用真实 QQ 号) */
@@ -208,7 +323,7 @@ public class ImageLoader {
         return "https://p.qlogo.cn/gh/" + groupId + "/" + groupId + "/100";
     }
 
-    private static void putRawCache(String url, byte[] data) {
+    private static void putRawCacheLocked(String url, byte[] data) {
         Object old = rawCache.remove(url);
         if (old != null) {
             rawBytes -= ((byte[]) old).length;
@@ -241,10 +356,13 @@ public class ImageLoader {
         if (url == null || url.length() == 0) {
             return;
         }
-        Object cached = rawCache.get(url);
+        byte[] cached;
+        synchronized (LOCK) {
+            cached = (byte[]) rawCache.get(url);
+        }
         if (cached != null) {
             if (cb != null) {
-                cb.bytesLoaded(url, (byte[]) cached);
+                cb.bytesLoaded(url, cached);
             }
             return;
         }
@@ -260,7 +378,9 @@ public class ImageLoader {
         StepPool.Callback done = new StepPool.Callback() {
             public void done(String key, byte[] data) {
                 if (data != null && data.length > 0) {
-                    putRawCache(key, data);
+                    synchronized (LOCK) {
+                        putRawCacheLocked(key, data);
+                    }
                 } else {
                     data = null;
                 }

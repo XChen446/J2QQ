@@ -11,6 +11,7 @@ public class ConversationSelfTest {
         c.time = 123;
         c.unread = 2;
         c.lastSeen = 100;
+        c.hasNew = true;
         c.setPreview("hi\tthere\nx");
         Conversation d = Conversation.fromLine(c.toLine());
         check("key 保留", d != null && "u123".equals(d.key));
@@ -18,6 +19,7 @@ public class ConversationSelfTest {
         check("unread 保留", d != null && d.unread == 2);
         check("lastSeen 保留", d != null && d.lastSeen == 100);
         check("预览压成单行", d != null && "hi there x".equals(d.preview));
+        check("hasNew 往返", d != null && d.hasNew);
 
         Conversation e = new Conversation("g1");
         Conversation f = Conversation.fromLine(e.toLine());

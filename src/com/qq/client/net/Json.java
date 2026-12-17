@@ -77,6 +77,11 @@ public final class Json {
         return new Reader(in);
     }
 
+    /** 从已物化的 JSON 文本建立 Reader(WS 小响应回放给 Sink 用) */
+    public static Reader reader(String text) throws IOException {
+        return new Reader(new ByteArrayInputStream(text.getBytes("UTF-8")));
+    }
+
     /** 整棵树解析(仅用于小响应;大数组请用 streamArray) */
     public static Object parse(InputStream in) throws IOException {
         return new Reader(in).parseValue();

@@ -115,6 +115,16 @@ public class UIManager extends Canvas {
         return current;
     }
 
+    /** 页面是否仍在界面栈里(含被文件选择器盖住的下层聊天页)。 */
+    public boolean containsScreen(Screen screen) {
+        for (int i = 0; i < stack.size(); i++) {
+            if (stack.elementAt(i) == screen) {
+                return true;
+            }
+        }
+        return current == screen;
+    }
+
     /** 会话事件:先通知所有聊天窗口,再通知当前界面 */
     public void dispatchEvent(int evt, Object data) {
         if (evt == Session.EVT_BYE) {

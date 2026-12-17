@@ -6,9 +6,9 @@ import java.util.Vector;
  * 会话列表的轻量缓存:未读数、最后一条预览、最后消息时间、最后查看时间。
  *
  * 它不持有消息正文,只够「消息」标签页在冷启动时先画出一行;
- * 点进会话仍然走 ChatScreen + 历史接口。hasNew 是内存态:
- * 冷启动时用 get_recent_contact 的远端时间与 lastSeen 对比得出,
- * 只表示"可能有新消息",不冒充准确未读数。
+ * 点进会话仍然走 ChatScreen + 历史接口。hasNew 表示"可能有新消息",
+ * 冷启动时用 get_recent_contact 的远端时间与 lastSeen 对比更新,
+ * 并随行缓存;不冒充准确未读数。
  */
 public class Conversation {
 
@@ -38,14 +38,15 @@ public class Conversation {
 
     // ---------------- 持久化 ----------------
 
-    /** key \t time \t unread \t lastSeen \t preview */
+    /** key \t time \t unread \t lastSeen \t preview \t hasNew(可选) */
     public String toLine() {
         StringBuffer b = new StringBuffer(64);
         b.append(key).append('\t');
         b.append(time).append('\t');
         b.append(unread).append('\t');
         b.append(lastSeen).append('\t');
-        b.append(preview);
+        b.append(preview).append('\t');
+        b.append(hasNew ? '1' : '0');
         return b.toString();
     }
 
@@ -67,6 +68,9 @@ public class Conversation {
             c.unread = Integer.parseInt((String) p.elementAt(2));
             c.lastSeen = Long.parseLong((String) p.elementAt(3));
             c.preview = (String) p.elementAt(4);
+            if (p.size() >= 6) {
+                c.hasNew = "1".equals(p.elementAt(5));
+            }
             return c;
         } catch (Throwable t) {
             return null;

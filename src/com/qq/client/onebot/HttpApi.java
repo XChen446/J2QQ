@@ -223,6 +223,11 @@ public final class HttpApi {
 
     public void stop() {
         running = false;
+        Job inFlight;
+        synchronized (this) {
+            inFlight = current;
+            current = null;
+        }
         synchronized (queue) {
             queue.notifyAll();
         }
@@ -233,6 +238,11 @@ public final class HttpApi {
                 rest.addElement(queue.elementAt(i));
             }
             queue.removeAllElements();
+        }
+        // 在途任务也要结算:旧实现只回队列任务,暂停/重连后页面上的
+        // loadingOlder / favoritesLoading 可能永远为真。
+        if (inFlight != null) {
+            done(inFlight, false, "HTTP 已停止");
         }
         for (int i = 0; i < rest.size(); i++) {
             Job j = (Job) rest.elementAt(i);

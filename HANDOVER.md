@@ -45,7 +45,7 @@ J2ME 手机 ←OneBot 11 over WebSocket→ 协议端
 ### 2.2 构建
 
 ```bat
-check.bat    :: 语法检查 + 264 项离线断言
+check.bat    :: 语法检查 + 268 项离线断言
 build.bat    :: stubs -> 编译 -> jar -> 类文件后处理 -> 校验 -> jad
 ```
 
@@ -232,7 +232,7 @@ j2qq/
 |---|---|---|
 | 1 | 清洗 + 迁移到平铺结构 | `src/` 只剩活代码 |
 | 2 | `WsFrame` + `OneBotWs` | 39 项离线断言 |
-| 3 | `onebot/Api` | 29 项 |
+| 3 | `onebot/Api` | 34 项 |
 | 4 | `model/` + `EventParser` + `Segment` | 75 项 |
 | 5 | `store/Rms` | 好友/群/自身/会话 |
 | 6 | UI 改造 | 4 标签 + 聊天页 + 资料 + 设置 + 连接页 |
@@ -240,7 +240,7 @@ j2qq/
 | 8 | **真机等价验证** | KEmulator + NapCat 实测通过（§8） |
 | 9 | TLS 客户端 | 1.0–1.3 + GCM/ECDHE_ECDSA + 会话恢复 + 0-RTT，TLS 自测 28 项（§8.1） |
 | 10 | `onebot/HttpApi` | HTTP 读取 29 项离线断言；KEmulator 实测 HTTP+WS 双连接（§8.2） |
-| 11 | 会话缓存 + 后台保活 | `ConversationSelfTest` 7 项；冷启动预览/近似未读 + 挂起策略（§8.3） |
+| 11 | 会话缓存 + 后台保活 | `ConversationSelfTest` 10 项；冷启动预览/近似未读 + 挂起策略（§8.3） |
 | 12 | 历史滚动加载 | `message_id` + `message_seq` 双游标向上翻页，去重 + 保视口 + 限速（§8.4） |
 | 13 | 收藏表情 | `fetch_custom_face` URL 列表，客户端下载后 base64 发送；本地缩略图（§8.5） |
 | 14 | 图片加载池 + park/resume | 2 媒体 + 2 头像 worker；HTTPS body 按 4KB 块读，慢则 park（§8.6） |
@@ -258,7 +258,7 @@ j2qq/
 ## 8. 怎么验证
 
 ```bat
-check.bat     :: 语法 + 264 项断言（0-RTT 用例需要环境里有 openssl,没有则 SKIP）,应当几秒内退出 0
+check.bat     :: 语法 + 268 项断言（0-RTT 用例需要环境里有 openssl,没有则 SKIP）,应当几秒内退出 0
 build.bat     :: 产物 bin\J2QQ.jar + bin\J2QQ.jad（已含 ClassFixer）
 ```
 
@@ -358,7 +358,7 @@ src/com/qq/client/model/Conversation.java   key/time/unread/lastSeen/preview 的
 src/com/qq/client/store/Rms.java             STORE_CHATS = j2qq_chats
 ```
 
-- 启动 `loadCached()` 从 RMS 恢复会话列表；消息页先画缓存，点进去再拉历史
+- `get_login_info` 确认 self_id 与 RMS 的 `j2qq_self` 一致后，`EVT_LOGIN_OK` 的 UI 分发才 `loadCached()` 恢复会话列表；确认前不显示旧缓存也不允许发送。点进去再拉历史
 - 冷启动近似：`get_recent_contact`（非标准扩展）的最后消息时间 > 本地 `lastSeen`
   → 画红点 `hasNew`，**不是准确未读数**；接口不支持时静默忽略。
 - **SnowLuma 限制**：它的 `get_recent_contact` 是明确的占位实现（源码 `extended.ts`
@@ -369,8 +369,8 @@ src/com/qq/client/store/Rms.java             STORE_CHATS = j2qq_chats
   self_id 没变就跳过状态/版本/列表/分组
 - 设置「后台保持连接」默认开；关闭后 `pauseApp` 断开，`startApp` 重连（仍走轻量探活）
 - RMS 读写加了一把进程内锁：保存线程各自 new，同一个 RecordStore 并发写会互相踩
-- 验证：`ConversationSelfTest` 7 项（字段往返、预览压单行、空预览、坏行）；
-  `check.bat` 共 264 项
+- 验证：`ConversationSelfTest` 10 项（字段往返、预览压单行、空预览、坏行、hasNew 持久化）；
+  `check.bat` 共 268 项
 - **限制**：OneBot 11 没有未读接口；切后台期间若进程被杀，只能得到“有新消息”近似；
   消息正文不持久化
 
@@ -429,7 +429,7 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - 连接/TLS 握手/响应头仍在 `open` 里阻塞（交给网络层，不做超时）；park 只在 `step()` 返回后
   发生，没数据时 worker 仍会被卡；不扫描 EOF，resume 时 read 返回 -1 才知道结束。
   没有 watchdog、没有 body 总超时（尽力而为）。
-- 验证：`check.bat` 264 项（新增 VoiceSelfTest 8 项用 JDK stub 模拟）；
+- 验证：`check.bat` 268 项（新增 VoiceSelfTest 8 项用 JDK stub 模拟）；
   图片加载需要真机/KEmulator 网络路径，未做离线单测；
   build 后需在 KEmulator 里实测媒体/头像加载与慢请求是否继续推进。
 
@@ -466,12 +466,24 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
   300；每会话 500 条、最多 24 个活跃 ChatScreen；ImageLoader 等待者共享、失败 30s 过期、
   解码/原始缓存各约 2MB 上限；截断的 HTTP/HTTPS body 返回失败。
 - **测试**：新增 Json 大整数、OneBot 群历史自身消息/媒体段配对、Api 错 echo、
-  Conversation 坏键等断言；`check.bat` 264 项全部通过。
+  Conversation 坏键等断言；`check.bat` 268 项全部通过。
 - **性能**：前插历史只对新增页做 `UI.wrap`，现有消息复用换行结果；会话缓存写盘
   在 500ms 窗口内合并；头像缩放缓存最多 96 项；消息标签页按时间做稳定归并排序（CLDC
   没有 `Arrays.sort` 可用）。
 - **测试环境**：0-RTT 自签证书每次 `check.bat` 重新生成（只有 2 天有效期），避免隔天
   因证书过期误报。
+
+## 8.9 第二轮独立复核后的修复
+
+针对第二轮评审报告的 High/Medium 逐项处理：
+
+- **账号/连接隔离**：`Session` 增加 `dataEpoch` 和 `selfVerified`；WS listener、HTTP 回调、异步发送回执按代次丢弃旧结果，WS listener 还比较 `holder[0] == ws`。`QQMidlet.startApp` 不再先 `loadCached()`；只有 `get_login_info` 的 self_id 与 RMS self 一致时才在 UI 分发 `EVT_LOGIN_OK` 里恢复缓存，不一致走 `EVT_ACCOUNT_RESET`。发送入口在 `!selfVerified` 时拒绝。清库改为先写 `j2qq_invalid`、最后删 `j2qq_self`，中断后 `prepareCache` 续清。
+- **发送对账**：`Api.readEnvelope` 不再边读 data 边喂 Sink，而是先读完整信封；`finish` 在 echo 必须等于当前请求之后才把 data 交给 Sink（空 echo 也不放行）。`ChatScreen` 删除按文案/时间窗认领气泡的逻辑；回显先到作为独立消息，`markSent` 用 localId + message_id 合并并删除重复气泡。
+- **历史**：首批历史与实时消息按 time 稳定合并（B 先到、历史 A/B/C 不再变成 A/C/B），系统行保持相对位置；500 条窗口满时 `maybeLoadOlder` 明确停（不再前插后被 trim 掉、游标原地打转）；历史请求带 ticket，旧 ChatScreen/旧请求的迟到回调不再命中同键新页面。
+- **存储/已读**：`Conversation` 行增加可选第 6 列 hasNew 并兼容 5 列旧行；`addMessage` 返回是否真的插入，重复入站不再加未读；`clearAccountData` 的失效标记见上；同类排队保存只留最新快照、好友/群先按 4000 上限截断再序列化。
+- **媒体/并发**：`ImageLoader` 的 cache/rawCache/pending/failed 与预算记账统一受 `LOCK`，回调在锁外通知；新增 `decodeImage`（解码前读 JPEG/PNG/GIF 头，像素上限 524288），气泡/全屏/本地图统一走它。`HttpsJob` chunked 解析在块头/块数据/CRLF/trailer 遇到 EOF 一律 `truncated`，读到终止块+trailer 才算成功。
+- **UI 小项**：撤回确认后 `recalcTotals` 更新行高与滚动范围；图片/语音失败文案不再承诺点击重发；`AvatarView` 去掉永久的 attempted，先查缩放缓存；`trimChats` 用 `UIManager.containsScreen` 保护整个界面栈。
+- **检查**：`check.bat` 268 项全部通过（Api 34、Conversation 10）；新增错 echo 不污染 data、空 echo 不放行、hasNew 往返等断言。
 
 ## 9. 合规
 

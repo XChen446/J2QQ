@@ -92,7 +92,12 @@ public final class Segment {
         }
     }
 
-    /** 取第一个可下载的媒体 URL(图片优先用 url,退化到 file) */
+    private static boolean isDirectUrl(String s) {
+        return s.startsWith("http://") || s.startsWith("https://")
+                || s.startsWith("base64://");
+    }
+
+    /** 取第一个可下载的媒体 URL(file 只在它本身就是 URL 时兜底) */
     public static String mediaUrl(Vector segs) {
         if (segs == null) {
             return null;
@@ -111,6 +116,9 @@ public final class Segment {
             String url = Json.str(data, "url");
             if (url.length() == 0) {
                 url = Json.str(data, "file");
+                if (!isDirectUrl(url)) {
+                    url = ""; // file 往往只是协议端内部标识,不能拿去当链接下载
+                }
             }
             if (url.length() > 0) {
                 return url;
@@ -143,6 +151,9 @@ public final class Segment {
             String url = Json.str(data, "url");
             if (url.length() == 0) {
                 url = Json.str(data, "file");
+                if (!isDirectUrl(url)) {
+                    url = ""; // 不要用内部 file 标识覆盖真正的缺失 URL
+                }
             }
             Media m = new Media();
             m.type = type;

@@ -86,8 +86,8 @@ public class OneBotSelfTest {
 
         String s2 = "[{\"type\":\"image\",\"data\":{\"file\":\"b.jpg\"}}]";
         Vector segs2 = Json.vec(Json.parse(s2));
-        check("没有 url 时退化到 file",
-                "b.jpg".equals(Segment.mediaUrl(segs2)));
+        check("file 标识不当 URL",
+                Segment.mediaUrl(segs2) == null);
 
         String s3 = "[{\"type\":\"text\",\"data\":{\"text\":\"纯文本\"}}]";
         check("纯文本没有媒体", Segment.mediaType(Json.vec(Json.parse(s3))) == null);
@@ -111,8 +111,8 @@ public class OneBotSelfTest {
                 + "\"url\":\"http://x/next.amr\"}}]";
         Vector mixedSegs = Json.vec(Json.parse(mixed));
         Segment.Media fm = Segment.firstMedia(mixedSegs);
-        check("媒体类型与引用取自同一段",
-                fm != null && "image".equals(fm.type) && "only-id.jpg".equals(fm.url));
+        check("媒体类型取自同一段,file 标识不当 URL",
+                fm != null && "image".equals(fm.type) && fm.url == null);
         String mixedEv = "{\"post_type\":\"message\",\"message_type\":\"private\","
                 + "\"self_id\":10001,\"message_id\":78,\"user_id\":20002,"
                 + "\"time\":1735000000,"
@@ -120,7 +120,7 @@ public class OneBotSelfTest {
         EventParser.Parsed mp = EventParser.parse(parse(mixedEv), 10001L);
         check("图片不会串用下一段语音 URL",
                 mp.message.media == Message.MEDIA_IMAGE
-                        && "only-id.jpg".equals(mp.message.mediaUrl));
+                        && mp.message.mediaUrl == null);
     }
 
     // ---- 3. 发送用的消息段 ----

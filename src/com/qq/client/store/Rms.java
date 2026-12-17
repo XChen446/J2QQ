@@ -28,9 +28,11 @@ public final class Rms {
     private static final String STORE_FACES = "j2qq_faces";
     /** 记录缓存属于哪个上游地址;冷启动时用来判断缓存是否还能用 */
     private static final String STORE_META = "j2qq_meta";
+    /** 清库标记:先写 1,所有账号库清完才删;中断后下次启动可继续清 */
+    private static final String STORE_INVALID = "j2qq_invalid";
 
     /** 上限:防止异常数据把 RMS 撑爆(真实账号远达不到) */
-    private static final int MAX_RECORDS = 4000;
+    public static final int MAX_RECORDS = 4000;
 
     /** 串行化所有 RecordStore 读写:保存线程是各自 new 的,同 store 并发会互相踩 */
     private static final Object LOCK = new Object();
@@ -204,14 +206,34 @@ public final class Rms {
         return v.size() > 0 ? (String) v.elementAt(0) : "";
     }
 
+    public static boolean hasInvalidMarker() {
+        return readAll(STORE_INVALID).size() > 0;
+    }
+
+    /** 是否残留任何账号数据(用于 self 缺失时识别旧孤岛缓存)。 */
+    public static boolean hasAccountData() {
+        synchronized (LOCK) {
+            return readAll(STORE_SELF).size() > 0
+                    || readAll(STORE_CHATS).size() > 0
+                    || readAll(STORE_FRIENDS).size() > 0
+                    || readAll(STORE_GROUPS).size() > 0
+                    || readAll(STORE_FACES).size() > 0;
+        }
+    }
+
     /** 删除所有账号相关缓存(切换上游/账号/退出登录时用)。 */
     public static void clearAccountData() {
         synchronized (LOCK) {
+            Vector mark = new Vector();
+            mark.addElement("1");
+            writeAll(STORE_INVALID, mark); // 先留标记;中途掉电下次继续清
+            // 先删派生的聊天/表情,再删联系人,self 最后:残留时仍能识别旧账号。
+            clear(STORE_CHATS);
+            clear(STORE_FACES);
             clear(STORE_FRIENDS);
             clear(STORE_GROUPS);
             clear(STORE_SELF);
-            clear(STORE_CHATS);
-            clear(STORE_FACES);
+            clear(STORE_INVALID);
         }
     }
 

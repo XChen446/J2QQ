@@ -141,19 +141,33 @@ public class ApiSelfTest {
         Api api = new Api(f);
         final int[] calls = new int[1];
         final boolean[] okFlag = new boolean[1];
+        final Object[] gotData = new Object[1];
         api.getStatus(new Api.Result() {
             public void onResult(Object data, boolean ok, String message) {
                 calls[0]++;
                 okFlag[0] = ok;
+                gotData[0] = data;
             }
         });
         String echo = Json.str(f.last(), "echo");
         feed(api, "{\"status\":\"ok\",\"retcode\":0,\"data\":{\"online\":true},"
                 + "\"echo\":\"stale-0\"}");
         check("错 echo 不完成当前请求", calls[0] == 0);
-        feed(api, "{\"status\":\"ok\",\"retcode\":0,\"data\":{\"online\":true},"
-                + "\"echo\":\"" + echo + "\"}");
+        feed(api, "{\"status\":\"ok\",\"retcode\":0,\"echo\":\"" + echo + "\"}");
         check("随后正确的 echo 才完成", calls[0] == 1 && okFlag[0]);
+        check("错 echo 的 data 没污染当前结果", gotData[0] == Json.NULL);
+
+        api.getStatus(new Api.Result() {
+            public void onResult(Object data, boolean ok, String message) {
+                calls[0]++;
+            }
+        });
+        String echo2 = Json.str(f.last(), "echo");
+        feed(api, "{\"status\":\"ok\",\"retcode\":0,\"data\":{\"online\":true}}");
+        check("空 echo 不完成当前请求", calls[0] == 1);
+        feed(api, "{\"status\":\"ok\",\"retcode\":0,\"data\":{},\"echo\":\""
+                + echo2 + "\"}");
+        check("补上 echo 才完成", calls[0] == 2);
         api.stop();
     }
 
@@ -170,7 +184,9 @@ public class ApiSelfTest {
                 got[2] = message;
             }
         });
-        feed(api, "{\"status\":\"failed\",\"retcode\":1404,\"data\":null}");
+        String echo = Json.str(f.last(), "echo");
+        feed(api, "{\"status\":\"failed\",\"retcode\":1404,\"data\":null,"
+                + "\"echo\":\"" + echo + "\"}");
         check("ok = false", Boolean.FALSE.equals(got[1]));
         check("有失败原因", got[2] != null && ((String) got[2]).length() > 0);
         check("原因里带 retcode", ((String) got[2]).indexOf("1404") >= 0
@@ -203,10 +219,12 @@ public class ApiSelfTest {
                 okFlag[0] = ok;
             }
         });
+        String echo = Json.str(f.last(), "echo");
         feed(api, "{\"status\":\"ok\",\"retcode\":0,\"data\":["
                 + "{\"user_id\":101,\"nickname\":\"a\"},"
                 + "{\"user_id\":102,\"nickname\":\"b\"},"
-                + "{\"user_id\":103,\"nickname\":\"c\"}]}");
+                + "{\"user_id\":103,\"nickname\":\"c\"}],"
+                + "\"echo\":\"" + echo + "\"}");
         check("收到 3 个元素", acc.size() == 3);
         check("元素内容正确", "102".equals(acc.elementAt(1)));
         check("done(true)", okFlag[0]);
@@ -233,6 +251,7 @@ public class ApiSelfTest {
             public void done(boolean ok, String message) {
             }
         });
+        String echo = Json.str(f.last(), "echo");
         int n = 3000;
         StringBuffer sb = new StringBuffer(n * 56);
         sb.append("{\"status\":\"ok\",\"retcode\":0,\"data\":[");
@@ -244,7 +263,7 @@ public class ApiSelfTest {
               .append(",\"nickname\":\"u").append(i)
               .append("\",\"remark\":\"\"}");
         }
-        sb.append("]}");
+        sb.append("],\"echo\":\"").append(echo).append("\"}");
         byte[] payload = sb.toString().getBytes("UTF-8");
         feed(api, new String(payload, "UTF-8"));
         check("载荷 > 100KB", payload.length > 100000);
@@ -261,13 +280,17 @@ public class ApiSelfTest {
         api.getStatus(null);
         api.getVersionInfo(null);
         check("只发出 1 条", f.count() == 1);
+        String echo1 = Json.str(f.last(), "echo");
 
-        feed(api, "{\"status\":\"ok\",\"retcode\":0,\"data\":{}}");
+        feed(api, "{\"status\":\"ok\",\"retcode\":0,\"data\":{},\"echo\":\""
+                + echo1 + "\"}");
         check("回完第一条才发第二条", f.count() == 2);
         check("第二条是 get_version_info",
                 "get_version_info".equals(Json.str(f.last(), "action")));
+        String echo2 = Json.str(f.last(), "echo");
 
-        feed(api, "{\"status\":\"ok\",\"retcode\":0,\"data\":{}}");
+        feed(api, "{\"status\":\"ok\",\"retcode\":0,\"data\":{},\"echo\":\""
+                + echo2 + "\"}");
         check("队列空了之后没有多余请求", f.count() == 2);
         api.stop();
     }

@@ -70,6 +70,9 @@ public class ChatScreen extends Screen {
     /** 首批历史:每个 ChatScreen 只请求一次;失败/离开后允许重试 */
     private boolean initialHistoryLoaded;
     private boolean initialHistoryPending;
+    /** 请求标识:同键的新旧 ChatScreen 不会收对方的迟到回调 */
+    private int initialHistoryTicket = -1;
+    private int olderTicket = -1;
     /** 首批 20 条;往上翻一页 50 条(少发几次请求,文本几十条对 CLDC 不算大) */
     private static final int HISTORY_FIRST = 20;
     private static final int HISTORY_PAGE = 50;
@@ -232,12 +235,12 @@ public class ChatScreen extends Screen {
         m.media = Message.MEDIA_IMAGE;
         m.mediaUrl = "local";
         try {
-            Image src = Image.createImage(data, 0, data.length);
-            int iw = src.getWidth();
-            int ih = src.getHeight();
-            if (iw <= 0 || ih <= 0 || (long) iw * ih > 512L * 1024L) {
+            Image src = ImageLoader.decodeImage(data);
+            if (src == null) {
                 throw new RuntimeException("image too large");
             }
+            int iw = src.getWidth();
+            int ih = src.getHeight();
             int maxW = maxBubbleW() - 16;
             if (maxW > 150) {
                 maxW = 150;
@@ -315,7 +318,7 @@ public class ChatScreen extends Screen {
             initialHistoryPending = true;
             loadingOlder = false;
             noMoreOlder = false;
-            session.requestHistory(friend, HISTORY_FIRST);
+            initialHistoryTicket = session.requestHistory(friend, HISTORY_FIRST);
         }
         repaint();
     }
@@ -327,9 +330,20 @@ public class ChatScreen extends Screen {
         }
     }
 
-    /** 首批历史请求失败:下次打开可以重试。 */
-    public void historyFailed() {
+    /** 首批历史请求失败:下次打开可以重试。只接受当前请求的结果。 */
+    public void historyFailed(int ticket) {
+        if (ticket != initialHistoryTicket) {
+            return;
+        }
+        initialHistoryTicket = -1;
         initialHistoryPending = false;
+    }
+
+    /** 断线/切连接:取消页面上的在途状态,恢复后再按需重取。 */
+    public void onConnectionLost() {
+        loadingOlder = false;
+        initialHistoryPending = false;
+        olderTicket = -1;
     }
 
     // ---------------- 消息追加 ----------------
@@ -341,7 +355,7 @@ public class ChatScreen extends Screen {
      * message_sent。本地已经画过乐观气泡了,不去重就会每条消息显示两遍 ——
      * 用户看到的"重复消息"就是这么来的。
      */
-    public void addMessage(Message m) {
+    public boolean addMessage(Message m) {
         // 相同协议编号:入站去重;自己的回显则补齐本地气泡的协议字段。
         if (m.id != null && m.id.length() > 0) {
             for (int i = msgs.size() - 1; i >= 0; i--) {
@@ -353,36 +367,12 @@ public class ChatScreen extends Screen {
                     if (ui != null) {
                         ui.repaint();
                     }
-                    return;
+                    return false;
                 }
             }
         }
-        if (m.me && m.id != null && m.id.length() > 0) {
-            for (int i = msgs.size() - 1; i >= 0; i--) {
-                Message old = (Message) msgs.elementAt(i);
-                if (!old.me || old.state == Message.ST_RECALLED) {
-                    continue;
-                }
-                if (old.id != null && old.id.length() > 0) {
-                    continue; // 已经拿到协议编号的走上面的 id 分支
-                }
-                if (old.localId == null || old.localId.length() == 0) {
-                    continue;
-                }
-                // 回显比发送响应先到:按"同文本 + 时间相近 + 临时标识"认领本地气泡。
-                long dt = old.time - m.time;
-                if (m.text != null && m.text.equals(old.text)
-                        && dt >= -10 && dt <= 10) {
-                    old.id = m.id;
-                    old.localId = null;
-                    mergeEcho(old, m);
-                    if (ui != null) {
-                        ui.repaint();
-                    }
-                    return;
-                }
-            }
-        }
+        // 回显没有 localId,不按文案猜归属:先作为独立消息,等发送回执的
+        // localId 到达后由 markSent 按 message_id 合并并删掉重复气泡。
         Vector wl = new Vector();
         UI.wrap(m.text, UI.F_MED, maxBubbleW(), wl);
         msgs.addElement(m);
@@ -398,6 +388,7 @@ public class ChatScreen extends Screen {
         if (ui != null) {
             ui.repaint();
         }
+        return true;
     }
 
     /** 回显补齐协议字段,但不要覆盖已经显示的内容。 */
@@ -477,43 +468,90 @@ public class ChatScreen extends Screen {
     /**
      * 回填首批历史(从旧到新)。即使打开前已经收到实时消息,也要把历史并进来,
      * 否则有未读的会话会永远缺上下文。
+     *
+     * 不能简单把整页插到最前面:实时先到 B、历史返回 A/B/C 时,那会得到
+     * A/C/B。这里按时间把新条目逐个插到正确位置,已有消息(含系统行)的
+     * 相对位置不变。
      */
-    public void prependHistory(Vector older) {
+    public void prependHistory(Vector older, int ticket) {
+        if (ticket != initialHistoryTicket) {
+            return;
+        }
+        initialHistoryTicket = -1;
         initialHistoryPending = false;
         initialHistoryLoaded = true;
         if (older == null) {
             older = new Vector();
         }
         boolean hadMessages = msgs.size() > 0;
+        boolean wasBottom = scrollPx <= 0;
+        int oldTotal = totalH;
         int oldScroll = scrollPx;
+        Message oldFirst = hadMessages ? (Message) msgs.elementAt(0) : null;
+
         Vector batch = new Vector();
         addUnique(batch, older);
         sortByTime(batch);
-        Vector fresh = new Vector();
         for (int i = 0; i < batch.size(); i++) {
             Message m = (Message) batch.elementAt(i);
-            if (!containsMessage(msgs, m)) {
-                fresh.addElement(m);
+            if (containsMessage(msgs, m)) {
+                continue;
             }
+            Vector wl = new Vector();
+            UI.wrap(m.text, UI.F_MED, maxBubbleW(), wl);
+            int at = msgs.size();
+            for (int j = 0; j < msgs.size(); j++) {
+                Message e = (Message) msgs.elementAt(j);
+                if (e.state == Message.ST_SYSTEM) {
+                    continue;
+                }
+                if (e.time > m.time) {
+                    at = j;
+                    break;
+                }
+            }
+            msgs.insertElementAt(m, at);
+            msgLines.insertElementAt(wl, at);
+            totalH += msgHeight(m, wl) + 8;
         }
-        prependWrapped(fresh);
+
         if (hadMessages) {
-            // scrollPx 从底部起算:前插时保持旧值,旧首条才会停在原屏幕位置。
-            scrollPx = oldScroll;
+            if (wasBottom) {
+                scrollPx = 0;
+            } else {
+                // 只补"插在旧首条之前"的高度,视口仍锚定旧首条。
+                int before = 0;
+                for (int i = 0; i < msgs.size(); i++) {
+                    if (msgs.elementAt(i) == oldFirst) {
+                        break;
+                    }
+                    before += msgHeight((Message) msgs.elementAt(i),
+                            (Vector) msgLines.elementAt(i)) + 8;
+                }
+                scrollPx = oldScroll + (totalH - oldTotal) - before;
+            }
             clampScroll();
         } else {
             scrollPx = 0;
             atBottom = true;
         }
+
         noMoreOlder = older.size() < HISTORY_FIRST;
         trimToWindow();
+        if (msgs.size() >= MAX_MESSAGES) {
+            noMoreOlder = true; // 500 条窗口已满:明确停止,不再请求同一页
+        }
         if (ui != null) {
             ui.repaint();
         }
     }
 
     /** 往上翻一页:保留视口锚点,去重后按时间重排;无新增消息则停止继续请求。 */
-    public void prependOlder(Vector older, boolean hasMore) {
+    public void prependOlder(Vector older, boolean hasMore, int ticket) {
+        if (ticket != olderTicket) {
+            return;
+        }
+        olderTicket = -1;
         loadingOlder = false;
         noMoreOlder = !hasMore;
         if (older == null || older.size() == 0) {
@@ -549,6 +587,9 @@ public class ChatScreen extends Screen {
             noMoreOlder = true; // 满页但全是重复:游标没有前进,停止打转
         }
         trimToWindow();
+        if (msgs.size() >= MAX_MESSAGES) {
+            noMoreOlder = true; // 窗口满:不继续请求会被立刻裁掉的更早页
+        }
         if (ui != null) {
             ui.repaint();
         }
@@ -574,7 +615,9 @@ public class ChatScreen extends Screen {
             if ((m.id == null || m.id.length() == 0)
                     && m.time == o.time && m.text != null
                     && m.text.equals(o.text) && m.me == o.me
-                    && m.senderId == o.senderId) {
+                    && m.senderId == o.senderId
+                    && (m.sender == null ? o.sender == null
+                            : m.sender.equals(o.sender))) {
                 return true;
             }
         }
@@ -650,6 +693,10 @@ public class ChatScreen extends Screen {
         if (loadingOlder || noMoreOlder || msgs.size() == 0) {
             return;
         }
+        if (msgs.size() >= MAX_MESSAGES) {
+            noMoreOlder = true; // 满窗后明确停止,避免取回一页又被 trim 掉
+            return;
+        }
         Message anchor = oldestPageAnchor();
         if (anchor == null) {
             noMoreOlder = true;
@@ -669,7 +716,7 @@ public class ChatScreen extends Screen {
             return;
         }
         loadingOlder = true;
-        session.requestHistoryBefore(friend, HISTORY_PAGE, beforeId, beforeSeq);
+        olderTicket = session.requestHistoryBefore(friend, HISTORY_PAGE, beforeId, beforeSeq);
     }
 
     /** 追加系统行(戳一戳、入群通知等) */
@@ -699,18 +746,46 @@ public class ChatScreen extends Screen {
         if (localId == null || localId.length() == 0) {
             return;
         }
+        int target = -1;
         for (int i = msgs.size() - 1; i >= 0; i--) {
             Message m = (Message) msgs.elementAt(i);
-            if (localId.equals(m.localId) && m.state == Message.ST_SENDING) {
-                m.state = Message.ST_NORMAL;
-                if (messageId != null && messageId.length() > 0) {
-                    m.id = messageId;
-                }
-                if (ui != null) {
-                    ui.repaint();
-                }
-                return;
+            if (localId.equals(m.localId) && m.state != Message.ST_RECALLED) {
+                target = i;
+                break;
             }
+        }
+        if (target < 0) {
+            return;
+        }
+        Message m = (Message) msgs.elementAt(target);
+        m.state = Message.ST_NORMAL;
+        boolean removed = false;
+        if (messageId != null && messageId.length() > 0) {
+            m.id = messageId;
+            // 回显可能比发送响应先到,已作为独立气泡存在:按协议编号合并,
+            // 不能按 "[图片]" 之类占位文案认领(连续两张图会认错)。
+            for (int i = msgs.size() - 1; i >= 0; i--) {
+                if (i == target) {
+                    continue;
+                }
+                Message o = (Message) msgs.elementAt(i);
+                if (messageId.equals(o.id)) {
+                    mergeEcho(m, o);
+                    msgs.removeElementAt(i);
+                    msgLines.removeElementAt(i);
+                    if (i < target) {
+                        target--;
+                    }
+                    removed = true;
+                    break;
+                }
+            }
+        }
+        if (removed) {
+            recalcTotals();
+        }
+        if (ui != null) {
+            ui.repaint();
         }
     }
 
@@ -775,7 +850,11 @@ public class ChatScreen extends Screen {
         for (int i = msgs.size() - 1; i >= 0; i--) {
             Message m = (Message) msgs.elementAt(i);
             if (id.equals(m.id)) {
+                if (m.state == Message.ST_RECALLED) {
+                    return;
+                }
                 m.state = Message.ST_RECALLED;
+                recalcTotals(); // 气泡变短,滚动范围必须跟着缩
                 if (ui != null) {
                     ui.repaint();
                 }
@@ -1018,7 +1097,8 @@ public class ChatScreen extends Screen {
         } else if (m.state == Message.ST_FAILED) {
             g.setFont(UI.F_SMALL);
             g.setColor(UI.C_ERR);
-            g.drawString("发送失败 · 点击重发", bx + bw - 6, top + bh + 1,
+            g.drawString(m.media == Message.MEDIA_TEXT
+                            ? "发送失败 · 点击重发" : "发送失败", bx + bw - 6, top + bh + 1,
                     Graphics.TOP | Graphics.RIGHT);
         } else if (m.time > 0) {
             g.setFont(UI.F_SMALL);
@@ -1343,7 +1423,7 @@ public class ChatScreen extends Screen {
         Image full = null;
         if (raw != null) {
             try {
-                full = Image.createImage(raw, 0, raw.length);
+                full = ImageLoader.decodeImage(raw);
             } catch (Throwable ignored) {
             }
         }
@@ -1369,7 +1449,7 @@ public class ChatScreen extends Screen {
                             }
                             Image big = null;
                             try {
-                                big = Image.createImage(data, 0, data.length);
+                                big = ImageLoader.decodeImage(data);
                             } catch (Throwable ignored) {
                             }
                             if (big != null) {
@@ -1429,6 +1509,7 @@ public class ChatScreen extends Screen {
                 if (m.me && ((m.state == Message.ST_NORMAL
                         && m.id != null && m.id.length() > 0)
                         || (m.state == Message.ST_FAILED
+                        && m.media == Message.MEDIA_TEXT
                         && m.localId != null && m.localId.length() > 0))) {
                     return m;
                 }

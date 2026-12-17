@@ -52,7 +52,6 @@ public class QQMidlet extends MIDlet implements CommandListener {
         Settings.load();
         applyUpstreamProperty();
         session.prepareCache(Settings.upstreamUrl);
-        session.loadCached();
 
         if (isDemo()) {
             session.seedDemo();

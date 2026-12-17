@@ -28,7 +28,7 @@
   3. `src/` 下不存在对 `Protocol` / `NetThread` / `Session.login` 的引用。
 - 当前仓库只有 `src/` 是活代码；旧的客户端/桥/私服/部署脚本留在 `legacy/`，**已 gitignore，不在构建和运行路径中，也绝不作为参考实现**。
 - 已实现功能：私聊/群聊文本、图片、收藏表情、JSR-135 语音发送；历史回填和向上分页；撤回；群通知/戳一戳；会话列表 RMS 缓存和冷启动近似未读；好友分组、群列表；群头像和群聊发言人；全屏看图；自带 TLS 1.0–1.3（含会话恢复和 0-RTT）；断线重连；后台保活设置；离线演示模式。
-- 唯一门禁是 `check.bat`（当前 264 项断言）；产物只通过 `build.bat` 生成：
+- 唯一门禁是 `check.bat`（当前 268 项断言）；产物只通过 `build.bat` 生成：
   - `bin/J2QQ.jar`：最终 jar；
   - `bin/J2QQ.jad`：含四条权限。
 - 仍然受限或未做的事项见 §12；不要因为“顺手”去补兜底逻辑。
@@ -182,8 +182,9 @@ j2qq/
 
 1. 读 `Settings.load()`（RMS 里的上游地址/token/keepAlive）；
 2. 读 manifest 的 `J2QQ-OneBot` / `J2QQ-Token`，非空时覆盖 RMS 配置（零配置分发）；
-3. `session.prepareCache(Settings.upstreamUrl)` 先按上游地址校验/清理 RMS 缓存，再 `session.loadCached()`：把 RMS 里的好友、群、自身、会话、收藏表情先摆到内存，界面不用等网络；
+3. `session.prepareCache(Settings.upstreamUrl)` 先按上游地址校验/清理 RMS 缓存（上次清库中断留下的 `j2qq_invalid` 标记也在这里补清）；
 4. 若 `J2QQ-Demo: true` → `session.seedDemo()` + `HomeScreen`；否则有上游地址 → `HomeScreen` 并立刻 `session.connect(url, token)`；都没有 → `ConnectScreen`。
+5. **缓存不在启动时直接上屏**：`handleLogin` 拿到 `get_login_info` 的 self_id 后，与 `Rms.loadSelf()` 比较；一致才在 `EVT_LOGIN_OK` 的 UI 分发里 `loadCached()`，不一致发 `EVT_ACCOUNT_RESET` 清库。确认前不显示旧缓存、`selfVerified=false` 时发送一律失败。
 
 `pauseApp()`：默认保持连接；设置里关掉「后台保持连接」后才断网，`startApp()` 再走轻量重连。
 
@@ -194,13 +195,15 @@ j2qq/
 - 首次连接（`!fullLoaded`）→ `fullLogin()`：`get_login_info` → 得到 self_id/昵称 → 再拉 `get_status` / `get_version_info` / `get_friend_list` / `get_group_list` / `get_friends_with_category`；
 - 重连（`fullLoaded`）→ `reconnectProbe()`：只发 `get_login_info`；self_id 不变就只恢复在线态，不重拉列表/分组/版本；self_id 变了才走完整加载；
 - 首次完整加载以 `friendsLoaded && groupsLoaded` 都成功标记 `fullLoaded`。
+- 每次 `disconnect/connect` 或检测到换号都递增 `dataEpoch`；WS listener、HTTP 回调、异步发送回执都捕获自己的代次，旧代次的事件到 UI 时直接丢弃。WS listener 还比较 `holder[0] == ws`，避免旧连接调用到新 `Api`。
+- `selfVerified` 只在 UI 分发 `EVT_LOGIN_OK` 时置 true；`connected()` 和所有 send 入口都检查它。
 
 ### 4.3 事件与响应
 
 - **WS 线程**：`OneBotWs` 读帧 → `Json` → `EventParser.parse()` → `Session.postEvent(evt, data)`。
 - **HTTP 线程**：`HttpApi` 的响应在回调里解析；大列表/历史用 `Sink` 流式消费或 `collect` 物化局部 Vector，再 `postEvent`。
 - **UI 线程**：`Session.dispatch()` 更新 `friends/groups/conversations` 并通知当前 `ChatScreen` / `HomeScreen`。
-- 发送：`ChatScreen` 先插入本地的“发送中”气泡；`Session` 调 `Api` 发 WS 动作；收到 echo 或 `message_sent` 回显时按 message_id/localId + 文本 + 时间窗去重并补齐协议字段；成功/失败分别回 `EVT_SEND_OK` / `EVT_SEND_FAIL`。
+- 发送：`ChatScreen` 先插入本地的“发送中”气泡；`Session` 调 `Api` 发 WS 动作。WS 响应必须原样回传请求的 `echo`；`Api.readEnvelope` 先把 `data` 物化，`finish` 只在 echo 匹配后交给 Sink（错 echo 的 data 不会污染当前请求，空 echo 也不放行）。气泡不按"[图片]"等文案认领；回显先到时作为独立消息存在，等 `EVT_SEND_OK` 的 localId+message_id 到 `markSent` 时按协议编号合并并删重复。
 - 事件号定义都在 `Session` 顶部（`EVT_LOGIN_OK`、`EVT_MSG`、`EVT_HISTORY`、`EVT_HISTORY_OLDER` 等）；新增事件必须同步分发和 UI 处理。
 
 ## 5. 数据/领域模型（当前实现）
@@ -214,7 +217,7 @@ j2qq/
 | `Friend` | `long id`、`int kind`（0 私聊/1 群）、`name`、`remark`、`unread`、`status`、`category` | 会话主体，同时表示好友和群；`key()` 返回 `u<id>` / `g<id>`，**会话唯一标识是 key，不是昵称**；`idOf/kindOf/placeholderName` | `toLine/fromLine`：id、kind、name、remark、category；保留转义（反斜杠 / 制表符 / 换行） |
 | `Group` | `long groupId`、`String groupName`、`int memberCount` | 仅表示群列表项；生命周期与会话不同（登录时全量拉取 vs 消息触发创建）；`toFriend()` 转成群会话 | `toLine` = groupId、memberCount、Friend.toLine |
 | `Message` | `text`、`me`、`time`（秒）、`localId`（本地乐观气泡标识）、`id`（协议 message_id，可 null）、`seq`（long）、`state`、`media`、`mediaUrl`、`imgState`、`imgW`、`imgH`、`img`、`failWhy`、`sender`、`senderId` | 一条聊天气泡；`state` 为 `ST_NORMAL/RECALLED/SYSTEM/SENDING/FAILED`；`media` 为 `MEDIA_TEXT/IMAGE/FILE/VOICE`；`countable()` 排除系统行/撤回行和空文本；`localId` 与 `id` 分离，回显/回执只更新协议字段 | 不持久化；只活在 ChatScreen 的消息列表里 |
-| `Conversation` | `key`、`preview`、`time`、`unread`、`lastSeen`、`hasNew` | 会话列表轻量缓存；`unread` 只有本次运行内准确；`hasNew` 是内存态近似 | `toLine/fromLine`：key、time、unread、lastSeen、preview；preview 压成单行 |
+| `Conversation` | `key`、`preview`、`time`、`unread`、`lastSeen`、`hasNew` | 会话列表轻量缓存；`unread` 只有本次运行内准确；`hasNew` 是跨重启保留的近似未读标志 | `toLine/fromLine`：key、time、unread、lastSeen、preview、hasNew（第 6 列可选，旧 5 列行仍可读）；preview 压成单行 |
 | `Presence` | 常量 `OFFLINE/ONLINE/BUSY/AWAY/UNKNOWN` | 好友列表没有在线状态，好友一律 `UNKNOWN`；自身状态由 `get_status` 的 online/good 推导 | 不持久化（`Friend.status` 也只是内存字段） |
 
 补充规则：
@@ -227,7 +230,7 @@ j2qq/
 
 ### 5.2 RMS 持久化
 
-`store/Rms.java` 只有字节搬运，行编解码在 model 层，方便桌面自测。六个 RecordStore：
+`store/Rms.java` 只有字节搬运，行编解码在 model 层，方便桌面自测。七个 RecordStore：
 
 | store | 内容 | 上限/格式 |
 |---|---|---|
@@ -237,13 +240,15 @@ j2qq/
 | `j2qq_chats` | `Conversation` 行 | 最多 300 条 |
 | `j2qq_faces` | 收藏表情 URL | 最多 200 条 |
 | `j2qq_meta` | 缓存归属的上游地址 | 1 条 |
+| `j2qq_invalid` | 清库中途掉电标记 | 清完所有账号库后才删除 |
 
 - 每个对象一条记录（不是整个列表一条），绕开某些机型 RMS 单条记录 64KB 的限制，也让一条坏记录只影响一条。
 - 写：`writeAll` 先 `clear`，第一条写 `#J2QQ-CACHE 1\t<条数>` 头，再逐条 `addRecord`；读：`readAll` 校验条数，不匹配（半份写入）就整份丢弃，旧版无头数据仍兼容读取。**没有 schema 版本/迁移**：`fromLine` 只按当前字段数解析，字段变化要自己兼容或清空重建。
-- 所有缓存保存由 `Session` 的单写线程按 FIFO 执行，调用线程先生成不可变行快照（`save*Later` 不再把可变对象交给线程）；会话缓存 500ms 窗口内合并一次写盘；`Rms.LOCK` 只做最终 I/O 串行化，不要绕过 `Rms`/`Session` 直接写。
+- 所有缓存保存由 `Session` 的单写线程执行，调用线程先生成不可变行快照；`enqueueSave` 会把同类“还没开始”的旧任务丢掉只留最新一份（wait=true 的除外），朋友/群在上限 4000 内才序列化；会话缓存 500ms 窗口内合并一次写盘；`Rms.LOCK` 只做最终 I/O 串行化，不要绕过 `Rms`/`Session` 直接写。
+- `clearAccountData` 先写 `j2qq_invalid` 标记，再按 chats/faces → friends/groups → self 的顺序清；中途掉电下次 `prepareCache` 会重试。`Session.loadCached()` 已不在 startApp 调用，只在 `EVT_LOGIN_OK` 且 self_id 一致时恢复。
 - `Settings` 独立使用 `j2qq_upstream`，格式为 `url\n token\n keepAlive`；**token 明文存 RMS**（J2ME 没有密钥库；这是已知限制）。
 - 会话正文不入 RMS；重启后进入聊天页再走历史接口回填。`Conversation` 只够消息页冷启动画一行。
-- 读缓存后 `Session.loadCached()` 把 friends/groups/self/chats/faces 填入内存集合；若协议端数据成功返回，会覆盖并重新保存。
+- 读缓存后 `Session.loadCached()` 把 friends/groups/self/chats/faces 填入内存集合；若协议端数据成功返回，会覆盖并重新保存。冷启动时旧 `unread>0` 先降成 `hasNew=true`（现在该标志也入行，不会因下次保存变 0 而丢红点）。
 
 ### 5.3 Session 运行时状态
 
@@ -257,9 +262,9 @@ j2qq/
 
 - 身份：`Friend.key()` 的 `u/g` 前缀是唯一键；某些地方直接 `Long.parseLong(key.substring(1))`，非法 key 会得到 0；协议端 id 是 int64。
 - 模型与 UI：`Message` 同时携带协议字段（id/seq/mediaUrl/senderId）和 UI 状态（img/imgState/failWhy/state）；图片解码对象用 `Object` 存。要在“可测试”和“职责清晰”之间取舍。
-- 语义：`unread` 仅本次运行准确，`hasNew` 是近似；冷启动显示“有新消息”而不是准确数字。
+- 语义：`unread` 仅本次运行准确，`hasNew` 是近似并随 `Conversation` 行持久化；冷启动显示“有新消息”而不是准确数字。
 - 持久化：没有 schema 版本；`writeAll` 先清空重写，靠首条计数头检测半份快照并丢弃；RMS 里 token 明文。
-- 规模：每会话最多 500 条消息、最多 24 个活跃 ChatScreen；图片解码缓存约 2MB、原始字节约 2MB、失败项 30s 过期；会话列表 300、收藏 200、联系人 4000 是落盘上限。
+- 规模：每会话最多 500 条消息（满窗停止继续翻页）、ChatScreen 缓存目标 24 个（界面栈中/待发的不逐出，极端可超）；图片解码缓存约 2MB、原始字节约 2MB、失败项 30s 过期；会话列表 300、收藏 200、联系人 4000 是落盘上限。
 
 ## 6. OneBot 11 契约与传输分工
 
@@ -282,11 +287,14 @@ j2qq/
 - HTTP 请求头：`Bearer token`（有 token 时）、`User-Agent: J2QQ/2.0 (J2ME; CLDC-1.1)`；支持 `Content-Length` / `chunked`；响应 `data` 可以交给 Sink 流式消费，不物化成一棵堆树。
 - HTTP 只读请求对 `403/408/425/429/5xx` 按 3s/5s/10s 退避重试；网络错误重开一次；WS 发送和撤回**不自动重试**（避免重复消息）。
 - 重连先 `get_login_info` 探活：self_id 没变就跳过列表/分组/版本，只恢复在线态。
+- WS 响应必须带请求的 `echo` 且完全相同；空 echo / 错 echo 都不能完成当前请求。WS 只发小动作，`data` 先物化再在 `finish` 中交付，不再边读边喂 Sink。
 - 没有 SSE。事件已经有 WS；不要为了“省一条连接”把读取动作塞回 WS。
 
 ### 6.3 历史分页（容易改坏的细节）
 
 - 初始一页不传游标，取最近 20 条；向上翻页一次 50 条；返回按 time 升序重排（私聊的 message_seq 不保证单调）。
+- 首批历史与打开前收到的实时消息按 time **稳定合并**（不能把整页 prepend 到最前，否则 B 先到、历史 A/B/C 会变成 A/C/B）；系统行保持相对位置。
+- 每会话窗口 500 条；`maybeLoadOlder` 在 `msgs.size() >= MAX_MESSAGES` 时明确 `noMoreOlder=true` 并不再请求（否则前插一页马上被 `trimToWindow` 从头部裁掉，游标原地打转）。
 - 向上翻页同时传当前最旧一条的 `message_id` 和 `message_seq`（各自真实值，**不要强相等**）；响应会包含游标本身，按 `message_id` 去重；`seq` 缺失时才按 `message_id` 解析兜底。
 - 返回量 < 50 视为没有更早的；到顶后**松手安静 250ms** 才请求；一次手势最多一页；`loadingOlder` 防重入；不做固定 2s 冷却。
 - 插入更早页时保留现有列表顺序（系统行不能被 time=0 排到最前）；前插后保持旧 `scrollPx`（不要加新增高度）让旧首条留在原屏幕位置；满页但全重复时停止请求。
@@ -323,7 +331,7 @@ j2qq/
 - 全屏 `Canvas`（`UIManager`）；目标 360×640 触屏优先。主界面四标签：**消息 / 好友 / 群 / 我的**；另有连接页、资料页、设置页、相册/文件选择页。
 - `ChatScreen` 的主要行为：
   - 左右气泡 + 头像；群聊气泡显示发言人，群聊头像圆形，私聊/好友/用户头像方形（回退首字同样分圆/方）。
-  - 进聊天页回填最近 20 条（打开前已有实时消息也会合并）；滚动到顶松手 250ms 后向上翻一页 50 条；去重、保持旧首条视口、`loadingOlder`。
+  - 进聊天页回填最近 20 条（打开前已有实时消息也会按时间稳定合并）；滚动到顶松手 250ms 后向上翻一页 50 条；去重、保持旧首条视口、`loadingOlder`；每会话 500 条窗口满后明确停止翻页。
   - 点自己发的消息弹撤回菜单；别人撤回显示灰字；点图片全屏看原图（黑底、等比缩放、不放大、再点/按键退出，原图未缓存时异步升级）。
   - 长按图片/文件弹「保存到手机」；`MEDIA_FILE` 点按走外部/保存；`MEDIA_VOICE` 目前只显示 `[语音]` 占位，没有播放。
   - 发送区左侧是自绘**麦克风按钮**（不再用“+”）：**短按 <500ms** 进语音模式（输入框→「按住 说话」），**长按 ≥500ms** 打开相册/文件选择；语音模式下左侧按钮显示「键盘」，点它或返回键退出语音模式。
@@ -333,7 +341,7 @@ j2qq/
 - 图片/头像加载（`ImageLoader` + `StepPool`）：
   - 三个池：`MEDIA_POOL(2 worker, parked≤4)`（HTTPS 媒体/群头像）、`AVATAR_POOL(2, parked≤2)`（HTTP 用户头像）、`RAW_POOL(1, parked≤2)`（`loadRaw`）。
   - HTTPS body 每 4KB 一块读，慢则 park 回队尾；超过 parked 上限淘汰最老 parked 连接。连接/TLS/响应头仍阻塞，没有 body 总超时。
-  - 图片缓存 `cache`、原始字节 `rawCache`、`pending`（Vector 等待者）、`failed`（失败时间）都是静态 Hashtable；按容量/估算像素字节淘汰（各约 2MB），失败 30s 后可重试，同一 URL 的多个气泡共享一次下载。
+  - 图片缓存 `cache`、原始字节 `rawCache`、`pending`（Vector 等待者）、`failed`（失败时间）都是静态 Hashtable，**全部共享状态与预算记账受同一把 `ImageLoader.LOCK` 保护**；回调在锁外逐个通知。按容量/估算像素字节淘汰（各约 2MB），失败 30s 后可重试，同一 URL 的多个气泡共享一次下载。`decodeImage` 在解码前读 JPEG/PNG/GIF 头，超过 524288 像素直接拒绝；气泡、全屏图、本地图都走它。
   - 群头像按 QQ CDN 约定 `https://p.qlogo.cn/gh/<群号>/<群号>/100`；用户头像 `http://q1.qlogo.cn/g?b=qq&nk=<QQ>&s=100`。
 - 语音录音（`net/VoiceRecorder`）：`Manager.createPlayer("capture://audio")` → `realize()` → `getControl("RecordControl")` → `setRecordStream(ByteArrayOutputStream)` → `startRecord()` → `Player.start()`；停止时 `stopRecord()` → `commit()` → `Player.close()`。回调经 `Display.callSerially` 回 UI；`voiceSeq` 丢弃退出后的迟到回调。发送走 `Session.sendRecord()` → `Segment.recordSegment("base64://...")` + WS。
 - **KEmulator 的 MMAPI 没有 `capture://audio`**（只有 `capture://image`/`video`）：KEmulator 只能走 UI/错误路径，真实录音只能在带 JSR-135 录音实现的真机上验证；`VoiceSelfTest` 用 `tools/stubs` 的模拟 Player 覆盖线程/生命周期。
@@ -345,12 +353,12 @@ j2qq/
 ### 9.1 命令
 
 ```bat
-check.bat    :: 语法检查 + 264 项离线断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP
+check.bat    :: 语法检查 + 268 项离线断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP
 build.bat    :: stubs -> 编译 -> jar -> ClassFixer -> 校验 -> jad
 ```
 
-- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 7 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言 264：
-  - Json 45、WsFrame 39、OneBot 75、Api 31、HttpApi 29、Conversation 9、Voice 8、TLS 28。
+- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 7 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言 268：
+  - Json 45、WsFrame 39、OneBot 75、Api 34、HttpApi 29、Conversation 10、Voice 8、TLS 28。
 - `build.bat` 七步：stubs → compile client → resources → ClassFixer/ClassCheck → jar + class fix → verify（无 `javax/microedition` + ClassCheck） → jad。
 - 成功标准：`check.bat` 退出 0；`build.bat` 退出 0；生成 `bin/J2QQ.jar` 和 `bin/J2QQ.jad`。
 - 手动复核：
@@ -386,10 +394,10 @@ type bin\J2QQ.jad                       :: 应含 MIDlet-Permissions(socket/http
 **WS / HTTP / 协议**
 
 5. `Api.readEnvelope` 必须消费开头的 `{`，否则后续响应全错位。
-6. `data` 只要存在 Sink 就交给它；`collect` 物化/列表 Sink 流式消费；响应解析完要把剩余 body drain 掉，否则 keep-alive 下一条响应错位。
+6. HTTP 的 `data` 只要存在 Sink 就交给它；`collect` 物化/列表 Sink 流式消费；响应解析完要把剩余 body drain 掉，否则 keep-alive 下一条响应错位。WS 的 `Api` 不走这条：先读完整信封、核对 echo 后才在 `finish` 交付 data。
 7. `message_sent` 和 `get_*_msg_history` 的条目都要被 `EventParser` 归一；只按 `post_type == "message"` 会静默吞掉电脑端消息。
 8. `message_sent` 私聊的 `user_id` 可能是“我”，对方在 `target_id`；群消息的会话键用 `group_id`。
-9. 自己的消息可能本地乐观气泡 + 服务器回显各一条，`ChatScreen` 按 message_id / localId + 同文本 + 时间窗去重，并在回显时补齐 seq/mediaUrl。
+9. 自己的消息可能本地乐观气泡 + 服务器回显各一条：回显先到时先作为独立消息，等 `EVT_SEND_OK` 的 localId+message_id 在 `markSent` 里按协议编号合并并删重复；不能用占位文案+时间窗认领。
 10. 历史游标必须同时传真实的 `message_id` 和 `message_seq`；有的协议端只认其中一个（实测认 id、忽略 seq，拿 seq 当 id 会返回空）；seq 缺失时才用 id 解析兜底。
 11. WS 帧必须按长度读满，跨分片拼接；不要用 `available()` 猜帧边界。
 12. HTTP 的 403 也值得重试（Cloudflare 边缘 1034/挑战，换边缘可能过）；但 WS 发送不能自动重试。
@@ -411,10 +419,14 @@ type bin\J2QQ.jad                       :: 应含 MIDlet-Permissions(socket/http
 22. 看门狗线程会阻止测试 JVM 退出：自测 `main` 结尾显式 `System.exit()`。
 23. 焦点会跑：发送/表情/点击消息区后把焦点还给输入框；语音模式不要乱抢。
 24. 长按输入框不再触发语音；语音入口是麦克风按钮：短按语音模式、长按相册。
-25. `ImageLoader` 的已缓存图/原始字节按容量和估算像素字节淘汰（各 2MB 上限），失败项 30s 后可重试；相同 URL 的等待者共享结果，改图片池时不要改坏这次语义。
+25. `ImageLoader` 的已缓存图/原始字节按容量和估算像素字节淘汰（各 2MB 上限），失败项 30s 后可重试；相同 URL 的等待者共享结果且全程受锁保护，改图片池时不要改坏这次语义；解码统一走 `decodeImage` 的像素上限。
 26. RMS 写由单写线程排队并先写条数头；半份快照会被读端丢弃。`Rms.LOCK` 仍不能绕，线程不能直接写可变对象。
 27. `Conversation.toLine` 的 preview 没有转义，而是压成单行；不要把未清洗的换行写进记录。
-28. 会话正文不落盘；`unread` 只在本次运行准确；冷启动 `hasNew` 是近似，不是未读数。
+28. 会话正文不落盘；`unread` 只在本次运行准确；冷启动 `hasNew` 是近似，不是未读数。`Conversation.toLine` 现在把 `hasNew` 写第 6 列，`fromLine` 兼容 5 列旧行。
+29. `Api` 的 WS 响应先完整读信封再校验 echo；不能为了“省内存”恢复读取 data 时立刻喂 Sink 的写法，错 echo 会污染当前请求。
+30. 聊天页不能按占位文案认领发送回显；回显先到只能作为独立消息，等 localId+message_id 回执再合并。未确认账号(`!selfVerified`)时任何 send 入口都拒绝。
+31. 清库前无标记、或先删 self 后删 chats，都会有掉电窗口：会丢旧 self 后无法识别残留聊天。当前顺序 + `j2qq_invalid` 标记不要改回去。
+32. 500 条窗口满时必须停止历史分页；不要沿用“前插后再从头部裁掉”的循环。
 
 ## 11. 修改流程和完成判据
 
@@ -441,7 +453,7 @@ type bin\J2QQ.jad                       :: 应含 MIDlet-Permissions(socket/http
 ## 12. 已知限制 / 待办
 
 - 真机还需要 `preverify` + jar 签名；目前只在 KEmulator/J2ME Loader 验证。
-- 图片发送进度/上限提示：现在超过 400KB 直接失败；每会话最多保留 500 条消息、最多 24 个活跃 ChatScreen，`ImageLoader` 缓存按 2MB/2MB 上限淘汰。
+- 图片发送进度/上限提示：现在超过 400KB 直接失败；每会话最多保留 500 条消息（到顶后不能继续翻更早页）、ChatScreen 缓存目标 24 个（界面栈里和有待发消息的页面不逐出，极端情况下可超过 24），`ImageLoader` 缓存按 2MB/2MB 上限淘汰。
 - 语音只发送与占位显示，没有基于 JSR-135 的语音播放；录音只在真机上可验证（KEmulator 无 `capture://audio`）。
 - `@` 提及只显示 `@QQ号`，没有解析群成员昵称。
 - `get_recent_contact` 在部分协议端是占位实现；冷启动未读只能近似。

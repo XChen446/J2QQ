@@ -16,7 +16,6 @@ import com.qq.client.net.ImageLoader;
  */
 public final class AvatarView {
 
-    private static final Hashtable attempted = new Hashtable();
     private static final Hashtable scaledCache = new Hashtable();
     private static final Vector scaledOrder = new Vector();
     private static final int MAX_SCALED_CACHE = 96;
@@ -45,15 +44,19 @@ public final class AvatarView {
     private static void drawByUrl(Graphics g, int x, int y, int d, int fallbackColor,
                                   String name, String url, boolean round) {
         if (url != null) {
+            String key = url + "#" + d + (round ? "#r" : "#s");
+            Image small = (Image) scaledCache.get(key); // 原图淘汰后缩略图仍可用
+            if (small != null) {
+                g.drawImage(small, x + (d - small.getWidth()) / 2,
+                        y + (d - small.getHeight()) / 2, Graphics.TOP | Graphics.LEFT);
+                return;
+            }
             Image img = ImageLoader.cached(url);
-            if (img == null && !ImageLoader.isFailed(url) && !ImageLoader.isLoading(url)
-                    && !attempted.containsKey(url)) {
-                attempted.put(url, "");
+            if (img == null && !ImageLoader.isFailed(url) && !ImageLoader.isLoading(url)) {
+                // 不记永久 attempted:原图被缓存淘汰后还会重新下载
                 ImageLoader.load(url, null);
             }
             if (img != null) {
-                String key = url + "#" + d + (round ? "#r" : "#s");
-                Image small = (Image) scaledCache.get(key);
                 if (small == null) {
                     small = scaleSquare(img, d, round);
                     if (small != null) {

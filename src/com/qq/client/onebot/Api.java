@@ -19,10 +19,9 @@ import com.qq.client.net.Sender;
  *    同一时刻只允许一条请求在飞,这样"当前请求的 Sink"就是确定的。
  *    (读取类动作走 HTTP 后,大列表不再占住这条队列。)
  *
- * 2) 大响应不进堆。get_friend_list 没有分页,几百好友就是几百 KB。
- *    data 字段把还在 socket 上的 Json.Reader 直接交给 Sink ——
- *    解析一个元素、转成 Friend、丢掉 Hashtable,内存跟"好友数量"成正比,
- *    不跟"响应字节数"成正比。
+ * 2) 先校验 echo 再交付 data。WS 现在只做发送/撤回(读取类动作走 HTTP),
+ *    响应都很小;拿到完整信封、确认 echo 属于当前请求之后,才把 data 交给 Sink。
+ *    以前在读到 data 的当时就流式消费,错 echo 的载荷会先污染当前接收器。
  *
  * 3) 有超时。串行队列最怕某条响应永远不来(协议端卡死),那样后面所有调用
  *    都会堵住。看门狗到点就把这条判失败并放行下一条。
@@ -198,10 +197,7 @@ public final class Api {
         }
     }
 
-    /**
-     * 流式调用。名字上的区分只是为了读代码时看清意图(全量列表 / 历史消息);
-     * 真正的差别在 Sink 里,不在这里。
-     */
+    /** 调用的兼容入口;WS 响应现在统一物化后在 finish 里交给 Sink。 */
     public String stream(String action, Hashtable params, Sink sink) {
         return call(action, params, sink);
     }
@@ -218,10 +214,15 @@ public final class Api {
 
     // ---------------- 信封 ----------------
 
-    /** 一条 WS 消息的顶层信封:字段表 + 是否已把 data 流式消费掉 */
+    /** 一条 WS 消息的顶层信封:字段表 + 已物化的 data。
+     *  WS 只剩发送/撤回这种小响应,必须先核对 echo 才能把 data 交给 Sink;
+     *  因此不再在读到 data 的当场流式消费(那时 echo 可能还在后面)。 */
     public static final class Envelope {
 
         public final Hashtable fields = new Hashtable();
+        public Object data = Json.NULL;
+        public boolean hasData;
+        /** 兼容旧调用;现在恒为 false */
         public boolean dataStreamed;
 
         public boolean isEvent() {
@@ -230,10 +231,8 @@ public final class Api {
     }
 
     /**
-     * 读一条消息的顶层对象。
-     *
-     * 遇到 data 时,如果当前请求是流式的,就地把它交给那个 Sink;
-     * 否则物化。其余字段一律物化(事件载荷都很小)。
+     * 读一条消息的顶层对象。data 也先物化:此时 echo 可能还没读到,
+     * 不能提前交给当前 Sink;等 finish() 校验 echo 后再消费。
      */
     public Envelope readEnvelope(Json.Reader r) throws IOException {
         // 必须真的消费掉 '{'。之前只 skipWs() 探了一下就往下读键,
@@ -245,18 +244,8 @@ public final class Api {
                 String k = r.parseString();
                 r.expect(':');
                 if ("data".equals(k)) {
-                    Sink s = null;
-                    synchronized (lock) {
-                        if (current != null) {
-                            s = current.sink;
-                        }
-                    }
-                    if (s != null) {
-                        s.consume(r);
-                        env.dataStreamed = true;
-                    } else {
-                        env.fields.put(k, r.parseValue());
-                    }
+                    env.data = r.parseValue();
+                    env.hasData = true;
                 } else {
                     env.fields.put(k, r.parseValue());
                 }
@@ -284,12 +273,14 @@ public final class Api {
         Pending p;
         synchronized (lock) {
             p = current;
-            if (p != null) {
-                String echo = Json.str(fields, "echo");
-                if (echo.length() > 0 && !echo.equals(p.echo)) {
-                    // 超时后迟到的旧回执:不能确认到当前请求上,保持 current 等真正响应。
-                    return;
-                }
+            if (p == null) {
+                return; // 没有在等响应的请求:迟到回执直接丢弃
+            }
+            String echo = Json.str(fields, "echo");
+            // 请求一定带 echo,响应必须原样回传;拿不到的不能当成当前请求的响应。
+            // 这里在交付 data 之前校验,所以错 echo 的载荷不会污染当前 Sink。
+            if (!p.echo.equals(echo)) {
+                return;
             }
             current = null;
         }
@@ -298,14 +289,24 @@ public final class Api {
         if ("failed".equals(status)) {
             ok = false;
         }
+        String why = msg;
+        if (!ok) {
+            if (why.length() == 0) {
+                why = "retcode=" + retcode;
+            }
+        }
         if (p != null && p.sink != null) {
+            if (env.hasData) {
+                try {
+                    p.sink.consume(Json.reader(Json.stringify(env.data)));
+                } catch (Throwable t) {
+                    ok = false;
+                    why = "响应数据解析失败: " + describe(t);
+                }
+            }
             if (ok) {
                 p.sink.done(true, "");
             } else {
-                String why = msg;
-                if (why.length() == 0) {
-                    why = "retcode=" + retcode;
-                }
                 p.sink.done(false, why);
             }
         }

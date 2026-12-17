@@ -40,7 +40,7 @@ public final class HttpsJob implements StepJob {
     private boolean truncated;
 
     // chunked 状态
-    private int chunkState;     // 0=读 size 行, 1=读数据, 2=消费块尾 CRLF
+    private int chunkState;     // 0=读 size 行, 1=读数据, 2=消费块尾 CRLF, 3=trailer
     private int chunkRemain;
 
     private final byte[] readBuf = new byte[MAX_CHUNK];
@@ -205,14 +205,10 @@ public final class HttpsJob implements StepJob {
         // chunked
         int produced = 0;
         while (produced == 0 && !done) {
-            if (len >= maxBytes) {
-                truncated = true;
-                done = true;
-                break;
-            }
             if (chunkState == 0) {
                 String sizeLine = HttpFetch.readLine(in);
                 if (sizeLine == null) {
+                    truncated = true; // 读不到下一个块头
                     done = true;
                     break;
                 }
@@ -230,9 +226,12 @@ public final class HttpsJob implements StepJob {
                 } catch (NumberFormatException e) {
                     throw new IOException("bad chunk size");
                 }
-                if (size <= 0) {
-                    done = true;
-                    break;
+                if (size < 0) {
+                    throw new IOException("bad chunk size");
+                }
+                if (size == 0) {
+                    chunkState = 3; // 正常终止块;还要读 trailer 到空行
+                    continue;
                 }
                 chunkRemain = size;
                 chunkState = 1;
@@ -242,11 +241,13 @@ public final class HttpsJob implements StepJob {
                 int room = maxBytes - len;
                 int want = Math.min(MAX_CHUNK, Math.min(chunkRemain, room));
                 if (want <= 0) {
+                    truncated = true; // 块还没完但已经到上限
                     done = true;
                     break;
                 }
                 int r = in.read(readBuf, 0, want);
                 if (r < 0) {
+                    truncated = true; // 块数据中途 EOF
                     done = true;
                     break;
                 }
@@ -256,18 +257,32 @@ public final class HttpsJob implements StepJob {
                 if (chunkRemain == 0) {
                     chunkState = 2;
                 }
-                if (len >= maxBytes) {
-                    done = true;
-                }
                 break;
             }
-            // chunkState == 2: 块数据后的 CRLF(line 为 \r\n 时 readLine 返回空串)
-            String crlf = HttpFetch.readLine(in);
-            if (crlf == null) {
+            if (chunkState == 2) {
+                String crlf = HttpFetch.readLine(in);
+                if (crlf == null) {
+                    truncated = true; // 块尾 CRLF 中途 EOF
+                    done = true;
+                    break;
+                }
+                if (crlf.length() != 0) {
+                    throw new IOException("chunked 缺少 CRLF");
+                }
+                chunkState = 0;
+                continue;
+            }
+            // chunkState == 3:读 trailer,空行表示整个响应正常结束
+            String trailer = HttpFetch.readLine(in);
+            if (trailer == null) {
+                truncated = true;
                 done = true;
                 break;
             }
-            chunkState = 0;
+            if (trailer.length() == 0) {
+                done = true;
+                break;
+            }
         }
         return produced;
     }

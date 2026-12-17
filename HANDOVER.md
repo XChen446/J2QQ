@@ -468,7 +468,10 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - **测试**：新增 Json 大整数、OneBot 群历史自身消息/媒体段配对、Api 错 echo、
   Conversation 坏键等断言；`check.bat` 264 项全部通过。
 - **性能**：前插历史只对新增页做 `UI.wrap`，现有消息复用换行结果；会话缓存写盘
-  在 500ms 窗口内合并；头像缩放缓存最多 96 项。
+  在 500ms 窗口内合并；头像缩放缓存最多 96 项；消息标签页按时间做稳定归并排序（CLDC
+  没有 `Arrays.sort` 可用）。
+- **测试环境**：0-RTT 自签证书每次 `check.bat` 重新生成（只有 2 天有效期），避免隔天
+  因证书过期误报。
 
 ## 9. 合规
 

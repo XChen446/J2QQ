@@ -1918,12 +1918,24 @@ public class ChatScreen extends Screen {
     /** 长按媒体:保存到手机 / 系统打开 */
     private void openMediaMenu(Message m) {
         saveMsg = m;
+        boolean canRecall = m.me && m.state == Message.ST_NORMAL
+                && m.id != null && m.id.length() > 0;
         if (m.media == Message.MEDIA_IMAGE) {
-            menuMode = 3;
-            openMenu(new String[] { "保存图片到手机", "取消" });
+            if (canRecall) {
+                menuMode = 6;
+                openMenu(new String[] { "撤回该消息", "保存图片到手机", "取消" });
+            } else {
+                menuMode = 3;
+                openMenu(new String[] { "保存图片到手机", "取消" });
+            }
         } else {
-            menuMode = 4;
-            openMenu(new String[] { "保存文件到手机", "用系统打开", "取消" });
+            if (canRecall) {
+                menuMode = 7;
+                openMenu(new String[] { "撤回该消息", "保存文件到手机", "用系统打开", "取消" });
+            } else {
+                menuMode = 4;
+                openMenu(new String[] { "保存文件到手机", "用系统打开", "取消" });
+            }
         }
     }
 
@@ -2005,6 +2017,32 @@ public class ChatScreen extends Screen {
                 saveMedia(saveMsg);
             } else if (index == 1 && saveMsg != null) {
                 openExternal(saveMsg.mediaUrl);
+            }
+            saveMsg = null;
+            repaint();
+            return;
+        }
+        if (menuMode == 6) {
+            if (saveMsg != null) {
+                if (index == 0) {
+                    session.sendRecall(friend, saveMsg.id);
+                } else if (index == 1) {
+                    saveMedia(saveMsg);
+                }
+            }
+            saveMsg = null;
+            repaint();
+            return;
+        }
+        if (menuMode == 7) {
+            if (saveMsg != null) {
+                if (index == 0) {
+                    session.sendRecall(friend, saveMsg.id);
+                } else if (index == 1) {
+                    saveMedia(saveMsg);
+                } else if (index == 2) {
+                    openExternal(saveMsg.mediaUrl);
+                }
             }
             saveMsg = null;
             repaint();

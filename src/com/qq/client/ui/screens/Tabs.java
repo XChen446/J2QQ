@@ -254,17 +254,7 @@ class MsgTab extends Tab {
             r.hasNew = session.hasNew(key);
             data.addElement(r);
         }
-        // 最近说话的排前面(会话数很小,插入排序足够)
-        for (int i = 1; i < data.size(); i++) {
-            MsgRow cur = (MsgRow) data.elementAt(i);
-            long ck = sortKey(cur);
-            int j = i - 1;
-            while (j >= 0 && sortKey((MsgRow) data.elementAt(j)) < ck) {
-                data.setElementAt(data.elementAt(j), j + 1);
-                j--;
-            }
-            data.setElementAt(cur, j + 1);
-        }
+        sortRows();
         list.clear();
         for (int i = 0; i < data.size(); i++) {
             list.add(data.elementAt(i));
@@ -278,6 +268,54 @@ class MsgTab extends Tab {
             return r.time;
         }
         return r.unread > 0 ? 1 : 0;
+    }
+
+    /** 按时间倒序的稳定归并排序:CLDC 没有 Arrays.sort/Collections.sort。 */
+    private void sortRows() {
+        int n = data.size();
+        if (n < 2) {
+            return;
+        }
+        Vector src = data;
+        Vector dst = new Vector(n);
+        for (int i = 0; i < n; i++) {
+            dst.addElement(null);
+        }
+        for (int width = 1; width < n; width *= 2) {
+            for (int start = 0; start < n; start += 2 * width) {
+                int mid = Math.min(start + width, n);
+                int end = Math.min(start + 2 * width, n);
+                int l = start;
+                int rr = mid;
+                int k = start;
+                while (l < mid && rr < end) {
+                    MsgRow a = (MsgRow) src.elementAt(l);
+                    MsgRow b = (MsgRow) src.elementAt(rr);
+                    if (sortKey(a) >= sortKey(b)) {
+                        dst.setElementAt(a, k++);
+                        l++;
+                    } else {
+                        dst.setElementAt(b, k++);
+                        rr++;
+                    }
+                }
+                while (l < mid) {
+                    dst.setElementAt(src.elementAt(l++), k++);
+                }
+                while (rr < end) {
+                    dst.setElementAt(src.elementAt(rr++), k++);
+                }
+            }
+            Vector tmp = src;
+            src = dst;
+            dst = tmp;
+        }
+        if (src != data) {
+            data.removeAllElements();
+            for (int i = 0; i < src.size(); i++) {
+                data.addElement(src.elementAt(i));
+            }
+        }
     }
 
     private void paintMsgRow(Graphics g, Object rowObj, int ry, boolean selected) {

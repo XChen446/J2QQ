@@ -875,13 +875,22 @@ public class Session implements OneBotWs.Listener {
      * 而不是靠超时猜。
      */
     public void sendMsg(final String key, String text, final String localId) {
+        sendMsgSegments(key, Segment.textSegments(text), localId);
+    }
+
+    /** 发送任意消息段(文本/@/图片等),供输入框组装 at 段时使用。 */
+    public void sendMsgSegments(final String key, Vector segs, final String localId) {
         Api a = api;
         if (a == null || !selfVerified) {
             postEvent(EVT_SEND_FAIL, new String[] { localId,
                     a == null ? "未连接" : "尚未确认账号" });
             return;
         }
-        sendVia(a, key, Segment.textSegments(text), localId);
+        if (segs == null || segs.size() == 0) {
+            postEvent(EVT_SEND_FAIL, new String[] { localId, "空消息" });
+            return;
+        }
+        sendVia(a, key, segs, localId);
     }
 
     /** 发一张图片。超过上限直接回失败,不把堆撑爆。 */

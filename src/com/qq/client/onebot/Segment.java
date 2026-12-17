@@ -254,4 +254,106 @@ public final class Segment {
         segs.addElement(seg);
         return segs;
     }
+
+    /** 输入框里一个待发送的 @ 目标:显示为 token(含 @),协议段用 id。 */
+    public static final class Mention {
+        public final String token;
+        public final long id;
+
+        public Mention(String token, long id) {
+            this.token = token == null ? "" : token;
+            this.id = id;
+        }
+    }
+
+    /** 单个 at 段。protocol 要求 qq 为字符串或数字,这里统一发字符串。 */
+    public static Hashtable atSegment(long qq) {
+        Hashtable seg = new Hashtable();
+        seg.put("type", "at");
+        Hashtable data = new Hashtable();
+        data.put("qq", Long.toString(qq));
+        seg.put("data", data);
+        return seg;
+    }
+
+    /**
+     * 把输入框文本组装成消息段:匹配到的待发送 @ 目标改成真正的 at 段,
+     * 其余文字仍按 text 段发。token 按字面量匹配,并要求后面是空白/文本结尾,
+     * 避免 "@Ann" 命中 "@Anna";匹配不到(用户删改了)就退化为普通文本。
+     * 纯函数,供 ChatScreen.doSend 和离线自测使用。
+     */
+    public static Vector textWithMentions(String text, Vector mentions) {
+        String raw = text == null ? "" : text;
+        if (mentions == null || mentions.size() == 0) {
+            return textSegments(raw.trim());
+        }
+        Vector segs = new Vector();
+        int pos = 0;
+        boolean matched = false;
+        while (pos < raw.length()) {
+            Mention best = null;
+            int bestAt = -1;
+            for (int i = 0; i < mentions.size(); i++) {
+                Object o = mentions.elementAt(i);
+                if (!(o instanceof Mention)) {
+                    continue;
+                }
+                Mention m = (Mention) o;
+                if (m.id <= 0 || m.token.length() == 0) {
+                    continue;
+                }
+                int k = findMention(raw, pos, m.token);
+                if (k < 0) {
+                    continue;
+                }
+                if (best == null || k < bestAt
+                        || (k == bestAt && m.token.length() > best.token.length())) {
+                    best = m;
+                    bestAt = k;
+                }
+            }
+            if (best == null) {
+                break;
+            }
+            addMentionText(segs, raw.substring(pos, bestAt));
+            segs.addElement(atSegment(best.id));
+            matched = true;
+            pos = bestAt + best.token.length();
+            if (pos < raw.length() && raw.charAt(pos) <= ' ') {
+                pos++; // 吞掉插入 @ 时带的那个分隔空格
+            }
+        }
+        if (!matched) {
+            return textSegments(raw.trim());
+        }
+        if (pos < raw.length()) {
+            addMentionText(segs, raw.substring(pos));
+        }
+        if (segs.size() == 0) {
+            return textSegments(raw.trim());
+        }
+        return segs;
+    }
+
+    private static int findMention(String text, int from, String token) {
+        if (token == null || token.length() == 0) {
+            return -1;
+        }
+        int k = text.indexOf(token, from);
+        while (k >= 0) {
+            int end = k + token.length();
+            if (end >= text.length() || text.charAt(end) <= ' ') {
+                return k;
+            }
+            k = text.indexOf(token, k + 1);
+        }
+        return -1;
+    }
+
+    private static void addMentionText(Vector segs, String text) {
+        if (text == null || text.length() == 0 || text.trim().length() == 0) {
+            return;
+        }
+        segs.addElement(textSegments(text).elementAt(0));
+    }
 }

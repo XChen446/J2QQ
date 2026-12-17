@@ -28,7 +28,7 @@
   3. `src/` 下不存在对 `Protocol` / `NetThread` / `Session.login` 的引用。
 - 当前仓库只有 `src/` 是活代码；旧的客户端/桥/私服/部署脚本留在 `legacy/`，**已 gitignore，不在构建和运行路径中，也绝不作为参考实现**。
 - 已实现功能：私聊/群聊文本、图片、收藏表情、JSR-135 语音发送；历史回填和向上分页；撤回；群通知/戳一戳；会话列表 RMS 缓存和冷启动近似未读；好友分组、群列表；群头像和群聊发言人；全屏看图；自带 TLS 1.0–1.3（含会话恢复和 0-RTT）；断线重连；后台保活设置；离线演示模式。
-- 唯一门禁是 `check.bat`（当前 268 项断言）；产物只通过 `build.bat` 生成：
+- 唯一门禁是 `check.bat`（当前 274 项断言）；产物只通过 `build.bat` 生成：
   - `bin/J2QQ.jar`：最终 jar；
   - `bin/J2QQ.jad`：含四条权限。
 - 仍然受限或未做的事项见 §12；不要因为“顺手”去补兜底逻辑。
@@ -331,8 +331,9 @@ j2qq/
 - 全屏 `Canvas`（`UIManager`）；目标 360×640 触屏优先。主界面四标签：**消息 / 好友 / 群 / 我的**；另有连接页、资料页、设置页、相册/文件选择页。
 - `ChatScreen` 的主要行为：
   - 左右气泡 + 头像；群聊气泡显示发言人，群聊头像圆形，私聊/好友/用户头像方形（回退首字同样分圆/方）。
+  - 撤回菜单只由**长按自己发的消息**弹出；短按不再弹。长按别人头像把 `@昵称 ` 插入输入框，发送时由 `Segment.textWithMentions` 组装成 `at` 段（群聊用 `senderId`，私聊用对方 id；id 无效退化为普通文本）。
   - 进聊天页回填最近 20 条（打开前已有实时消息也会按时间稳定合并）；滚动到顶松手 250ms 后向上翻一页 50 条；去重、保持旧首条视口、`loadingOlder`；每会话 500 条窗口满后明确停止翻页。
-  - 点自己发的消息弹撤回菜单；别人撤回显示灰字；点图片全屏看原图（黑底、等比缩放、不放大、再点/按键退出，原图未缓存时异步升级）。
+  - 点图片全屏看原图（黑底、等比缩放、不放大、再点/按键退出，原图未缓存时异步升级）；别人撤回显示灰字。
   - 长按图片/文件弹「保存到手机」；`MEDIA_FILE` 点按走外部/保存；`MEDIA_VOICE` 目前只显示 `[语音]` 占位，没有播放。
   - 发送区左侧是自绘**麦克风按钮**（不再用“+”）：**短按 <500ms** 进语音模式（输入框→「按住 说话」），**长按 ≥500ms** 打开相册/文件选择；语音模式下左侧按钮显示「键盘」，点它或返回键退出语音模式。
   - 语音模式：按住语音条录音，松手发送；上滑 >40px 显示「松开 取消」并取消；最长 60s；上限 512KB；录音失败弹「录音失败/不支持」文案；退出页面/隐藏会取消并丢弃迟到回调。
@@ -353,12 +354,12 @@ j2qq/
 ### 9.1 命令
 
 ```bat
-check.bat    :: 语法检查 + 268 项离线断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP
+check.bat    :: 语法检查 + 274 项离线断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP
 build.bat    :: stubs -> 编译 -> jar -> ClassFixer -> 校验 -> jad
 ```
 
-- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 7 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言 268：
-  - Json 45、WsFrame 39、OneBot 75、Api 34、HttpApi 29、Conversation 10、Voice 8、TLS 28。
+- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 7 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言 274：
+  - Json 45、WsFrame 39、OneBot 81、Api 34、HttpApi 29、Conversation 10、Voice 8、TLS 28。
 - `build.bat` 七步：stubs → compile client → resources → ClassFixer/ClassCheck → jar + class fix → verify（无 `javax/microedition` + ClassCheck） → jad。
 - 成功标准：`check.bat` 退出 0；`build.bat` 退出 0；生成 `bin/J2QQ.jar` 和 `bin/J2QQ.jad`。
 - 手动复核：

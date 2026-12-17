@@ -14,6 +14,7 @@ import com.qq.client.model.Message;
 import com.qq.client.net.FileUtil;
 import com.qq.client.net.ImageLoader;
 import com.qq.client.net.VoiceRecorder;
+import com.qq.client.onebot.Segment;
 import com.qq.client.ui.AvatarView;
 import com.qq.client.ui.Button;
 import com.qq.client.ui.Field;
@@ -61,10 +62,15 @@ public class ChatScreen extends Screen {
     private int pressStartY = 0;
     private Message tapCandidate = null;
     private Message tapAny = null;
+    /** 按下时命中的他人头像:长按松手后插入 @ */
+    private Message tapAvatar = null;
+    private int pressStartX = 0;
     private Message selMsg = null;
     private Message saveMsg = null;
     private long pressMs = 0;
     private int menuMode = 0;
+    /** 输入框里由长按头像插入的 @ 目标;发送时组装成 at 段 */
+    private final Vector pendingMentions = new Vector();
     private boolean loadingOlder;
     private boolean noMoreOlder;
     /** 首批历史:每个 ChatScreen 只请求一次;失败/离开后允许重试 */
@@ -917,18 +923,21 @@ public class ChatScreen extends Screen {
     }
 
     private void doSend() {
-        String text = input.trimValue();
+        String raw = input.getValue();
+        String text = raw.trim();
         if (text.length() == 0) {
             return;
         }
+        Vector segs = Segment.textWithMentions(raw, pendingMentions);
         input.clear();
+        pendingMentions.removeAllElements();
         String localId = newLocalId();
         Message m = new Message(text, true);
         m.time = System.currentTimeMillis() / 1000;
         m.localId = localId;
         m.state = Message.ST_SENDING;
         addMessage(m);
-        session.sendMsg(friend, text, localId);
+        session.sendMsgSegments(friend, segs, localId);
         emojiOpen = false;
         // 焦点必须还给输入框:否则点过「发送」之后键盘输入不再进来,
         // 用户会以为"发不出去"(模拟器里尤其致命,因为点输入框会弹 TextBox)
@@ -1535,6 +1544,66 @@ public class ChatScreen extends Screen {
         return null;
     }
 
+    /** 命中群聊/私聊的气泡左侧头像(只有别人发的消息才有头像) */
+    private Message hitAvatar(int px, int py) {
+        if (px < 4 || px >= 22) {
+            return null;
+        }
+        int y = msgAreaY + msgAreaH - 4 - totalH + scrollPx;
+        for (int i = 0; i < msgs.size(); i++) {
+            Message m = (Message) msgs.elementAt(i);
+            Vector wl = (Vector) msgLines.elementAt(i);
+            int mh = msgHeight(m, wl);
+            if (py >= y && py < y + mh) {
+                if (m.me || m.state == Message.ST_SYSTEM
+                        || m.state == Message.ST_RECALLED) {
+                    return null;
+                }
+                int top = y + senderLineH(m) + 2;
+                return py >= top && py < top + 18 ? m : null;
+            }
+            y += mh + 8;
+        }
+        return null;
+    }
+
+    /** 长按他人头像:把 @昵称 放进输入框;有有效 id 时发送会变成 at 段。 */
+    private void mentionFromAvatar(Message target) {
+        if (target == null || target.me) {
+            return;
+        }
+        String name;
+        long id;
+        if (session.isGroup(friend)) {
+            name = target.sender;
+            if (name == null || name.length() == 0) {
+                name = "成员";
+            }
+            id = target.senderId;
+        } else {
+            name = session.displayName(friend);
+            if (name == null || name.length() == 0) {
+                name = "好友";
+            }
+            id = Friend.idOf(friend);
+        }
+        String token = "@" + name;
+        if (input.getValue().length() + token.length() + 1 > input.maxLen) {
+            ui.alert("输入框已满");
+            return;
+        }
+        if (voiceMode) {
+            setVoiceMode(false);
+        }
+        emojiOpen = false;
+        input.insert(token + " ");
+        if (id > 0) {
+            pendingMentions.addElement(new Segment.Mention(token, id));
+        }
+        setFocus(input);
+        repaint();
+    }
+
     /** 下载并缩放图片,完成后刷新消息高度 */
     private void loadImage(final Message m) {
         if (m.media != Message.MEDIA_IMAGE || m.imgState == 1 || m.imgState == 2) {
@@ -1656,6 +1725,7 @@ public class ChatScreen extends Screen {
     }
 
     public void pointerPressed(int px, int py) {
+        tapAvatar = null;
         if (viewerImg != null) {
             return; // 松手时退出,见 pointerReleased
         }
@@ -1714,10 +1784,12 @@ public class ChatScreen extends Screen {
             }
             msgDragging = true;
             msgLastY = py;
+            pressStartX = px;
             pressStartY = py;
             pressMs = System.currentTimeMillis();
             tapCandidate = hitMsg(px, py);
             tapAny = hitAny(px, py);
+            tapAvatar = hitAvatar(px, py);
             return;
         }
         msgDragging = false;
@@ -1783,7 +1855,14 @@ public class ChatScreen extends Screen {
         if (msgDragging) {
             msgDragging = false;
             boolean longPress = System.currentTimeMillis() - pressMs > LONG_PRESS_MS;
-            if (Math.abs(py - pressStartY) < 6) {
+            if (Math.abs(py - pressStartY) < 6 && Math.abs(px - pressStartX) < 6) {
+                if (longPress && tapAvatar != null) {
+                    mentionFromAvatar(tapAvatar);
+                    tapAvatar = null;
+                    tapAny = null;
+                    tapCandidate = null;
+                    return;
+                }
                 if (longPress && tapAny != null && tapAny.state == Message.ST_NORMAL
                         && ((tapAny.media == Message.MEDIA_IMAGE && tapAny.imgState == 2)
                             || tapAny.media == Message.MEDIA_FILE)) {
@@ -1813,7 +1892,7 @@ public class ChatScreen extends Screen {
                     openViewer(img);
                     return;
                 }
-                if (tapCandidate != null) {
+                if (longPress && tapCandidate != null) {
                     selMsg = tapCandidate;
                     tapCandidate = null;
                     if (selMsg.state == Message.ST_FAILED) {
@@ -1830,6 +1909,7 @@ public class ChatScreen extends Screen {
             }
             tapAny = null;
             tapCandidate = null;
+            tapAvatar = null;
             return;
         }
         super.pointerReleased(px, py);

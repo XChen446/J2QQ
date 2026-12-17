@@ -146,6 +146,21 @@ public class OneBotSelfTest {
         check("语音段 file 保留 base64 前缀",
                 "base64://AAAA".equals(Json.str(Json.map(Json.map(rec.elementAt(0)), "data"),
                         "file")));
+
+        Vector mentions = new Vector();
+        mentions.addElement(new Segment.Mention("@小明", 20002L));
+        Vector mixed = Segment.textWithMentions("hi @小明 there", mentions);
+        check("提及组装 3 段", mixed.size() == 3);
+        check("文字前段", "text".equals(Json.str(Json.map(mixed.elementAt(0)), "type")));
+        check("中间是 at 段", "at".equals(Json.str(Json.map(mixed.elementAt(1)), "type"))
+                && "20002".equals(Json.str(Json.map(Json.map(mixed.elementAt(1)), "data"), "qq")));
+        check("文字后段", "text".equals(Json.str(Json.map(mixed.elementAt(2)), "type")));
+        Vector only = Segment.textWithMentions("@小明 ", mentions);
+        check("只有提及时只有一个 at 段", only.size() == 1
+                && "at".equals(Json.str(Json.map(only.elementAt(0)), "type")));
+        Vector no = Segment.textWithMentions("@小明2 hi", mentions);
+        check("前缀相同不误命中", no.size() == 1
+                && "text".equals(Json.str(Json.map(no.elementAt(0)), "type")));
     }
 
     // ---- 4. 私聊消息 ----

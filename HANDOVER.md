@@ -45,7 +45,7 @@ J2ME 手机 ←OneBot 11 over WebSocket→ 协议端
 ### 2.2 构建
 
 ```bat
-check.bat    :: 语法检查 + 268 项离线断言
+check.bat    :: 语法检查 + 274 项离线断言
 build.bat    :: stubs -> 编译 -> jar -> 类文件后处理 -> 校验 -> jad
 ```
 
@@ -258,7 +258,7 @@ j2qq/
 ## 8. 怎么验证
 
 ```bat
-check.bat     :: 语法 + 268 项断言（0-RTT 用例需要环境里有 openssl,没有则 SKIP）,应当几秒内退出 0
+check.bat     :: 语法 + 274 项断言（0-RTT 用例需要环境里有 openssl,没有则 SKIP）,应当几秒内退出 0
 build.bat     :: 产物 bin\J2QQ.jar + bin\J2QQ.jad（已含 ClassFixer）
 ```
 
@@ -370,7 +370,7 @@ src/com/qq/client/store/Rms.java             STORE_CHATS = j2qq_chats
 - 设置「后台保持连接」默认开；关闭后 `pauseApp` 断开，`startApp` 重连（仍走轻量探活）
 - RMS 读写加了一把进程内锁：保存线程各自 new，同一个 RecordStore 并发写会互相踩
 - 验证：`ConversationSelfTest` 10 项（字段往返、预览压单行、空预览、坏行、hasNew 持久化）；
-  `check.bat` 共 268 项
+  `check.bat` 共 274 项
 - **限制**：OneBot 11 没有未读接口；切后台期间若进程被杀，只能得到“有新消息”近似；
   消息正文不持久化
 
@@ -429,7 +429,7 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - 连接/TLS 握手/响应头仍在 `open` 里阻塞（交给网络层，不做超时）；park 只在 `step()` 返回后
   发生，没数据时 worker 仍会被卡；不扫描 EOF，resume 时 read 返回 -1 才知道结束。
   没有 watchdog、没有 body 总超时（尽力而为）。
-- 验证：`check.bat` 268 项（新增 VoiceSelfTest 8 项用 JDK stub 模拟）；
+- 验证：`check.bat` 274 项（新增 VoiceSelfTest 8 项用 JDK stub 模拟）；
   图片加载需要真机/KEmulator 网络路径，未做离线单测；
   build 后需在 KEmulator 里实测媒体/头像加载与慢请求是否继续推进。
 
@@ -466,7 +466,7 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
   300；每会话 500 条、最多 24 个活跃 ChatScreen；ImageLoader 等待者共享、失败 30s 过期、
   解码/原始缓存各约 2MB 上限；截断的 HTTP/HTTPS body 返回失败。
 - **测试**：新增 Json 大整数、OneBot 群历史自身消息/媒体段配对、Api 错 echo、
-  Conversation 坏键等断言；`check.bat` 268 项全部通过。
+  Conversation 坏键等断言；`check.bat` 274 项全部通过。
 - **性能**：前插历史只对新增页做 `UI.wrap`，现有消息复用换行结果；会话缓存写盘
   在 500ms 窗口内合并；头像缩放缓存最多 96 项；消息标签页按时间做稳定归并排序（CLDC
   没有 `Arrays.sort` 可用）。
@@ -483,7 +483,13 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - **存储/已读**：`Conversation` 行增加可选第 6 列 hasNew 并兼容 5 列旧行；`addMessage` 返回是否真的插入，重复入站不再加未读；`clearAccountData` 的失效标记见上；同类排队保存只留最新快照、好友/群先按 4000 上限截断再序列化。
 - **媒体/并发**：`ImageLoader` 的 cache/rawCache/pending/failed 与预算记账统一受 `LOCK`，回调在锁外通知；新增 `decodeImage`（解码前读 JPEG/PNG/GIF 头，像素上限 524288），气泡/全屏/本地图统一走它。`HttpsJob` chunked 解析在块头/块数据/CRLF/trailer 遇到 EOF 一律 `truncated`，读到终止块+trailer 才算成功。
 - **UI 小项**：撤回确认后 `recalcTotals` 更新行高与滚动范围；图片/语音失败文案不再承诺点击重发；`AvatarView` 去掉永久的 attempted，先查缩放缓存；`trimChats` 用 `UIManager.containsScreen` 保护整个界面栈。
-- **检查**：`check.bat` 268 项全部通过（Api 34、Conversation 10）；新增错 echo 不污染 data、空 echo 不放行、hasNew 往返等断言。
+- **检查**：`check.bat` 274 项全部通过（Api 34、Conversation 10）；新增错 echo 不污染 data、空 echo 不放行、hasNew 往返等断言。
+
+## 8.10 长按撤回与 @ 提及（本轮）
+
+- 撤回菜单改成长按自己消息才弹；短按不再弹。
+- 长按他人头像把 `@昵称 ` 放进输入框；`Segment.textWithMentions` 按 token 边界匹配后组 `at` 段（id 来自 `Message.senderId`；id 无效时普通文本）。`OneBotSelfTest` 覆盖混合段/只有 at/前缀不误命中。
+- `check.bat` 274 项。
 
 ## 9. 合规
 

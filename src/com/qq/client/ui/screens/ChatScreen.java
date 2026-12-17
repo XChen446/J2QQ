@@ -93,6 +93,8 @@ public class ChatScreen extends Screen {
     private int viewerSeq;
     /** 全屏看图的 MMAPI 原生 GIF 播放(可选,设备不支持就退回静态首帧) */
     private NativeGifPlayer nativeGif;
+    /** 半透明 GIF 角标的缓存图(第一次画时生成) */
+    private Image gifBadge;
     /** 全屏看图底部的单行提示(空=不显示);不能用会盖住图片的弹窗 */
     private String viewerHint;
 
@@ -1499,12 +1501,18 @@ public class ChatScreen extends Screen {
         });
     }
 
-    /** 气泡左下角的小 GIF 角标(黑底白字,轻量绘制,不含动画) */
+    /** 气泡左下角的小 GIF 角标:半透明灰底 + 浅色小字,不含动画。 */
     private void paintGifBadge(Graphics g, int imgX, int imgY, int imgW, int imgH) {
-        g.setFont(UI.F_SMALL);
-        int tw = UI.F_SMALL.stringWidth("GIF");
-        int bw = tw + 6;
-        int bh = UI.F_SMALL.getHeight() + 2;
+        Image badge = gifBadge;
+        if (badge == null) {
+            badge = createGifBadge();
+            if (badge == null) {
+                return;
+            }
+            gifBadge = badge;
+        }
+        int bw = badge.getWidth();
+        int bh = badge.getHeight();
         int bx = imgX + 2;
         int by = imgY + imgH - bh - 2;
         if (by < imgY + 1) {
@@ -1513,10 +1521,37 @@ public class ChatScreen extends Screen {
         if (bx + bw > imgX + imgW - 1) {
             bx = imgX + Math.max(1, imgW - bw - 1);
         }
-        g.setColor(0x000000);
-        g.fillRect(bx, by, bw, bh);
-        g.setColor(0xFFFFFF);
-        g.drawString("GIF", bx + 3, by + 1, Graphics.TOP | Graphics.LEFT);
+        g.drawImage(badge, bx, by, Graphics.TOP | Graphics.LEFT);
+    }
+
+    /** 生成半透明灰色 GIF 小角标(黑色不透明 fillRect 做不到 alpha,只能先做成 ARGB 图)。 */
+    private Image createGifBadge() {
+        try {
+            int tw = UI.F_SMALL.stringWidth("GIF");
+            int fh = UI.F_SMALL.getHeight();
+            int bw = tw + 4;
+            int bh = fh + 1;
+            Image tmp = Image.createImage(bw, bh);
+            Graphics bg = tmp.getGraphics();
+            bg.setColor(0x606060);
+            bg.fillRect(0, 0, bw, bh);
+            bg.setColor(0xFFFFFF);
+            bg.setFont(UI.F_SMALL);
+            bg.drawString("GIF", 2, 0, Graphics.TOP | Graphics.LEFT);
+            int[] pix = new int[bw * bh];
+            tmp.getRGB(pix, 0, bw, 0, 0, bw, bh);
+            for (int i = 0; i < pix.length; i++) {
+                int rgb = pix[i] & 0xFFFFFF;
+                if (rgb == 0x606060) {
+                    pix[i] = 0x80606060; // 50% 透明灰底
+                } else {
+                    pix[i] = 0xCC000000 | rgb; // 浅色文字 80% 不透明
+                }
+            }
+            return Image.createRGBImage(pix, bw, bh, true);
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     /** 全屏看图底部单行灰字提示:小黑底,不弹窗、不遮住图片中央 */

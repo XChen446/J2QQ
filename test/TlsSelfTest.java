@@ -8,6 +8,7 @@ import javax.net.ssl.SSLSocket;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -294,12 +295,15 @@ public class TlsSelfTest {
         File dir = new File("bin");
         File cert = new File(dir, "tls-early-cert.pem");
         File key = new File(dir, "tls-early-key.pem");
-        if (!cert.isFile() || !key.isFile()) {
-            Process gen = new ProcessBuilder(opensslPath, "req", "-x509", "-newkey", "rsa:2048",
-                    "-keyout", key.getPath(), "-out", cert.getPath(), "-days", "2",
-                    "-nodes", "-subj", "/CN=localhost").redirectErrorStream(true)
-                    .redirectOutput(new File("bin/tls-early-keygen.log")).start();
-            gen.waitFor();
+        // 每次都重新生成:自签证书只有 2 天有效期,复用旧文件会让 check.bat 隔天莫名失败。
+        cert.delete();
+        key.delete();
+        Process gen = new ProcessBuilder(opensslPath, "req", "-x509", "-newkey", "rsa:2048",
+                "-keyout", key.getPath(), "-out", cert.getPath(), "-days", "2",
+                "-nodes", "-subj", "/CN=localhost").redirectErrorStream(true)
+                .redirectOutput(new File("bin/tls-early-keygen.log")).start();
+        if (gen.waitFor() != 0 || !cert.isFile() || !key.isFile()) {
+            throw new IOException("生成 0-RTT 测试证书失败");
         }
         ServerSocket probe = new ServerSocket(0);
         final int port = probe.getLocalPort();

@@ -217,7 +217,7 @@ j2qq/
 |---|---|---|---|
 | `Friend` | `long id`、`int kind`（0 私聊/1 群）、`name`、`remark`、`unread`、`status`、`category` | 会话主体，同时表示好友和群；`key()` 返回 `u<id>` / `g<id>`，**会话唯一标识是 key，不是昵称**；`idOf/kindOf/placeholderName` | `toLine/fromLine`：id、kind、name、remark、category；保留转义（反斜杠 / 制表符 / 换行） |
 | `Group` | `long groupId`、`String groupName`、`int memberCount` | 仅表示群列表项；生命周期与会话不同（登录时全量拉取 vs 消息触发创建）；`toFriend()` 转成群会话 | `toLine` = groupId、memberCount、Friend.toLine |
-| `Message` | `text`、`me`、`time`（秒）、`localId`（本地乐观气泡标识）、`id`（协议 message_id，可 null）、`seq`（long）、`state`、`media`、`mediaUrl`、`imgState`、`imgW`、`imgH`、`img`、`failWhy`、`sender`、`senderId` | 一条聊天气泡；`state` 为 `ST_NORMAL/RECALLED/SYSTEM/SENDING/FAILED`；`media` 为 `MEDIA_TEXT/IMAGE/FILE/VOICE`；`countable()` 排除系统行/撤回行和空文本；`localId` 与 `id` 分离，回显/回执只更新协议字段 | 不持久化；只活在 ChatScreen 的消息列表里 |
+| `Message` | `text`、`me`、`time`（秒）、`localId`（本地乐观气泡标识）、`id`（协议 message_id，可 null）、`seq`（long）、`state`、`media`、`mediaUrl`、`imgState`、`imgW`、`imgH`、`img`、`gif`、`failWhy`、`sender`、`senderId` | 一条聊天气泡；`state` 为 `ST_NORMAL/RECALLED/SYSTEM/SENDING/FAILED`；`media` 为 `MEDIA_TEXT/IMAGE/FILE/VOICE`；`countable()` 排除系统行/撤回行和空文本；`localId` 与 `id` 分离，回显/回执只更新协议字段 | 不持久化；只活在 ChatScreen 的消息列表里 |
 | `Conversation` | `key`、`preview`、`time`、`unread`、`lastSeen`、`hasNew` | 会话列表轻量缓存；`unread` 只有本次运行内准确；`hasNew` 是跨重启保留的近似未读标志 | `toLine/fromLine`：key、time、unread、lastSeen、preview、hasNew（第 6 列可选，旧 5 列行仍可读）；preview 压成单行 |
 | `Presence` | 常量 `OFFLINE/ONLINE/BUSY/AWAY/UNKNOWN` | 好友列表没有在线状态，好友一律 `UNKNOWN`；自身状态由 `get_status` 的 online/good 推导 | 不持久化（`Friend.status` 也只是内存字段） |
 
@@ -334,7 +334,7 @@ j2qq/
   - 左右气泡 + 头像；群聊气泡显示发言人，群聊头像圆形，私聊/好友/用户头像方形（回退首字同样分圆/方）。
   - 撤回菜单只由**长按自己发的消息**弹出；短按不再弹。长按别人头像把 `@昵称 ` 插入输入框，发送时由 `Segment.textWithMentions` 组装成 `at` 段（群聊用 `senderId`，私聊用对方 id；id 无效退化为普通文本）。
   - 进聊天页回填最近 20 条（打开前已有实时消息也会按时间稳定合并）；滚动到顶松手 250ms 后向上翻一页 50 条；去重、保持旧首条视口、`loadingOlder`；每会话 500 条窗口满后明确停止翻页。
-  - 点图片全屏看原图（黑底、等比缩放、不放大、再点/按键退出，原图未缓存时异步升级）；若是 GIF，优先尝试 MMAPI `image/gif` + `VideoControl` 原生播放，不支持就提示“本机不支持 GIF 动画，显示首帧”并保留静态首帧；聊天列表里的 GIF 不自动播。别人撤回显示灰字。
+  - 点图片全屏看原图（黑底、等比缩放、不放大、再点/按键退出，原图未缓存时异步升级）；若是 GIF，气泡左下角显示黑底 `GIF` 角标；优先尝试 MMAPI `image/gif` + `VideoControl` 原生播放，不支持就在全屏底部黑条灰字提示“本机不支持 GIF 动画，显示首帧”并保留静态首帧；聊天列表里的 GIF 不自动播。别人撤回显示灰字。
   - 长按图片/文件弹「保存到手机」；`MEDIA_FILE` 点按走外部/保存；`MEDIA_VOICE` 目前只显示 `[语音]` 占位，没有播放。
   - 发送区左侧是自绘**麦克风按钮**（不再用“+”）：**短按 <500ms** 进语音模式（输入框→「按住 说话」），**长按 ≥500ms** 打开相册/文件选择；语音模式下左侧按钮显示「键盘」，点它或返回键退出语音模式。
   - 语音模式：按住语音条录音，松手发送；上滑 >40px 显示「松开 取消」并取消；最长 60s；上限 512KB；录音失败弹「录音失败/不支持」文案；退出页面/隐藏会取消并丢弃迟到回调。

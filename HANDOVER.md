@@ -494,7 +494,7 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 ## 8.11 全屏 GIF 的原生尝试
 
 - `NativeGifPlayer` 只在全屏看图里尝试 `Manager.createPlayer(InputStream, "image/gif")` + `VideoControl.initDisplayMode(USE_DIRECT_VIDEO, display)`；按源尺寸等比放进屏幕，不放大，循环播放。
-- 不支持/失败时关闭 Player，保留首帧并提示一次“本机不支持 GIF 动画，显示首帧”。聊天列表不自动播。
+- 不支持/失败时关闭 Player，保留首帧，并在全屏底部黑条灰字显示“本机不支持 GIF 动画，显示首帧”（不弹窗）。聊天列表不自动播，图片气泡左下角有黑底 `GIF` 角标。
 - `GifSupportSelfTest` 校验 GIF87a/GIF89a 魔数，共 4 项；总断言 278。KEmulator 的 MMAPI 只支持音频/视频路径，无法实测原生 GIF；真机待验。
 
 ## 9. 合规

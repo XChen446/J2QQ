@@ -93,7 +93,8 @@ public class ChatScreen extends Screen {
     private int viewerSeq;
     /** 全屏看图的 MMAPI 原生 GIF 播放(可选,设备不支持就退回静态首帧) */
     private NativeGifPlayer nativeGif;
-    private boolean gifUnsupportedAlerted;
+    /** 全屏看图底部的单行提示(空=不显示);不能用会盖住图片的弹窗 */
+    private String viewerHint;
 
     /** 语音模式:输入框换成「按住 说话」条 */
     private boolean voiceMode;
@@ -244,6 +245,7 @@ public class ChatScreen extends Screen {
         m.state = Message.ST_SENDING;
         m.media = Message.MEDIA_IMAGE;
         m.mediaUrl = "local";
+        m.gif = ImageLoader.isGifData(data);
         try {
             Image src = ImageLoader.decodeImage(data);
             if (src == null) {
@@ -958,6 +960,7 @@ public class ChatScreen extends Screen {
             g.fillRect(0, 0, w, h);
             g.drawImage(viewerImg, (w - viewerImg.getWidth()) / 2,
                     (h - viewerImg.getHeight()) / 2, Graphics.TOP | Graphics.LEFT);
+            paintViewerHint(g);
             return;
         }
         UI.drawHeader(g, w, session.displayName(friend), ui.canGoBack(), subText());
@@ -1081,6 +1084,9 @@ public class ChatScreen extends Screen {
                     paintDemoImage(g, bx + 6, top + 6, m.imgW, m.imgH);
                 } else if (m.img != null) {
                     g.drawImage((Image) m.img, bx + 6, top + 6, Graphics.TOP | Graphics.LEFT);
+                }
+                if (m.gif) {
+                    paintGifBadge(g, bx + 6, top + 6, m.imgW, m.imgH);
                 }
             } else {
                 g.setFont(UI.F_SMALL);
@@ -1434,7 +1440,11 @@ public class ChatScreen extends Screen {
             return;
         }
         stopNativeGif();
+        viewerHint = null;
         byte[] raw = ImageLoader.cachedRaw(m.mediaUrl);
+        if (raw != null && ImageLoader.isGifData(raw)) {
+            m.gif = true;
+        }
         Image full = null;
         if (raw != null) {
             try {
@@ -1447,7 +1457,7 @@ public class ChatScreen extends Screen {
         repaint();
         String url = m.mediaUrl;
         if (raw != null) {
-            if (NativeGifPlayer.isGif(raw)) {
+            if (ImageLoader.isGifData(raw)) {
                 tryNativeGif(raw);
             }
             return;
@@ -1477,7 +1487,8 @@ public class ChatScreen extends Screen {
                                 viewerImg = fitScreen(big);
                                 repaint();
                             }
-                            if (NativeGifPlayer.isGif(data)) {
+                            if (ImageLoader.isGifData(data)) {
+                                m.gif = true;
                                 tryNativeGif(data);
                             }
                         }
@@ -1488,18 +1499,57 @@ public class ChatScreen extends Screen {
         });
     }
 
+    /** 气泡左下角的小 GIF 角标(黑底白字,轻量绘制,不含动画) */
+    private void paintGifBadge(Graphics g, int imgX, int imgY, int imgW, int imgH) {
+        g.setFont(UI.F_SMALL);
+        int tw = UI.F_SMALL.stringWidth("GIF");
+        int bw = tw + 6;
+        int bh = UI.F_SMALL.getHeight() + 2;
+        int bx = imgX + 2;
+        int by = imgY + imgH - bh - 2;
+        if (by < imgY + 1) {
+            by = imgY + 1;
+        }
+        if (bx + bw > imgX + imgW - 1) {
+            bx = imgX + Math.max(1, imgW - bw - 1);
+        }
+        g.setColor(0x000000);
+        g.fillRect(bx, by, bw, bh);
+        g.setColor(0xFFFFFF);
+        g.drawString("GIF", bx + 3, by + 1, Graphics.TOP | Graphics.LEFT);
+    }
+
+    /** 全屏看图底部单行灰字提示:小黑底,不弹窗、不遮住图片中央 */
+    private void paintViewerHint(Graphics g) {
+        if (viewerHint == null || viewerHint.length() == 0) {
+            return;
+        }
+        int lh = UI.F_SMALL.getHeight() + 8;
+        int y = h - lh;
+        if (y < 0) {
+            y = 0;
+        }
+        g.setColor(0x000000);
+        g.fillRect(0, y, w, lh);
+        g.setFont(UI.F_SMALL);
+        g.setColor(0xB0B0B0);
+        g.drawString(viewerHint, w / 2, y + 4, Graphics.TOP | Graphics.HCENTER);
+    }
+
     private void closeViewer() {
         stopNativeGif();
         viewerImg = null;
+        viewerHint = null;
         viewerSeq++;
         repaint();
     }
 
     /** 全屏 GIF:优先试设备原生 MMAPI image/gif 播放,不行就保留静态首帧。 */
     private void tryNativeGif(byte[] data) {
-        if (data == null || !NativeGifPlayer.isGif(data)) {
+        if (data == null || !ImageLoader.isGifData(data)) {
             return;
         }
+        viewerHint = null;
         boolean started = false;
         try {
             if (nativeGif == null) {
@@ -1512,10 +1562,8 @@ public class ChatScreen extends Screen {
         if (started) {
             return;
         }
-        if (!gifUnsupportedAlerted) {
-            gifUnsupportedAlerted = true;
-            ui.alert("本机不支持 GIF 动画，显示首帧");
-        }
+        viewerHint = "本机不支持 GIF 动画，显示首帧";
+        repaint();
     }
 
     private void stopNativeGif() {
@@ -1676,6 +1724,7 @@ public class ChatScreen extends Screen {
     }
 
     private void applyLoadedImage(Message m, Image img) {
+        m.gif = ImageLoader.isGifUrl(m.mediaUrl);
         if (img == null) {
             m.imgState = 3;
         } else {

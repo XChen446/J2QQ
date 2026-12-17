@@ -47,6 +47,8 @@ public class Message {
     public int imgH;
     /** 已解码的图片(javax.microedition.lcdui.Image) */
     public Object img;
+    /** 原始字节是 GIF(仅内存标记;GIF 首帧也按普通静态 Image 画) */
+    public boolean gif;
     public String failWhy;
     /** 群聊里发言者的显示名;私聊为空 */
     public String sender;

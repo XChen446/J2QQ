@@ -35,6 +35,7 @@ public class ImageLoader {
 
     private static final Hashtable cache = new Hashtable();   // url -> Image
     private static final Vector cacheOrder = new Vector();
+    private static final Hashtable gifFlags = new Hashtable(); // url -> Boolean(字节头是 GIF)
     private static final Hashtable failed = new Hashtable();  // url -> Long(失败时间)
     private static final Hashtable pending = new Hashtable(); // url -> Vector(Listener)
 
@@ -68,6 +69,26 @@ public class ImageLoader {
         synchronized (LOCK) {
             return (byte[]) rawCache.get(url);
         }
+    }
+
+    /** 已加载过的 URL 是否 GIF(GIF89a/GIF87a 魔数),给气泡角标用。 */
+    public static boolean isGifUrl(String url) {
+        if (url == null) {
+            return false;
+        }
+        synchronized (LOCK) {
+            return gifFlags.containsKey(url);
+        }
+    }
+
+    /** 纯字节头判定,不依赖 MIDP 的 Image 解码支持。 */
+    public static boolean isGifData(byte[] data) {
+        if (data == null || data.length < 6) {
+            return false;
+        }
+        return data[0] == 'G' && data[1] == 'I' && data[2] == 'F'
+                && data[3] == '8' && (data[4] == '7' || data[4] == '9')
+                && data[5] == 'a';
     }
 
     public static Image cached(String url) {
@@ -171,11 +192,17 @@ public class ImageLoader {
         StepPool.Callback done = new StepPool.Callback() {
             public void done(String key, byte[] data) {
                 Image img = decodeImage(data);
+                boolean gif = isGifData(data);
                 Vector notify = new Vector();
                 synchronized (LOCK) {
                     Object cur = pending.get(key);
                     if (cur == listeners) {
                         pending.remove(key);
+                    }
+                    if (gif) {
+                        gifFlags.put(key, Boolean.TRUE);
+                    } else {
+                        gifFlags.remove(key);
                     }
                     if (img != null) {
                         putCachedImageLocked(key, img);
@@ -212,6 +239,7 @@ public class ImageLoader {
             String victim = (String) cacheOrder.elementAt(0);
             cacheOrder.removeElementAt(0);
             Object gone = cache.remove(victim);
+            gifFlags.remove(victim);
             if (gone != null) {
                 imageCacheBytes -= pixelBytes((Image) gone);
             }

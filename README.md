@@ -292,10 +292,10 @@ src/com/qq/client/
 test/                  可在桌面 JDK 直接跑的离线自测
 tools/stubs/           MIDP 桩库（仅编译用）
 tools/make-jad.ps1     生成 jad
-docs/                  protocol-j2qq-legacy.md（旧私有协议存档，已废弃）
+docs/                  message-capabilities.md（消息能力调研）、protocol-j2qq-legacy.md（旧私有协议存档，已废弃）
 ```
 
-更详细的架构、约束和踩坑见 [AGENTS.md](AGENTS.md) 与 [HANDOVER.md](HANDOVER.md)。
+更详细的架构、约束和踩坑见 [AGENTS.md](AGENTS.md) 与 [HANDOVER.md](HANDOVER.md)，消息帧能力与操作候选见 [docs/message-capabilities.md](docs/message-capabilities.md)。
 
 ---
 

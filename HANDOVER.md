@@ -497,6 +497,10 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - 不支持/失败时关闭 Player，保留首帧，并在全屏底部黑条灰字显示“本机不支持 GIF 动画，显示首帧”（不弹窗）。聊天列表不自动播，图片气泡左下角有半透明灰底 `GIF` 小角标。
 - `GifSupportSelfTest` 校验 GIF87a/GIF89a 魔数，共 4 项；总断言 278。KEmulator 的 MMAPI 只支持音频/视频路径，无法实测原生 GIF；真机待验。
 
+## 8.12 消息能力与操作调研
+
+- 新增 [docs/message-capabilities.md](docs/message-capabilities.md)：记录一条 OneBot 消息帧能拿到的字段、当前 `Message` 的保留/丢弃、单条菜单与多选模式矩阵、客户端转发与 `get_msg` 兜底方案。该稿为调研/设计，未实现。
+
 ## 9. 合规
 
 桥接版用第三方协议登录 QQ 有封号风险（链路已退役，但风险说明仍适用于协议端一侧），

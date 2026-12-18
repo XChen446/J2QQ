@@ -168,7 +168,7 @@ j2qq/
 ├─ tools/ClassCheck.java  校验 jar 里的 class
 ├─ tools/make-jad.ps1     生成 jad
 ├─ META-INF/MANIFEST.MF   MIDlet 清单
-├─ docs/                  历史协议文档（见 §13）
+├─ docs/                  历史协议与研究稿（见 §13）
 ├─ legacy/                旧私服/桥/部署脚本（gitignore，勿用）
 ├─ bin/                   构建产物/临时测试文件（gitignore）
 ├─ build.bat / check.bat
@@ -468,6 +468,7 @@ type bin\J2QQ.jad                       :: 应含 MIDlet-Permissions(socket/http
 
 - [README.md](README.md)：安装、部署前提、构建、功能、限制、模拟器说明。
 - [HANDOVER.md](HANDOVER.md)：项目历史、决策依据、验收记录、详细 TLS/协议/缓存/历史/语音说明。
+- [docs/message-capabilities.md](docs/message-capabilities.md)：消息帧能力、消息操作矩阵、模型改动候选（调研稿，未实现）。
 - [docs/protocol-j2qq-legacy.md](docs/protocol-j2qq-legacy.md)：旧的私有行协议 v1 存档；**已废弃，仅作历史参考**。
 - 旧的 `docs/frp-tunnel.md`（旧网关端口 5934 时代的穿透说明）已移除；现在客户端直连协议端的 `ws://`/`wss://`，不再需要这条网关链路。
 - 如果新增文档：放在 `docs/`，并在 README 与本文的文档索引里各加一条链接。

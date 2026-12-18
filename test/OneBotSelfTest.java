@@ -148,6 +148,10 @@ public class OneBotSelfTest {
                 "base64://AAAA".equals(Json.str(Json.map(Json.map(rec.elementAt(0)), "data"),
                         "file")));
 
+        Hashtable rep = Segment.replySegment("999");
+        check("reply 段 type = reply", "reply".equals(Json.str(rep, "type")));
+        check("reply 段 id 保留", "999".equals(Json.str(Json.map(rep, "data"), "id")));
+
         Vector mentions = new Vector();
         mentions.addElement(new Segment.Mention("@小明", 20002L));
         Vector mixed = Segment.textWithMentions("hi @小明 there", mentions);

@@ -1268,6 +1268,14 @@ public class Session implements OneBotWs.Listener {
         }
         debugTrace = debugTrace + evt + ",";
 
+        if (evt == EVT_SYS) {
+            String msg = data == null ? "" : String.valueOf(data);
+            if (msg.length() > 0) {
+                midlet.getUI().alert(msg);
+            }
+            return;
+        }
+
         if (evt == EVT_LOGIN_OK) {
             Object[] o = (Object[]) data;
             if (restoreCacheOnLogin) {
@@ -1367,12 +1375,10 @@ public class Session implements OneBotWs.Listener {
             clearAccountData();
             midlet.getUI().reset(new HomeScreen());
         } else if (evt == EVT_BYE) {
-            String reason = data == null ? "" : String.valueOf(data);
             markAllPendingFailed();
             status = Presence.OFFLINE;
             // 自动重连由 OneBotWs 负责。联系人/群保留:重连探活账号没变时直接复用,
             // 不重新拉列表;账号变了会在 handleLogin 里走完整加载。
-            postEvent(EVT_SYS, "连接断开: " + reason);
         }
         midlet.getUI().dispatchEvent(evt, data);
     }

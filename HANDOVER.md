@@ -45,7 +45,7 @@ J2ME 手机 ←OneBot 11 over WebSocket→ 协议端
 ### 2.2 构建
 
 ```bat
-check.bat    :: 语法检查 + 299 项离线断言
+check.bat    :: 语法检查 + 301 项离线断言
 build.bat    :: stubs -> 编译 -> jar -> 类文件后处理 -> 校验 -> jad
 ```
 
@@ -258,7 +258,7 @@ j2qq/
 ## 8. 怎么验证
 
 ```bat
-check.bat     :: 语法 + 299 项断言（0-RTT 用例需要环境里有 openssl,没有则 SKIP）,应当几秒内退出 0
+check.bat     :: 语法 + 301 项断言（0-RTT 用例需要环境里有 openssl,没有则 SKIP）,应当几秒内退出 0
 build.bat     :: 产物 bin\J2QQ.jar + bin\J2QQ.jad（已含 ClassFixer）
 ```
 
@@ -513,6 +513,13 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - `HttpApi` 新增 `getMsg(message_id)`（A1 兜底）与 `getForwardMsg(id)`（A2 包装）两个标准只读动作；`message_id` 能转 long 时发数值，否则保留字符串（`putMessageId` 统一历史接口与新动作）。
 - A2 当前只做了 action 包装，合并转发内容解析/展示仍待 I8/R5；A1 也待转发功能接入调用点。
 - `HttpApiSelfTest` 新增 5 项断言（两个动作的请求行/参数、回调），HttpApi 34 项，总断言 299；`check.bat` 通过。
+
+## 8.15 消息交互 I1 / I4 / I5（本轮）
+
+- 长按任意正常/失败消息打开通用菜单（openMessageMenu）：引用、保存图片/文件、用系统打开、重新发送、撤回按类型与可用性组成；菜单动作改成 action id 数组，不再靠 menuMode 矩阵。
+- 引用回复（I4）：输入栏上方增加预览条和侧边取消，发送时把 Segment.replySegment 放在消息段数组最前；返回键也可取消引用状态。
+- 撤回失败（I5）：EVT_SYS 在 Session.dispatch 里接 UIManager.alert；删除原先重复的断线 EVT_SYS（断线仍由 EVT_BYE 弹窗）。
+- 自测：OneBotSelfTest 加 reply 段 2 项（OneBot 99），总断言 301；check.bat 通过。未做多选/转发等留待后续。
 
 ## 9. 合规
 

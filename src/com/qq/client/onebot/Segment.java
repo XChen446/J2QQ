@@ -243,6 +243,16 @@ public final class Segment {
         return segs;
     }
 
+    /** 单个 reply 段:引用 message_id(发送引用回复时放在消息段数组最前) */
+    public static Hashtable replySegment(String messageId) {
+        Hashtable seg = new Hashtable();
+        seg.put("type", "reply");
+        Hashtable data = new Hashtable();
+        data.put("id", messageId == null ? "" : messageId);
+        seg.put("data", data);
+        return seg;
+    }
+
     /** 单个 face 段 */
     public static Vector faceSegment(long faceId) {
         Vector segs = new Vector();

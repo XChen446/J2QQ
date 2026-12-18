@@ -1,6 +1,6 @@
 # 消息帧能力与消息操作调研
 
-> 状态：**部分实现**。M1–M5、A1 已落地，A2 已加 action 包装，其余待办见 §9；这是功能取舍和模型演进的底稿，不是用户手册。
+> 状态：**部分实现**。M1–M5、A1、I1、I4、I5 已落地，A2 已加 action 包装，其余待办见 §9；这是功能取舍和模型演进的底稿，不是用户手册。
 >
 > 依据：
 > - OneBot 11 标准：`api/public.md`、`message/segment.md`、`event/message.md`
@@ -173,13 +173,13 @@ id / seq / time / me / text / media / mediaUrl / sender / senderId / gif
 
 ## 7. 当前实现缺口（供下一步排期）
 
-1. `Message` 没有原始 `message` 段；`EventParser` 只存了 `text`、首个 `media`、`sender` 的显示名和 `senderId`。
+1. `Message` 原始段、sender 快照和事件级元数据已补（M1–M5）。
 2. A1 已补 `HttpApi.getMsg` 包装（A2 同时补 `getForwardMsg`）；尚未接入转发/展示调用点。
-3. 撤回失败走 `EVT_SYS`，而 UI 没有任何 `EVT_SYS` 消费者，当前失败是静默的。
-4. 长按菜单目前只对 `m.me` 的消息有效（`hitMsg`），且撤回没有时间/权限判断——按本轮结论：**不做本地判断，但要对服务端错误可见**。
+3. `EVT_SYS` 已接 UI `alert`，撤回失败会显示协议端错误（I5）。
+4. 长按菜单已改为任意消息通用菜单（I1）；撤回仍**不做本地时间/权限判断**，只依赖服务端回执。
 5. 目标会话选择页（转发用）还没有。
 6. JSR-75 `FileConnection` 保存文件需要核对 jad 是否补 `javax.microedition.io.Connector.file` 权限。
-7. 多选模式、选择集、底部操作栏均为 0 实现。
+7. 多选模式、选择集、底部操作栏仍未实现。
 
 ## 8. 已定 / 待定
 
@@ -210,11 +210,11 @@ id / seq / time / me / text / media / mediaUrl / sender / senderId / gif
 
 ### 9.3 交互与操作（P1）
 
-- [ ] **I1** 任意消息（不只自己）长按菜单；按消息类型和可用性决定菜单项。
+- [x] **I1** 任意消息（不只自己）长按菜单；按消息类型和可用性决定菜单项。
 - [ ] **I2** 多选模式：`selectionMode`、选中集、勾选、标题计数、退出。
 - [ ] **I3** 多选时输入栏整体替换为底部操作栏（不是弹窗）。
-- [ ] **I4** 引用/回复输入态：预览条、取消、发送 `reply` 消息段。
-- [ ] **I5** 撤回只管发 `delete_msg`；补上失败可见（`EVT_SYS` 当前无 UI 消费者）。
+- [x] **I4** 引用/回复输入态：预览条、取消、发送 `reply` 消息段。
+- [x] **I5** 撤回只管发 `delete_msg`；补上失败可见（`EVT_SYS` 现在会弹 UI 提示）。
 - [ ] **I6** 转发目标选择页（复用好友/群列表）。
 - [ ] **I7** 逐条转发：按原段或 `get_msg` → `send_*_msg` 逐条重发。
 - [ ] **I8** 合并转发：拼 `node` 消息段 → 发送；处理嵌套内容。

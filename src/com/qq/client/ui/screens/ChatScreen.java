@@ -67,9 +67,18 @@ public class ChatScreen extends Screen {
     private Message tapAvatar = null;
     private int pressStartX = 0;
     private Message selMsg = null;
-    private Message saveMsg = null;
+    private int[] menuActions;
     private long pressMs = 0;
-    private int menuMode = 0;
+    /** 引用回复的目标;非 null 时在输入栏上方显示预览条 */
+    private Message replyTo;
+    private static final int REPLY_BAR_H = 28;
+
+    private static final int MA_NONE = 0;
+    private static final int MA_RECALL = 1;
+    private static final int MA_SAVE = 2;
+    private static final int MA_OPEN = 3;
+    private static final int MA_RESEND = 4;
+    private static final int MA_QUOTE = 5;
     /** 输入框里由长按头像插入的 @ 目标;发送时组装成 at 段 */
     private final Vector pendingMentions = new Vector();
     private boolean loadingOlder;
@@ -941,6 +950,17 @@ public class ChatScreen extends Screen {
             return;
         }
         Vector segs = Segment.textWithMentions(raw, pendingMentions);
+        if (replyTo != null && replyTo.id != null && replyTo.id.length() > 0) {
+            Vector withReply = new Vector();
+            withReply.addElement(Segment.replySegment(replyTo.id));
+            for (int i = 0; i < segs.size(); i++) {
+                withReply.addElement(segs.elementAt(i));
+            }
+            segs = withReply;
+        }
+        if (replyTo != null) {
+            clearReplyState();
+        }
         input.clear();
         pendingMentions.removeAllElements();
         String localId = newLocalId();
@@ -957,6 +977,63 @@ public class ChatScreen extends Screen {
         repaint();
     }
 
+    private void beginReply(Message m) {
+        if (m == null || m.id == null || m.id.length() == 0) {
+            return;
+        }
+        if (voiceMode) {
+            setVoiceMode(false);
+        }
+        emojiOpen = false;
+        replyTo = m;
+        updateMessageArea();
+        setFocus(input);
+        repaint();
+    }
+
+    private void clearReplyState() {
+        replyTo = null;
+        updateMessageArea();
+        repaint();
+    }
+
+    private void updateMessageArea() {
+        msgAreaH = inputY - (replyTo == null ? 0 : REPLY_BAR_H) - msgAreaY - 2;
+        clampScroll();
+    }
+
+    private String replyName(Message m) {
+        if (m.me) {
+            return "我";
+        }
+        if (session.isGroup(friend)) {
+            return m.sender != null && m.sender.length() > 0 ? m.sender : "成员";
+        }
+        String n = session.displayName(friend);
+        return n == null ? "" : n;
+    }
+
+    /** 输入栏上方的引用预览条;右侧 × 取消。 */
+    private void paintReplyBar(Graphics g) {
+        int y = inputY - REPLY_BAR_H;
+        g.setColor(UI.C_CARD);
+        g.fillRect(0, y, w, REPLY_BAR_H);
+        g.setColor(UI.C_LINE);
+        g.drawLine(0, y, w, y);
+        g.setColor(UI.C_ACCENT_D);
+        g.fillRect(4, y + 4, 3, REPLY_BAR_H - 8);
+        g.setFont(UI.F_SMALL);
+        g.setColor(UI.C_DIM);
+        String preview = replyTo.text == null ? "" : replyTo.text;
+        g.drawString(UI.cut("回复 " + replyName(replyTo) + ": " + preview, 28),
+                12, y + (REPLY_BAR_H - UI.F_SMALL.getHeight()) / 2,
+                Graphics.TOP | Graphics.LEFT);
+        g.setFont(UI.F_MED);
+        g.setColor(UI.C_TEXT);
+        g.drawString("×", w - 16, y + (REPLY_BAR_H - UI.F_MED.getHeight()) / 2,
+                Graphics.TOP | Graphics.HCENTER);
+    }
+
     // ---------------- 绘制 ----------------
 
     public void paint(Graphics g) {
@@ -970,6 +1047,9 @@ public class ChatScreen extends Screen {
         }
         UI.drawHeader(g, w, session.displayName(friend), ui.canGoBack(), subText());
         paintMessages(g);
+        if (replyTo != null) {
+            paintReplyBar(g);
+        }
         g.setColor(UI.C_LINE);
         g.drawLine(0, inputY, w, inputY);
         g.setColor(UI.C_CARD);
@@ -1167,6 +1247,9 @@ public class ChatScreen extends Screen {
         }
         voiceMode = on;
         emojiOpen = false;
+        if (on && replyTo != null) {
+            clearReplyState();
+        }
         if (on) {
             input.visible = false;
             btnAttach.visible = false;
@@ -1853,6 +1936,10 @@ public class ChatScreen extends Screen {
             setVoiceMode(false);
             return true;
         }
+        if (replyTo != null) {
+            clearReplyState();
+            return true;
+        }
         return false;
     }
 
@@ -1870,6 +1957,12 @@ public class ChatScreen extends Screen {
                 ui.back();
             } else {
                 ui.push(new ProfileScreen(friend));
+            }
+            return;
+        }
+        if (replyTo != null && py >= inputY - REPLY_BAR_H && py < inputY) {
+            if (px >= w - 46) {
+                clearReplyState();
             }
             return;
         }
@@ -1995,10 +2088,10 @@ public class ChatScreen extends Screen {
                     tapCandidate = null;
                     return;
                 }
-                if (longPress && tapAny != null && tapAny.state == Message.ST_NORMAL
-                        && ((tapAny.media == Message.MEDIA_IMAGE && tapAny.imgState == 2)
-                            || tapAny.media == Message.MEDIA_FILE)) {
-                    openMediaMenu(tapAny);
+                if (longPress && tapAny != null
+                        && (tapAny.state == Message.ST_NORMAL
+                            || tapAny.state == Message.ST_FAILED)) {
+                    openMessageMenu(tapAny);
                     tapAny = null;
                     tapCandidate = null;
                     return;
@@ -2009,30 +2102,18 @@ public class ChatScreen extends Screen {
                         tapAny = null;
                         return;
                     }
-                    if (tapAny.media == Message.MEDIA_FILE && !longPress) {
+                    if (tapAny.media == Message.MEDIA_FILE) {
                         openExternal(tapAny.mediaUrl);
                         tapAny = null;
                         return;
                     }
-                }
-                // 图片点一下就全屏看图:不进"撤回"菜单
-                if (tapAny != null && tapAny.media == Message.MEDIA_IMAGE
-                        && tapAny.imgState == 2 && tapAny.img != null) {
-                    Message img = tapAny;
-                    tapAny = null;
-                    tapCandidate = null;
-                    openViewer(img);
-                    return;
-                }
-                if (longPress && tapCandidate != null) {
-                    selMsg = tapCandidate;
-                    tapCandidate = null;
-                    if (selMsg.state == Message.ST_FAILED) {
-                        menuMode = 5;
-                        openMenu(new String[] { "重新发送", "取消" });
-                    } else {
-                        menuMode = 0;
-                        openMenu(new String[] { "撤回该消息", "取消" });
+                    if (tapAny.media == Message.MEDIA_IMAGE
+                            && tapAny.imgState == 2 && tapAny.img != null) {
+                        Message img = tapAny;
+                        tapAny = null;
+                        tapCandidate = null;
+                        openViewer(img);
+                        return;
                     }
                 }
             }
@@ -2047,28 +2128,57 @@ public class ChatScreen extends Screen {
         super.pointerReleased(px, py);
     }
 
-    /** 长按媒体:保存到手机 / 系统打开 */
-    private void openMediaMenu(Message m) {
-        saveMsg = m;
-        boolean canRecall = m.me && m.state == Message.ST_NORMAL
-                && m.id != null && m.id.length() > 0;
-        if (m.media == Message.MEDIA_IMAGE) {
-            if (canRecall) {
-                menuMode = 6;
-                openMenu(new String[] { "撤回该消息", "保存图片到手机", "取消" });
-            } else {
-                menuMode = 3;
-                openMenu(new String[] { "保存图片到手机", "取消" });
+    /** 长按任意消息:按消息类型与可用性组装通用菜单。 */
+    private void openMessageMenu(Message m) {
+        if (m == null) {
+            return;
+        }
+        selMsg = m;
+        Vector labels = new Vector();
+        Vector actions = new Vector();
+        boolean hasId = m.id != null && m.id.length() > 0;
+        if (m.state == Message.ST_FAILED) {
+            if (m.media == Message.MEDIA_TEXT
+                    && m.localId != null && m.localId.length() > 0) {
+                addMenuItem(labels, actions, "重新发送", MA_RESEND);
             }
-        } else {
-            if (canRecall) {
-                menuMode = 7;
-                openMenu(new String[] { "撤回该消息", "保存文件到手机", "用系统打开", "取消" });
-            } else {
-                menuMode = 4;
-                openMenu(new String[] { "保存文件到手机", "用系统打开", "取消" });
+        } else if (m.state == Message.ST_NORMAL) {
+            if (hasId) {
+                addMenuItem(labels, actions, "引用", MA_QUOTE);
+            }
+            if (m.media == Message.MEDIA_IMAGE && canSaveMedia(m)) {
+                addMenuItem(labels, actions, "保存图片到手机", MA_SAVE);
+            } else if (m.media == Message.MEDIA_FILE) {
+                if (canSaveMedia(m)) {
+                    addMenuItem(labels, actions, "保存文件到手机", MA_SAVE);
+                }
+                if (m.mediaUrl != null && m.mediaUrl.length() > 0) {
+                    addMenuItem(labels, actions, "用系统打开", MA_OPEN);
+                }
+            }
+            if (m.me && hasId) {
+                addMenuItem(labels, actions, "撤回该消息", MA_RECALL);
             }
         }
+        addMenuItem(labels, actions, "取消", MA_NONE);
+        menuActions = new int[actions.size()];
+        String[] labs = new String[labels.size()];
+        for (int i = 0; i < labels.size(); i++) {
+            labs[i] = (String) labels.elementAt(i);
+            menuActions[i] = ((Integer) actions.elementAt(i)).intValue();
+        }
+        openMenu(labs);
+    }
+
+    private static void addMenuItem(Vector labels, Vector actions, String label, int action) {
+        labels.addElement(label);
+        actions.addElement(new Integer(action));
+    }
+
+    private static boolean canSaveMedia(Message m) {
+        String u = m.mediaUrl;
+        return u != null && u.length() > 0
+                && !u.startsWith("demo") && !u.startsWith("local");
     }
 
     /** 下载原始字节并写入手机存储 */
@@ -2121,63 +2231,25 @@ public class ChatScreen extends Screen {
     }
 
     protected void menuSelected(int index, String label) {
-        if (menuMode == 5) {
-            if (index == 0 && selMsg != null) {
-                resend(selMsg);
-            }
-            selMsg = null;
-            repaint();
-            return;
+        int act = MA_NONE;
+        if (menuActions != null && index >= 0 && index < menuActions.length) {
+            act = menuActions[index];
         }
-        if (menuMode == 0 && index == 0 && selMsg != null) {
-            session.sendRecall(friend, selMsg.id);
+        Message m = selMsg;
+        if (act == MA_RECALL && m != null) {
+            session.sendRecall(friend, m.id);
             // 等 delete_msg 回执成功后再标已撤回;失败保持原气泡。
-            selMsg = null;
-            repaint();
-            return;
+        } else if (act == MA_SAVE && m != null) {
+            saveMedia(m);
+        } else if (act == MA_OPEN && m != null) {
+            openExternal(m.mediaUrl);
+        } else if (act == MA_RESEND && m != null) {
+            resend(m);
+        } else if (act == MA_QUOTE && m != null) {
+            beginReply(m);
         }
-        if (menuMode == 3) {
-            if (index == 0 && saveMsg != null) {
-                saveMedia(saveMsg);
-            }
-            saveMsg = null;
-            repaint();
-            return;
-        }
-        if (menuMode == 4) {
-            if (index == 0 && saveMsg != null) {
-                saveMedia(saveMsg);
-            } else if (index == 1 && saveMsg != null) {
-                openExternal(saveMsg.mediaUrl);
-            }
-            saveMsg = null;
-            repaint();
-            return;
-        }
-        if (menuMode == 6) {
-            if (saveMsg != null) {
-                if (index == 0) {
-                    session.sendRecall(friend, saveMsg.id);
-                } else if (index == 1) {
-                    saveMedia(saveMsg);
-                }
-            }
-            saveMsg = null;
-            repaint();
-            return;
-        }
-        if (menuMode == 7) {
-            if (saveMsg != null) {
-                if (index == 0) {
-                    session.sendRecall(friend, saveMsg.id);
-                } else if (index == 1) {
-                    saveMedia(saveMsg);
-                } else if (index == 2) {
-                    openExternal(saveMsg.mediaUrl);
-                }
-            }
-            saveMsg = null;
-            repaint();
-        }
+        selMsg = null;
+        menuActions = null;
+        repaint();
     }
 }

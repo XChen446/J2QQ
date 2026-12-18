@@ -3,6 +3,7 @@ package com.qq.client.onebot;
 import java.util.Hashtable;
 import java.util.Vector;
 
+import com.qq.client.model.ForwardEntry;
 import com.qq.client.model.Friend;
 import com.qq.client.model.Message;
 import com.qq.client.net.Json;
@@ -219,8 +220,30 @@ public final class EventParser {
         p.message = m;
     }
 
-    /** 把 get_forward_msg 的 data.messages(node 数组)压成可读的一行行文本。 */
-    public static Vector forwardLines(Object data, int max) {
+    /** 合并转发的展示标题:第一个 node 的昵称 + "的聊天记录" */
+    public static String forwardTitle(Object data) {
+        Vector nodes = Json.vec(data, "messages");
+        if (nodes != null && nodes.size() > 0) {
+            Hashtable node = Json.map(nodes.elementAt(0));
+            if (node != null) {
+                Hashtable d = Json.map(node, "data");
+                if (d == null) {
+                    d = node;
+                }
+                String name = Json.str(d, "nickname");
+                if (name.length() == 0) {
+                    name = Json.str(Json.map(node, "sender"), "nickname");
+                }
+                if (name.length() > 0) {
+                    return name + "的聊天记录";
+                }
+            }
+        }
+        return "聊天记录";
+    }
+
+    /** 把 get_forward_msg 的 data.messages(node 数组)归一成转发页条目。 */
+    public static Vector forwardEntries(Object data, int max) {
         Vector out = new Vector();
         Vector nodes = Json.vec(data, "messages");
         if (nodes == null) {
@@ -236,8 +259,13 @@ public final class EventParser {
                 d = node;
             }
             String name = Json.str(d, "nickname");
+            long userId = Json.lng(d, "user_id");
             if (name.length() == 0) {
-                name = Json.str(Json.map(node, "sender"), "nickname");
+                Hashtable sender = Json.map(node, "sender");
+                name = Json.str(sender, "nickname");
+                if (userId == 0) {
+                    userId = Json.lng(sender, "user_id");
+                }
             }
             Vector content = Json.vec(d, "message");
             if (content == null || content.size() == 0) {
@@ -250,7 +278,12 @@ public final class EventParser {
             if (text.length() == 0) {
                 continue;
             }
-            out.addElement((name.length() == 0 ? "匿名" : name) + ": " + text);
+            ForwardEntry e = new ForwardEntry();
+            e.name = name;
+            e.userId = userId;
+            e.time = (int) Json.lng(d, "time");
+            e.text = text;
+            out.addElement(e);
         }
         return out;
     }

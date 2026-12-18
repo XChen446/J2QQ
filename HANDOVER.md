@@ -45,7 +45,7 @@ J2ME 手机 ←OneBot 11 over WebSocket→ 协议端
 ### 2.2 构建
 
 ```bat
-check.bat    :: 语法检查 + 321 项离线断言
+check.bat    :: 语法检查 + 324 项离线断言
 build.bat    :: stubs -> 编译 -> jar -> 类文件后处理 -> 校验 -> jad
 ```
 
@@ -259,7 +259,7 @@ j2qq/
 ## 8. 怎么验证
 
 ```bat
-check.bat     :: 语法 + 321 项断言（0-RTT 用例需要环境里有 openssl,没有则 SKIP）,应当几秒内退出 0
+check.bat     :: 语法 + 324 项断言（0-RTT 用例需要环境里有 openssl,没有则 SKIP）,应当几秒内退出 0
 build.bat     :: 产物 bin\J2QQ.jar + bin\J2QQ.jad（已含 ClassFixer）
 ```
 
@@ -575,9 +575,9 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 
 ## 8.24 A2 / R3（本轮）
 
-- A2：`Segment.forwardId` 从 rawSegments 的 forward 段取 id，`Session.requestForwardMsg` 走 HTTP `get_forward_msg`；点聊天记录卡片后 `EventParser.forwardLines`（兼容 `data.message` / `data.content`）生成只读行，`ForwardViewScreen` 展开。
+- A2：`Segment.forwardId` 从 rawSegments 的 forward 段取 id，`Session.requestForwardMsg` 走 HTTP `get_forward_msg`；点聊天记录卡片后 `EventParser.forwardEntries`（兼容 `data.message` / `data.content`）生成条目，`ForwardViewScreen` 按条绘制头像、名称、时间和正文。带 forward 段的气泡显示为「聊天记录」卡片。
 - R3：EventParser 在多图 message 上建 `Message.mediaParts`（最多 4 槽）；ChatScreen 纵向排列媒体槽、逐张懒加载 `ImageLoader.load` 并缩放；单图路径保持不变。
-- 自测：forwardId/forwardLines/imageUrls/mediaParts 共 7 项，OneBot 119、总 321；check/build 通过。
+- 自测：forwardId/forwardEntries/imageUrls/mediaParts 共 10 项，OneBot 122、总 324；check/build 通过。
 
 ## 9. 合规
 

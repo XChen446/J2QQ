@@ -1,3 +1,4 @@
+import com.qq.client.model.ForwardEntry;
 import com.qq.client.model.Friend;
 import com.qq.client.model.Group;
 import com.qq.client.model.Message;
@@ -341,13 +342,19 @@ public class OneBotSelfTest {
         Vector fsegs = Json.vec(Json.parse("[{\"type\":\"forward\",\"data\":{\"id\":\"abc\"}}]"));
         check("forwardId 提取", "abc".equals(Segment.forwardId(fsegs)));
         String fjson = "{\"messages\":[{\"type\":\"node\",\"data\":{\"nickname\":\"A\","
+                + "\"user_id\":1001,\"time\":1700000000,"
                 + "\"content\":[{\"type\":\"text\",\"data\":{\"text\":\"你好\"}}]}},"
                 + "{\"type\":\"node\",\"data\":{\"nickname\":\"B\","
                 + "\"message\":[{\"type\":\"face\",\"data\":{\"id\":\"14\"}}]}}]}";
-        Vector flines = EventParser.forwardLines(parse(fjson), 50);
-        check("forwardLines 两条", flines.size() == 2);
-        check("forwardLines 解析 content", "A: 你好".equals(flines.elementAt(0)));
-        check("forwardLines 兼容 message", ((String) flines.elementAt(1)).indexOf("B: [微笑]") >= 0);
+        Vector fentries = EventParser.forwardEntries(parse(fjson), 50);
+        check("forwardEntries 两条", fentries.size() == 2);
+        ForwardEntry fe0 = (ForwardEntry) fentries.elementAt(0);
+        check("forwardEntries 解析 name", "A".equals(fe0.name));
+        check("forwardEntries 解析 user_id/time", fe0.userId == 1001
+                && fe0.time == 1700000000);
+        check("forwardEntries 解析 content", "你好".equals(fe0.text));
+        check("forwardEntries 兼容 message", ((ForwardEntry) fentries.elementAt(1)).text.indexOf("[微笑]") >= 0);
+        check("forwardTitle 取首个昵称", "A的聊天记录".equals(EventParser.forwardTitle(parse(fjson))));
         Vector twoImgs = Json.vec(Json.parse("["
                 + "{\"type\":\"image\",\"data\":{\"url\":\"http://x/1.jpg\"}},"
                 + "{\"type\":\"text\",\"data\":{\"text\":\"中间\"}},"

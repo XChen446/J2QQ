@@ -1030,7 +1030,9 @@ public class ChatScreen extends Screen {
             return UI.F_SMALL.getHeight() + 8;
         }
         int h;
-        if (hasMediaParts(m)) {
+        if (hasForwardCard(m)) {
+            h = 56;
+        } else if (hasMediaParts(m)) {
             h = mediaPartsH(m) + 8;
         } else if (m.media == Message.MEDIA_IMAGE && m.imgState == 2 && m.imgH > 0) {
             h = m.imgH + 12;
@@ -1050,6 +1052,10 @@ public class ChatScreen extends Screen {
 
     private static boolean hasReply(Message m) {
         return m != null && m.rawSegments != null && Segment.replyId(m.rawSegments) > 0L;
+    }
+
+    private static boolean hasForwardCard(Message m) {
+        return m != null && Segment.forwardId(m.rawSegments) != null;
     }
 
     private static int replyExtraH() {
@@ -1427,7 +1433,10 @@ public class ChatScreen extends Screen {
         String quoteText = quote ? replyText(m) : "";
         int bw;
         int bh;
-        if (hasMediaParts(m)) {
+        if (hasForwardCard(m)) {
+            bw = Math.min(maxBubbleW(), 180);
+            bh = 56 + rh;
+        } else if (hasMediaParts(m)) {
             bw = Math.min(maxBubbleW(), mediaPartsW(m) + 12);
             bh = mediaPartsH(m) + 8 + rh;
         } else if (m.media == Message.MEDIA_IMAGE && m.imgState == 2 && m.imgW > 0) {
@@ -1488,7 +1497,20 @@ public class ChatScreen extends Screen {
                     Graphics.TOP | Graphics.LEFT);
         }
         int contentTop = top + rh;
-        if (hasMediaParts(m)) {
+        if (hasForwardCard(m)) {
+            g.setColor(0xE8F0F7);
+            g.fillRoundRect(bx + 8, contentTop + 8, 20, 26, 3, 3);
+            g.setColor(UI.C_ACCENT);
+            g.drawRect(bx + 8, contentTop + 8, 19, 25);
+            g.drawLine(bx + 11, contentTop + 14, bx + 24, contentTop + 14);
+            g.drawLine(bx + 11, contentTop + 19, bx + 24, contentTop + 19);
+            g.drawLine(bx + 11, contentTop + 24, bx + 21, contentTop + 24);
+            g.setFont(UI.F_SMALL);
+            g.setColor(UI.C_TEXT);
+            g.drawString("聊天记录", bx + 34, contentTop + 8, Graphics.TOP | Graphics.LEFT);
+            g.setColor(UI.C_DIM);
+            g.drawString("点击查看", bx + 34, contentTop + 27, Graphics.TOP | Graphics.LEFT);
+        } else if (hasMediaParts(m)) {
             int py = contentTop + 4;
             for (int i = 0; i < m.mediaParts.size(); i++) {
                 Message.MediaPart part = (Message.MediaPart) m.mediaParts.elementAt(i);
@@ -2785,12 +2807,12 @@ public class ChatScreen extends Screen {
                             ui.alert("读取聊天记录失败: " + (message == null ? "" : message));
                             return;
                         }
-                        final Vector lines = EventParser.forwardLines(data, 50);
-                        if (lines.size() == 0) {
+                        final Vector entries = EventParser.forwardEntries(data, 50);
+                        if (entries.size() == 0) {
                             ui.alert("聊天记录为空");
                             return;
                         }
-                        ui.push(new ForwardViewScreen(lines));
+                        ui.push(new ForwardViewScreen(entries, EventParser.forwardTitle(data)));
                     }
                 });
             }

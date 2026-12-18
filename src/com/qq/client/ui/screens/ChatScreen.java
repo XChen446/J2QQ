@@ -88,7 +88,7 @@ public class ChatScreen extends Screen {
     private boolean selectionMode;
     private final Vector selectedMsgs = new Vector();
 
-    private static final String[] SELECTION_ACTIONS = { "逐条转发", "合并转发", "退出" };
+    private static final String[] SELECTION_ACTIONS = { "逐条转发", "合并转发", "保存到手机", "退出" };
     private static final int FORWARD_SEQ = 1;
     private static final int FORWARD_MERGE = 2;
     private static final class ForwardState {
@@ -101,6 +101,13 @@ public class ChatScreen extends Screen {
         final Vector errors = new Vector();
     }
     private ForwardState forwarding;
+    private static final class SaveState {
+        Vector items;
+        int index;
+        int ok;
+        final Vector errors = new Vector();
+    }
+    private SaveState saving;
     /** 输入框里由长按头像插入的 @ 目标;发送时组装成 at 段 */
     private final Vector pendingMentions = new Vector();
     private boolean loadingOlder;
@@ -1111,6 +1118,9 @@ public class ChatScreen extends Screen {
         if (forwarding != null) {
             return "转发 " + (forwarding.index + 1) + "/" + forwarding.items.size();
         }
+        if (saving != null) {
+            return "保存 " + (saving.index + 1) + "/" + saving.items.size();
+        }
         if (voiceMode) {
             return "语音";
         }
@@ -1996,6 +2006,8 @@ public class ChatScreen extends Screen {
         } else if (i == 1) {
             startForward(FORWARD_MERGE);
         } else if (i == 2) {
+            startMultiSave();
+        } else if (i == 3) {
             exitSelection();
         }
     }
@@ -2260,6 +2272,113 @@ public class ChatScreen extends Screen {
             }
         }
         forwarding = null;
+        repaint();
+        ui.alert(b.toString());
+    }
+
+    private void startMultiSave() {
+        if (saving != null) {
+            ui.alert("正在保存中,请稍候");
+            return;
+        }
+        Vector items = selectedInOrder();
+        if (items.size() == 0) {
+            ui.alert("请先选择消息");
+            return;
+        }
+        SaveState st = new SaveState();
+        st.items = items;
+        saving = st;
+        exitSelection();
+        nextSave(st);
+    }
+
+    private void nextSave(final SaveState st) {
+        if (saving != st) {
+            return;
+        }
+        if (st.index >= st.items.size()) {
+            finishSave(st);
+            return;
+        }
+        Message m = (Message) st.items.elementAt(st.index);
+        String url = m.mediaUrl;
+        if (url == null || url.length() == 0
+                || url.startsWith("demo") || url.startsWith("local")) {
+            saveFail(st, "没有可下载的媒体");
+            return;
+        }
+        final String u = url;
+        ImageLoader.loadRaw(u, new ImageLoader.RawListener() {
+            public void bytesLoaded(String loadedUrl, final byte[] data) {
+                postToUi(new Runnable() {
+                    public void run() {
+                        if (saving != st) {
+                            return;
+                        }
+                        if (data == null || data.length == 0) {
+                            saveFail(st, "下载失败");
+                            return;
+                        }
+                        String saved = FileUtil.saveImage(data, saveExtForUrl(u));
+                        if (saved == null) {
+                            saveFail(st, "保存失败:没有存储权限或磁盘已满");
+                            return;
+                        }
+                        st.ok++;
+                        st.index++;
+                        nextSave(st);
+                    }
+                });
+            }
+        });
+    }
+
+    private static String saveExtForUrl(String url) {
+        String lower = url.toLowerCase();
+        if (lower.indexOf(".png") >= 0) {
+            return "png";
+        }
+        if (lower.indexOf(".gif") >= 0) {
+            return "gif";
+        }
+        if (lower.indexOf(".mp4") >= 0) {
+            return "mp4";
+        }
+        if (lower.indexOf(".3gp") >= 0) {
+            return "3gp";
+        }
+        return "jpg";
+    }
+
+    private void saveFail(SaveState st, String why) {
+        if (saving != st) {
+            return;
+        }
+        Message m = (Message) st.items.elementAt(st.index);
+        st.errors.addElement("第 " + (st.index + 1) + " 条(" + UI.cut(m.text, 8) + "): "
+                + (why == null ? "失败" : why));
+        st.index++;
+        nextSave(st);
+    }
+
+    private void finishSave(SaveState st) {
+        if (saving != st) {
+            return;
+        }
+        StringBuffer b = new StringBuffer();
+        b.append("保存完成: 成功 ").append(st.ok).append('/').append(st.items.size());
+        if (st.errors.size() > 0) {
+            b.append("\n失败 ").append(st.errors.size()).append(" 条:");
+            int n = Math.min(3, st.errors.size());
+            for (int i = 0; i < n; i++) {
+                b.append('\n').append(st.errors.elementAt(i));
+            }
+            if (st.errors.size() > n) {
+                b.append("\n...");
+            }
+        }
+        saving = null;
         repaint();
         ui.alert(b.toString());
     }

@@ -313,6 +313,7 @@ public class OneBotSelfTest {
         check("rawSegments 保留 reply id",
                 m.rawSegments != null
                         && "999".equals(Json.str(Json.map(m.rawSegments.elementAt(0), "data"), "id")));
+        check("replyId 从原始段解析", Segment.replyId(m.rawSegments) == 999L);
         check("sender 昵称快照", "Tom".equals(m.senderNickname));
         check("sender 群名片快照", "汤姆".equals(m.senderCard));
         check("sender role 快照", "admin".equals(m.senderRole));

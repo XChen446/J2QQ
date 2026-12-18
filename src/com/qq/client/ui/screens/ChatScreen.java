@@ -948,7 +948,88 @@ public class ChatScreen extends Screen {
         if (m.time > 0 || m.state == Message.ST_SENDING || m.state == Message.ST_FAILED) {
             h += UI.F_SMALL.getHeight() + 1;
         }
+        if (hasReply(m)) {
+            h += replyExtraH();
+        }
         return h + senderLineH(m);
+    }
+
+    private static boolean hasReply(Message m) {
+        return m != null && m.rawSegments != null && Segment.replyId(m.rawSegments) > 0L;
+    }
+
+    private static int replyExtraH() {
+        return UI.F_SMALL.getHeight() + 6;
+    }
+
+    private Message findMessageById(long id) {
+        String s = Long.toString(id);
+        for (int i = msgs.size() - 1; i >= 0; i--) {
+            Message m = (Message) msgs.elementAt(i);
+            if (s.equals(m.id)) {
+                return m;
+            }
+        }
+        return null;
+    }
+
+    private Message replyTarget(Message m) {
+        if (!hasReply(m)) {
+            return null;
+        }
+        return findMessageById(Segment.replyId(m.rawSegments));
+    }
+
+    private String replyText(Message m) {
+        Message t = replyTarget(m);
+        if (t == null) {
+            return "引用消息(已不在窗口)";
+        }
+        String name = replyName(t);
+        String s = t.text == null ? "" : t.text;
+        return "回复 " + name + ": " + s;
+    }
+
+    private Message hitReplyTarget(int px, int py) {
+        int y = msgAreaY + msgAreaH - 4 - totalH + scrollPx;
+        for (int i = 0; i < msgs.size(); i++) {
+            Message m = (Message) msgs.elementAt(i);
+            Vector wl = (Vector) msgLines.elementAt(i);
+            int mh = msgHeight(m, wl);
+            if (py >= y && py < y + mh) {
+                if (hasReply(m)) {
+                    int top = y + senderLineH(m);
+                    if (py >= top && py < top + replyExtraH()) {
+                        return replyTarget(m);
+                    }
+                }
+                return null;
+            }
+            y += mh + 8;
+        }
+        return null;
+    }
+
+    private void scrollToMessage(Message target) {
+        if (target == null) {
+            return;
+        }
+        int idx = msgs.indexOf(target);
+        if (idx < 0) {
+            ui.alert("原消息不在当前窗口");
+            return;
+        }
+        int above = 0;
+        for (int i = 0; i < idx; i++) {
+            above += msgHeight((Message) msgs.elementAt(i),
+                    (Vector) msgLines.elementAt(i)) + 8;
+        }
+        int mh = msgHeight(target, (Vector) msgLines.elementAt(idx));
+        int base = msgAreaY + msgAreaH - 4 - totalH + above;
+        int desired = msgAreaY + Math.max(0, (msgAreaH - mh) / 2);
+        scrollPx = desired - base;
+        clampScroll();
+        repaint();
     }
 
     private int maxBubbleW() {
@@ -1180,21 +1261,30 @@ public class ChatScreen extends Screen {
         int slh = senderLineH(m);
         int top = y + slh;
         int lh = UI.F_MED.getHeight() + 2;
+        boolean quote = hasReply(m);
+        int rh = quote ? replyExtraH() : 0;
+        String quoteText = quote ? replyText(m) : "";
         int bw;
         int bh;
         if (m.media == Message.MEDIA_IMAGE && m.imgState == 2 && m.imgW > 0) {
             bw = m.imgW + 12;
-            bh = m.imgH + 12;
+            bh = m.imgH + 12 + rh;
         } else if (m.media == Message.MEDIA_IMAGE) {
             bw = Math.min(132, maxBubbleW());
-            bh = 74;
+            bh = 74 + rh;
         } else {
             int maxLineW = 0;
             for (int i = 0; i < wl.size(); i++) {
                 maxLineW = Math.max(maxLineW, UI.F_MED.stringWidth((String) wl.elementAt(i)));
             }
             bw = Math.min(maxLineW + 16, maxBubbleW());
-            bh = wl.size() * lh + 8;
+            bh = wl.size() * lh + 8 + rh;
+        }
+        if (rh > 0) {
+            int qw = UI.F_SMALL.stringWidth(UI.cut(quoteText, 22)) + 24;
+            if (bw < qw) {
+                bw = Math.min(maxBubbleW(), qw);
+            }
         }
         int bx;
         if (m.me) {
@@ -1227,34 +1317,44 @@ public class ChatScreen extends Screen {
             g.setColor(UI.C_DIM);
             g.drawString(UI.cut(m.sender, 12), bx + 2, y + 1, Graphics.TOP | Graphics.LEFT);
         }
+        if (rh > 0) {
+            g.setColor(0xDDEBF7);
+            g.fillRoundRect(bx + 4, top + 2, bw - 8, rh - 4, 4, 4);
+            g.setFont(UI.F_SMALL);
+            g.setColor(UI.C_DIM);
+            g.drawString(UI.cut(quoteText, 22), bx + 8, top + 3,
+                    Graphics.TOP | Graphics.LEFT);
+        }
+        int contentTop = top + rh;
         if (m.media == Message.MEDIA_IMAGE) {
             if (m.imgState == 2 && m.imgW > 0) {
                 if (m.mediaUrl != null && m.mediaUrl.startsWith("demo")) {
-                    paintDemoImage(g, bx + 6, top + 6, m.imgW, m.imgH);
+                    paintDemoImage(g, bx + 6, contentTop + 6, m.imgW, m.imgH);
                 } else if (m.img != null) {
-                    g.drawImage((Image) m.img, bx + 6, top + 6, Graphics.TOP | Graphics.LEFT);
+                    g.drawImage((Image) m.img, bx + 6, contentTop + 6, Graphics.TOP | Graphics.LEFT);
                 }
                 if (m.gif) {
-                    paintGifBadge(g, bx + 6, top + 6, m.imgW, m.imgH);
+                    paintGifBadge(g, bx + 6, contentTop + 6, m.imgW, m.imgH);
                 }
             } else {
                 g.setFont(UI.F_SMALL);
                 g.setColor(UI.C_DIM);
                 String t = m.imgState == 3 ? "加载失败,点击重试"
                         : (m.imgState == 1 ? "正在加载..." : "图片 · 点击加载");
-                g.drawString(t, bx + bw / 2, top + bh / 2 - UI.F_SMALL.getHeight() / 2,
+                g.drawString(t, bx + bw / 2, contentTop + (bh - rh) / 2 - UI.F_SMALL.getHeight() / 2,
                         Graphics.TOP | Graphics.HCENTER);
             }
         } else if (m.media == Message.MEDIA_FILE || m.media == Message.MEDIA_VOICE) {
             g.setFont(UI.F_SMALL);
             g.setColor(UI.C_TEXT);
             g.drawString(UI.cut(m.text, 18), bx + bw / 2,
-                    top + (bh - UI.F_SMALL.getHeight()) / 2, Graphics.TOP | Graphics.HCENTER);
+                    contentTop + (bh - rh - UI.F_SMALL.getHeight()) / 2,
+                    Graphics.TOP | Graphics.HCENTER);
         } else {
             g.setFont(UI.F_MED);
             g.setColor(UI.C_TEXT);
             for (int i = 0; i < wl.size(); i++) {
-                g.drawString((String) wl.elementAt(i), bx + 8, top + 4 + i * lh,
+                g.drawString((String) wl.elementAt(i), bx + 8, contentTop + 4 + i * lh,
                         Graphics.TOP | Graphics.LEFT);
             }
         }
@@ -2670,6 +2770,16 @@ public class ChatScreen extends Screen {
                     tapCandidate = null;
                     tapAvatar = null;
                     return;
+                }
+                if (!longPress) {
+                    Message rt = hitReplyTarget(px, py);
+                    if (rt != null) {
+                        scrollToMessage(rt);
+                        tapAny = null;
+                        tapCandidate = null;
+                        tapAvatar = null;
+                        return;
+                    }
                 }
                 if (longPress && tapAvatar != null) {
                     mentionFromAvatar(tapAvatar);

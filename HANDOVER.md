@@ -45,7 +45,7 @@ J2ME 手机 ←OneBot 11 over WebSocket→ 协议端
 ### 2.2 构建
 
 ```bat
-check.bat    :: 语法检查 + 306 项离线断言
+check.bat    :: 语法检查 + 307 项离线断言
 build.bat    :: stubs -> 编译 -> jar -> 类文件后处理 -> 校验 -> jad
 ```
 
@@ -259,7 +259,7 @@ j2qq/
 ## 8. 怎么验证
 
 ```bat
-check.bat     :: 语法 + 306 项断言（0-RTT 用例需要环境里有 openssl,没有则 SKIP）,应当几秒内退出 0
+check.bat     :: 语法 + 307 项断言（0-RTT 用例需要环境里有 openssl,没有则 SKIP）,应当几秒内退出 0
 build.bat     :: 产物 bin\J2QQ.jar + bin\J2QQ.jad（已含 ClassFixer）
 ```
 
@@ -559,6 +559,12 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - 多选底栏补齐 5 键：逐条转发 / 合并转发 / 保存到手机 / 收藏 / 退出；多选收藏逐条发 `create_collection`，标题右侧显示「收藏 N/M」，结束汇总成功/失败（与保存同一套错误格式）。
 - V1：`tools/make-jad.ps1` 的 MIDlet-Permissions 补第 5 条 `javax.microedition.io.Connector.file`；`build.bat` 生成的 jad 已验证包含。
 - 总断言 306；`check.bat`、`build.bat` 通过。
+
+## 8.22 引用条 R1（本轮）
+
+- 收到的消息若 rawSegments 首部带 reply 段，在气泡顶部画引用条（引用发送者 + 文本预览）；`msgHeight` 同时加上引用条高度。
+- 点击引用条按 reply.id 在当前 msgs 中找原消息并滚动居中；找不到时引用条显示「已不在窗口」、点击不跳。
+- 新增 `Segment.replyId` 断言 1 项（原 rawSegments 里 reply id=999），OneBot 105、总 307；check/build 通过。
 
 ## 9. 合规
 

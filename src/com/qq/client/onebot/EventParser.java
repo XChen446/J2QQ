@@ -197,6 +197,15 @@ public final class EventParser {
             } else {
                 m.rawSegmentsTruncated = true;
             }
+            Vector urls = Segment.imageUrls(segs, Message.MAX_MEDIA_PARTS);
+            if (urls.size() > 1) {
+                m.mediaParts = new Vector();
+                for (int i = 0; i < urls.size(); i++) {
+                    Message.MediaPart part = new Message.MediaPart();
+                    part.url = (String) urls.elementAt(i);
+                    m.mediaParts.addElement(part);
+                }
+            }
         }
         if (p.key != null && Friend.kindOf(p.key) == Friend.KIND_GROUP && !p.self) {
             if (m.anonymousName != null && m.anonymousName.length() > 0) {
@@ -208,6 +217,42 @@ public final class EventParser {
             }
         }
         p.message = m;
+    }
+
+    /** 把 get_forward_msg 的 data.messages(node 数组)压成可读的一行行文本。 */
+    public static Vector forwardLines(Object data, int max) {
+        Vector out = new Vector();
+        Vector nodes = Json.vec(data, "messages");
+        if (nodes == null) {
+            return out;
+        }
+        for (int i = 0; i < nodes.size() && out.size() < max; i++) {
+            Hashtable node = Json.map(nodes.elementAt(i));
+            if (node == null) {
+                continue;
+            }
+            Hashtable d = Json.map(node, "data");
+            if (d == null) {
+                d = node;
+            }
+            String name = Json.str(d, "nickname");
+            if (name.length() == 0) {
+                name = Json.str(Json.map(node, "sender"), "nickname");
+            }
+            Vector content = Json.vec(d, "message");
+            if (content == null || content.size() == 0) {
+                content = Json.vec(d, "content");
+            }
+            if (content == null || content.size() == 0) {
+                content = Json.vec(node, "message");
+            }
+            String text = Segment.toText(content);
+            if (text.length() == 0) {
+                continue;
+            }
+            out.addElement((name.length() == 0 ? "匿名" : name) + ": " + text);
+        }
+        return out;
     }
 
     private static String messageIdText(Hashtable ev) {

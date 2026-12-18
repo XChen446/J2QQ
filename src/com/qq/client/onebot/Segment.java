@@ -128,6 +128,48 @@ public final class Segment {
                 || s.startsWith("base64://");
     }
 
+    /** 取 forward 段的 id;没有则 null */
+    public static String forwardId(Vector segs) {
+        if (segs == null) {
+            return null;
+        }
+        for (int i = 0; i < segs.size(); i++) {
+            Hashtable seg = Json.map(segs.elementAt(i));
+            if (seg == null || !"forward".equals(Json.str(seg, "type"))) {
+                continue;
+            }
+            Hashtable data = Json.map(seg, "data");
+            String id = Json.str(data, "id");
+            if (id.length() > 0) {
+                return id;
+            }
+        }
+        return null;
+    }
+
+    /** 图片段 URL 列表(用于多图消息);最多 max 个,非法/非直链跳过 */
+    public static Vector imageUrls(Vector segs, int max) {
+        Vector out = new Vector();
+        if (segs == null) {
+            return out;
+        }
+        for (int i = 0; i < segs.size() && out.size() < max; i++) {
+            Hashtable seg = Json.map(segs.elementAt(i));
+            if (seg == null || !"image".equals(Json.str(seg, "type"))) {
+                continue;
+            }
+            Hashtable data = Json.map(seg, "data");
+            String url = Json.str(data, "url");
+            if (url.length() == 0) {
+                url = Json.str(data, "file");
+            }
+            if (isDirectUrl(url)) {
+                out.addElement(url);
+            }
+        }
+        return out;
+    }
+
     /** 取第一个可下载的媒体 URL(file 只在它本身就是 URL 时兜底) */
     public static String mediaUrl(Vector segs) {
         if (segs == null) {

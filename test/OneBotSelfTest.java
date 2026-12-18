@@ -338,6 +338,29 @@ public class OneBotSelfTest {
         check("share 显示标题", st.indexOf("[分享:分享标题]") >= 0);
         check("music 显示标题", st.indexOf("[音乐:音乐名]") >= 0);
         check("json 显示摘要", st.indexOf("[卡片:卡片摘要]") >= 0);
+        Vector fsegs = Json.vec(Json.parse("[{\"type\":\"forward\",\"data\":{\"id\":\"abc\"}}]"));
+        check("forwardId 提取", "abc".equals(Segment.forwardId(fsegs)));
+        String fjson = "{\"messages\":[{\"type\":\"node\",\"data\":{\"nickname\":\"A\","
+                + "\"content\":[{\"type\":\"text\",\"data\":{\"text\":\"你好\"}}]}},"
+                + "{\"type\":\"node\",\"data\":{\"nickname\":\"B\","
+                + "\"message\":[{\"type\":\"face\",\"data\":{\"id\":\"14\"}}]}}]}";
+        Vector flines = EventParser.forwardLines(parse(fjson), 50);
+        check("forwardLines 两条", flines.size() == 2);
+        check("forwardLines 解析 content", "A: 你好".equals(flines.elementAt(0)));
+        check("forwardLines 兼容 message", ((String) flines.elementAt(1)).indexOf("B: [微笑]") >= 0);
+        Vector twoImgs = Json.vec(Json.parse("["
+                + "{\"type\":\"image\",\"data\":{\"url\":\"http://x/1.jpg\"}},"
+                + "{\"type\":\"text\",\"data\":{\"text\":\"中间\"}},"
+                + "{\"type\":\"image\",\"data\":{\"file\":\"http://x/2.png\"}}]"));
+        check("imageUrls 取两张直链", Segment.imageUrls(twoImgs, 4).size() == 2);
+        String multiEv = "{\"post_type\":\"message\",\"message_type\":\"group\","
+                + "\"self_id\":10001,\"message_id\":1500,\"group_id\":55501,\"user_id\":20002,"
+                + "\"message\":[{\"type\":\"image\",\"data\":{\"url\":\"http://x/1.jpg\"}},"
+                + "{\"type\":\"text\",\"data\":{\"text\":\"和\"}},"
+                + "{\"type\":\"image\",\"data\":{\"url\":\"http://x/2.jpg\"}}]}";
+        Message mm = EventParser.parse(parse(multiEv), 10001L).message;
+        check("多图消息建立 mediaParts", mm.mediaParts != null && mm.mediaParts.size() == 2);
+        check("单图不建 mediaParts", m.rawSegments != null && m.mediaParts == null);
 
         Message local = new Message("本地", true);
         local.senderNickname = "旧名字";

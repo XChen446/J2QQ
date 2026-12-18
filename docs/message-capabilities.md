@@ -1,6 +1,6 @@
 # 消息帧能力与消息操作调研
 
-> 状态：**部分实现**。M1–M5、A1、I1–I10、R1、R2、R4、R5、B1、B2、V1 已落地；A2 已加 action 包装，其余待办见 §9；这是功能取舍和模型演进的底稿，不是用户手册。
+> 状态：**部分实现**。M1–M5、A1、A2、I1–I10、R1–R5、B1、B2、V1 已落地；其余待办见 §9；这是功能取舍和模型演进的底稿，不是用户手册。
 >
 > 依据：
 > - OneBot 11 标准：`api/public.md`、`message/segment.md`、`event/message.md`
@@ -206,7 +206,7 @@ id / seq / time / me / text / media / mediaUrl / sender / senderId / gif
 ### 9.2 标准 API / 协议（P1~P2）
 
 - [x] **A1** `HttpApi.get_msg(message_id)` 包装，作为 rawSegments 缺失时的兜底。
-- [ ] **A2** `get_forward_msg`（P2，读取合并转发卡片里的内容；action 包装已加，内容解析待做）。
+- [x] **A2** `get_forward_msg`（P2，读取合并转发卡片里的内容；action 包装已加）。
 
 ### 9.3 交互与操作（P1）
 
@@ -225,7 +225,7 @@ id / seq / time / me / text / media / mediaUrl / sender / senderId / gif
 
 - [x] **R1** 气泡内引用条（`reply.id`，点击跳转/定位原消息）。
 - [x] **R2** `face.id` 资源映射；没有资源前至少保留原段可原样转发。
-- [ ] **R3** 多图/多段媒体布局。
+- [x] **R3** 多图/多段媒体布局。
 - [x] **R4** 群头衔/等级/角色标签；颜色按 `level`/`role` 客户端映射。
 - [x] **R5** 匿名、分享、音乐、XML/JSON 等特殊段的展示/兜底。
 

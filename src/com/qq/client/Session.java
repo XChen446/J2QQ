@@ -1133,6 +1133,30 @@ public class Session implements OneBotWs.Listener {
         callExtensionWrite("set_essence_msg", p, "已设为精华", "设为精华失败: ", cb);
     }
 
+    /** A2 读取合并转发:A2 的 HTTP action 包装,回调在 HTTP 线程。 */
+    public void requestForwardMsg(final String forwardId, final Api.Result cb) {
+        HttpApi a = http;
+        if (a == null) {
+            if (cb != null) {
+                cb.onResult(null, false, "HTTP 未连接");
+            }
+            return;
+        }
+        final int epoch = dataEpoch;
+        a.getForwardMsg(forwardId, new Api.Result() {
+            public void onResult(Object data, boolean ok, String message) {
+                if (cb == null) {
+                    return;
+                }
+                if (epoch != dataEpoch) {
+                    cb.onResult(null, false, "连接已变更");
+                    return;
+                }
+                cb.onResult(data, ok, message);
+            }
+        });
+    }
+
     /** 请求资料(好友或群) */
     public void requestProfile(String key) {
         HttpApi a = http;

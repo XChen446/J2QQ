@@ -64,6 +64,21 @@ public class Message {
     /** 单条消息最多保留 32 段:按 500 条/24 页的内存预算守住上限 */
     public static final int MAX_RAW_SEGMENTS = 32;
 
+    /** 多图消息里的单个图片槽(只用于 image 段多于 1 条时) */
+    public static final class MediaPart {
+        public String url;
+        /** 0 未加载 / 1 加载中 / 2 已加载 / 3 失败 */
+        public int state;
+        public int width;
+        public int height;
+        public Object image;
+        public boolean gif;
+    }
+
+    /** 多于一张图片时的媒体槽;单图仍用 media/mediaUrl/img 那套 */
+    public Vector mediaParts;
+    public static final int MAX_MEDIA_PARTS = 4;
+
     /** sender 快照(尽力提供;匿名消息不可信)。私聊也保留,显示名仍用 sender。 */
     public String senderNickname;
     public String senderCard;

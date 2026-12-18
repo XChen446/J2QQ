@@ -1030,7 +1030,9 @@ public class ChatScreen extends Screen {
             return UI.F_SMALL.getHeight() + 8;
         }
         int h;
-        if (m.media == Message.MEDIA_IMAGE && m.imgState == 2 && m.imgH > 0) {
+        if (hasMediaParts(m)) {
+            h = mediaPartsH(m) + 8;
+        } else if (m.media == Message.MEDIA_IMAGE && m.imgState == 2 && m.imgH > 0) {
             h = m.imgH + 12;
         } else if (m.media == Message.MEDIA_IMAGE) {
             h = 74;
@@ -1126,6 +1128,73 @@ public class ChatScreen extends Screen {
 
     private int maxBubbleW() {
         return w - 42 - (selectionMode ? 24 : 0);
+    }
+
+    private static boolean hasMediaParts(Message m) {
+        return m != null && m.mediaParts != null && m.mediaParts.size() > 1;
+    }
+
+    private static int mediaPartW(Message.MediaPart p) {
+        return p.width > 0 ? p.width : 132;
+    }
+
+    private static int mediaPartH(Message.MediaPart p) {
+        return p.height > 0 ? p.height : 74;
+    }
+
+    private static int mediaPartsH(Message m) {
+        int h = 0;
+        for (int i = 0; i < m.mediaParts.size(); i++) {
+            h += mediaPartH((Message.MediaPart) m.mediaParts.elementAt(i)) + 4;
+        }
+        return h;
+    }
+
+    private static int mediaPartsW(Message m) {
+        int w = 0;
+        for (int i = 0; i < m.mediaParts.size(); i++) {
+            w = Math.max(w, mediaPartW((Message.MediaPart) m.mediaParts.elementAt(i)));
+        }
+        return w;
+    }
+
+    private void loadMediaPart(final Message m, final int index) {
+        final Message.MediaPart part = (Message.MediaPart) m.mediaParts.elementAt(index);
+        if (part.state != 0 || part.url == null || part.url.length() == 0) {
+            return;
+        }
+        part.state = 1;
+        ImageLoader.load(part.url, new ImageLoader.Listener() {
+            public void imageLoaded(String url, Image img) {
+                final Image scaled;
+                int maxW = maxBubbleW() - 16;
+                if (maxW > 150) {
+                    maxW = 150;
+                }
+                if (img != null) {
+                    scaled = scaleToBox(img, maxW, 120);
+                } else {
+                    scaled = null;
+                }
+                postToUi(new Runnable() {
+                    public void run() {
+                        if (scaled == null) {
+                            part.state = 3;
+                        } else {
+                            part.image = scaled;
+                            part.width = scaled.getWidth();
+                            part.height = scaled.getHeight();
+                            part.gif = ImageLoader.isGifUrl(url);
+                            part.state = 2;
+                        }
+                        if (msgs.indexOf(m) >= 0) {
+                            recalcTotals();
+                            repaint();
+                        }
+                    }
+                });
+            }
+        });
     }
 
     /** 选择态要为右侧勾选框留出固定一列,现有折行也要跟着重排。 */
@@ -1358,7 +1427,10 @@ public class ChatScreen extends Screen {
         String quoteText = quote ? replyText(m) : "";
         int bw;
         int bh;
-        if (m.media == Message.MEDIA_IMAGE && m.imgState == 2 && m.imgW > 0) {
+        if (hasMediaParts(m)) {
+            bw = Math.min(maxBubbleW(), mediaPartsW(m) + 12);
+            bh = mediaPartsH(m) + 8 + rh;
+        } else if (m.media == Message.MEDIA_IMAGE && m.imgState == 2 && m.imgW > 0) {
             bw = m.imgW + 12;
             bh = m.imgH + 12 + rh;
         } else if (m.media == Message.MEDIA_IMAGE) {
@@ -1416,7 +1488,31 @@ public class ChatScreen extends Screen {
                     Graphics.TOP | Graphics.LEFT);
         }
         int contentTop = top + rh;
-        if (m.media == Message.MEDIA_IMAGE) {
+        if (hasMediaParts(m)) {
+            int py = contentTop + 4;
+            for (int i = 0; i < m.mediaParts.size(); i++) {
+                Message.MediaPart part = (Message.MediaPart) m.mediaParts.elementAt(i);
+                loadMediaPart(m, i);
+                int pw = mediaPartW(part);
+                int ph = mediaPartH(part);
+                if (part.state == 2 && part.image != null) {
+                    g.drawImage((Image) part.image, bx + 6, py, Graphics.TOP | Graphics.LEFT);
+                    if (part.gif) {
+                        paintGifBadge(g, bx + 6, py, pw, ph);
+                    }
+                } else {
+                    g.setColor(0xEEF2F6);
+                    g.fillRoundRect(bx + 6, py, Math.max(1, bw - 12), ph, 6, 6);
+                    g.setColor(UI.C_DIM);
+                    g.drawString(part.state == 3 ? "图片加载失败"
+                                    : ("图片 " + (i + 1) + "/" + m.mediaParts.size()),
+                            bx + 6 + Math.max(1, bw - 12) / 2,
+                            py + ph / 2 - UI.F_SMALL.getHeight() / 2,
+                            Graphics.TOP | Graphics.HCENTER);
+                }
+                py += ph + 4;
+            }
+        } else if (m.media == Message.MEDIA_IMAGE) {
             if (m.imgState == 2 && m.imgW > 0) {
                 if (m.mediaUrl != null && m.mediaUrl.startsWith("demo")) {
                     paintDemoImage(g, bx + 6, contentTop + 6, m.imgW, m.imgH);
@@ -2675,6 +2771,32 @@ public class ChatScreen extends Screen {
         }
     }
 
+    private void openForward(Message m) {
+        String id = Segment.forwardId(m.rawSegments);
+        if (id == null || id.length() == 0) {
+            ui.alert("没有合并转发 id");
+            return;
+        }
+        session.requestForwardMsg(id, new Api.Result() {
+            public void onResult(Object data, final boolean ok, final String message) {
+                postToUi(new Runnable() {
+                    public void run() {
+                        if (!ok) {
+                            ui.alert("读取聊天记录失败: " + (message == null ? "" : message));
+                            return;
+                        }
+                        final Vector lines = EventParser.forwardLines(data, 50);
+                        if (lines.size() == 0) {
+                            ui.alert("聊天记录为空");
+                            return;
+                        }
+                        ui.push(new ForwardViewScreen(lines));
+                    }
+                });
+            }
+        });
+    }
+
     public void keyPressed(int keyCode) {
         if (viewerImg != null) {
             closeViewer(); // 看图时任意键退出;软键也不再弹栈(否则退得太深)
@@ -2870,6 +2992,15 @@ public class ChatScreen extends Screen {
                         tapAvatar = null;
                         return;
                     }
+                }
+                if (!longPress && tapAny != null
+                        && Segment.forwardId(tapAny.rawSegments) != null) {
+                    Message fw = tapAny;
+                    tapAny = null;
+                    tapCandidate = null;
+                    tapAvatar = null;
+                    openForward(fw);
+                    return;
                 }
                 if (longPress && tapAvatar != null) {
                     mentionFromAvatar(tapAvatar);

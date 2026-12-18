@@ -936,7 +936,18 @@ public class ChatScreen extends Screen {
     }
 
     private int maxBubbleW() {
-        return w - 42;
+        return w - 42 - (selectionMode ? 24 : 0);
+    }
+
+    /** 选择态要为右侧勾选框留出固定一列,现有折行也要跟着重排。 */
+    private void rewrapMessages() {
+        for (int i = 0; i < msgs.size(); i++) {
+            Message m = (Message) msgs.elementAt(i);
+            Vector wl = new Vector();
+            UI.wrap(m.text, UI.F_MED, maxBubbleW(), wl);
+            msgLines.setElementAt(wl, i);
+        }
+        recalcTotals();
     }
 
     private static String fmtTime(long t) {
@@ -1165,7 +1176,7 @@ public class ChatScreen extends Screen {
         }
         int bx;
         if (m.me) {
-            bx = w - 8 - bw;
+            bx = w - 8 - bw - (selectionMode ? 24 : 0);
             g.setColor(UI.C_BUBBLE_ME);
             g.fillRoundRect(bx, top, bw, bh, 8, 8);
             g.setColor(m.state == Message.ST_FAILED ? UI.C_ERR : UI.C_BUBBLE_ME_BD);
@@ -1173,16 +1184,14 @@ public class ChatScreen extends Screen {
         } else {
             int ac = session.isGroup(friend)
                     ? UI.C_QQ : UI.nameColor(session.displayName(friend));
-            if (!selectionMode) {
-                if (session.isGroup(friend)) {
-                    AvatarView.drawRound(g, 4, top + 2, 18, ac,
-                            m.sender != null && m.sender.length() > 0
-                                    ? m.sender : "成员",
-                            m.senderId); // 0 -> 首字兜底,绝不能拿群号当 QQ 头像
-                } else {
-                    AvatarView.draw(g, 4, top + 2, 18, ac,
-                            session.displayName(friend), Friend.idOf(friend));
-                }
+            if (session.isGroup(friend)) {
+                AvatarView.drawRound(g, 4, top + 2, 18, ac,
+                        m.sender != null && m.sender.length() > 0
+                                ? m.sender : "成员",
+                        m.senderId); // 0 -> 首字兜底,绝不能拿群号当 QQ 头像
+            } else {
+                AvatarView.draw(g, 4, top + 2, 18, ac,
+                        session.displayName(friend), Friend.idOf(friend));
             }
             bx = 26;
             g.setColor(UI.C_BUBBLE_OTHER);
@@ -1244,7 +1253,7 @@ public class ChatScreen extends Screen {
             g.drawString(fmtTime(m.time), bx + bw - 6, top + bh + 1, Graphics.TOP | Graphics.RIGHT);
         }
         if (selectionMode && m.state == Message.ST_NORMAL) {
-            int cbx = m.me ? bx - 24 : 4;
+            int cbx = w - 26;
             int cby = top + 2;
             boolean on = isSelectedMessage(m);
             g.setColor(on ? UI.C_ACCENT : 0xFFFFFF);
@@ -2033,6 +2042,7 @@ public class ChatScreen extends Screen {
         selectionMode = true;
         selectedMsgs.removeAllElements();
         selectedMsgs.addElement(m);
+        rewrapMessages();
         setFocus(null);
         repaint();
     }
@@ -2040,6 +2050,7 @@ public class ChatScreen extends Screen {
     private void exitSelection() {
         selectionMode = false;
         selectedMsgs.removeAllElements();
+        rewrapMessages();
         if (!voiceMode) {
             setFocus(input);
         }

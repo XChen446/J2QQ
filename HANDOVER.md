@@ -541,6 +541,11 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - `OneBotSelfTest` 新增 5 项（node 类型/user_id/nickname/content 引用、私聊 senderId），OneBot 104，总 306；check/build 通过。
 - 未实发验证协议端是否接受 node 数组（V2）；I3 其余按钮、I9/I10 待续。
 
+## 8.19 多选框位置修正（本轮）
+
+- 勾选框从左侧头像槽改到屏幕最右侧固定列（w-26）；左侧头像保持可见，不再被覆盖。
+- 选择态下己方气泡整体左移 24px，maxBubbleW 同步减 24 并重排现有折行，退出时恢复；KEmulator 实测勾选框在右侧、己方气泡左移。
+
 ## 9. 合规
 
 桥接版用第三方协议登录 QQ 有封号风险（链路已退役，但风险说明仍适用于协议端一侧），

@@ -150,6 +150,25 @@ public final class EventParser {
         m.id = messageIdText(ev);
         m.seq = Json.lng(ev, "message_seq");
         m.time = Json.lng(ev, "time");
+        m.subType = Json.str(ev, "sub_type");
+        m.messageType = Json.str(ev, "message_type");
+        m.rawMessage = Json.str(ev, "raw_message");
+        m.font = Json.integer(ev, "font", 0);
+        m.messageFormat = Json.str(ev, "message_format");
+        Hashtable senderSnap = Json.map(ev, "sender");
+        if (senderSnap != null) {
+            m.senderNickname = Json.str(senderSnap, "nickname");
+            m.senderCard = Json.str(senderSnap, "card");
+            m.senderRole = Json.str(senderSnap, "role");
+            m.senderLevel = Json.str(senderSnap, "level");
+            m.senderTitle = Json.str(senderSnap, "title");
+        }
+        Hashtable anonymous = Json.map(ev, "anonymous");
+        if (anonymous != null) {
+            m.anonymousId = Json.str(anonymous, "id");
+            m.anonymousName = Json.str(anonymous, "name");
+            m.anonymousFlag = Json.str(anonymous, "flag");
+        }
         if (m.time <= 0) {
             m.time = System.currentTimeMillis() / 1000;
         }
@@ -169,6 +188,13 @@ public final class EventParser {
                     m.media = Message.MEDIA_FILE;
                 }
                 m.mediaUrl = media.url;
+            }
+        }
+        if (segs != null) {
+            if (segs.size() <= Message.MAX_RAW_SEGMENTS) {
+                m.rawSegments = segs;
+            } else {
+                m.rawSegmentsTruncated = true;
             }
         }
         if (p.key != null && Friend.kindOf(p.key) == Friend.KIND_GROUP && !p.self) {

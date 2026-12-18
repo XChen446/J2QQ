@@ -1,5 +1,7 @@
 package com.qq.client.model;
 
+import java.util.Vector;
+
 /**
  * 一条聊天消息(气泡模型)。
  *
@@ -55,9 +57,92 @@ public class Message {
     /** 群聊里发言者的 QQ 号 */
     public long senderId;
 
+    /** 原始 OneBot message 消息段数组(解析结果的引用,不整份拷贝事件) */
+    public Vector rawSegments;
+    /** 原始段超过单条上限,故意不保留;需要时按 message_id 走 get_msg */
+    public boolean rawSegmentsTruncated;
+    /** 单条消息最多保留 32 段:按 500 条/24 页的内存预算守住上限 */
+    public static final int MAX_RAW_SEGMENTS = 32;
+
+    /** sender 快照(尽力提供;匿名消息不可信)。私聊也保留,显示名仍用 sender。 */
+    public String senderNickname;
+    public String senderCard;
+    public String senderRole;
+    public String senderLevel;
+    public String senderTitle;
+
+    /** 事件级元数据(按需保留,供展示与后续动作使用) */
+    public String subType;
+    public String messageType;
+    public String rawMessage;
+    public int font;
+    public String messageFormat;
+    public String anonymousId;
+    public String anonymousName;
+    public String anonymousFlag;
+
     public Message(String text, boolean me) {
         this.text = text == null ? "" : text;
         this.me = me;
+    }
+
+    /**
+     * 用另一条同编号消息补齐本条缺少的原始段/发送者快照/事件元数据。
+     * 不覆盖已有文本与显示字段:本地乐观气泡先显示,回显后只补协议侧信息。
+     */
+    public void fillMetaFrom(Message src) {
+        if (src == null) {
+            return;
+        }
+        if (src.rawSegments != null) {
+            rawSegments = src.rawSegments;
+            rawSegmentsTruncated = false;
+        } else if (rawSegments == null && src.rawSegmentsTruncated) {
+            rawSegmentsTruncated = true;
+        }
+        if (blank(senderNickname) && !blank(src.senderNickname)) {
+            senderNickname = src.senderNickname;
+        }
+        if (blank(senderCard) && !blank(src.senderCard)) {
+            senderCard = src.senderCard;
+        }
+        if (blank(senderRole) && !blank(src.senderRole)) {
+            senderRole = src.senderRole;
+        }
+        if (blank(senderLevel) && !blank(src.senderLevel)) {
+            senderLevel = src.senderLevel;
+        }
+        if (blank(senderTitle) && !blank(src.senderTitle)) {
+            senderTitle = src.senderTitle;
+        }
+        if (blank(subType) && !blank(src.subType)) {
+            subType = src.subType;
+        }
+        if (blank(messageType) && !blank(src.messageType)) {
+            messageType = src.messageType;
+        }
+        if (blank(rawMessage) && !blank(src.rawMessage)) {
+            rawMessage = src.rawMessage;
+        }
+        if (font == 0 && src.font != 0) {
+            font = src.font;
+        }
+        if (blank(messageFormat) && !blank(src.messageFormat)) {
+            messageFormat = src.messageFormat;
+        }
+        if (blank(anonymousId) && !blank(src.anonymousId)) {
+            anonymousId = src.anonymousId;
+        }
+        if (blank(anonymousName) && !blank(src.anonymousName)) {
+            anonymousName = src.anonymousName;
+        }
+        if (blank(anonymousFlag) && !blank(src.anonymousFlag)) {
+            anonymousFlag = src.anonymousFlag;
+        }
+    }
+
+    private static boolean blank(String s) {
+        return s == null || s.length() == 0;
     }
 
     public Message system(String t) {

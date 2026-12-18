@@ -45,7 +45,7 @@ J2ME 手机 ←OneBot 11 over WebSocket→ 协议端
 ### 2.2 构建
 
 ```bat
-check.bat    :: 语法检查 + 278 项离线断言
+check.bat    :: 语法检查 + 294 项离线断言
 build.bat    :: stubs -> 编译 -> jar -> 类文件后处理 -> 校验 -> jad
 ```
 
@@ -258,7 +258,7 @@ j2qq/
 ## 8. 怎么验证
 
 ```bat
-check.bat     :: 语法 + 278 项断言（0-RTT 用例需要环境里有 openssl,没有则 SKIP）,应当几秒内退出 0
+check.bat     :: 语法 + 294 项断言（0-RTT 用例需要环境里有 openssl,没有则 SKIP）,应当几秒内退出 0
 build.bat     :: 产物 bin\J2QQ.jar + bin\J2QQ.jad（已含 ClassFixer）
 ```
 
@@ -500,6 +500,13 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 ## 8.12 消息能力与操作调研
 
 - 新增 [docs/message-capabilities.md](docs/message-capabilities.md)：记录一条 OneBot 消息帧能拿到的字段、当前 `Message` 的保留/丢弃、单条菜单与多选模式矩阵、客户端转发与 `get_msg` 兜底方案。该稿为调研/设计，未实现。
+
+## 8.13 消息模型 M1–M5（本轮）
+
+- 新增 `Message.rawSegments`：直接保留 OneBot `message` 段数组，解析后不再丢 reply/at/face/多图等原始段；单条最多 32 段，超限置 `rawSegmentsTruncated` 交给后续 `get_msg` 兜底。
+- `Message` 增加 sender 快照（nickname/card/role/level/title，私聊也带）、事件级元数据（sub_type/message_type/raw_message/font/message_format、匿名三字段）。`sender` 显示字段的群聊限定不变。
+- `addMessage`、`mergeEcho`、`markSent` 的合并路径通过 `Message.fillMetaFrom` 补齐原始段和元数据，不覆盖本地文本/已有显示字段。
+- `OneBotSelfTest` 新增 16 项断言（解析 5 段、sender 快照、匿名、截断、fillMetaFrom），总断言 294；`check.bat` 通过。
 
 ## 9. 合规
 

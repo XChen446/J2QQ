@@ -378,6 +378,8 @@ public class ChatScreen extends Screen {
                 if (m.id.equals(old.id)) {
                     if (m.me) {
                         mergeEcho(old, m);
+                    } else {
+                        old.fillMetaFrom(m);
                     }
                     if (ui != null) {
                         ui.repaint();
@@ -411,6 +413,7 @@ public class ChatScreen extends Screen {
         if (old.state == Message.ST_RECALLED) {
             return;
         }
+        old.fillMetaFrom(m);
         old.state = Message.ST_NORMAL;
         if (old.time == 0) {
             old.time = m.time;

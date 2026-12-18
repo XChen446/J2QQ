@@ -1,6 +1,6 @@
 # 消息帧能力与消息操作调研
 
-> 状态：**调研 / 设计稿，未实现**。这是功能取舍和模型演进的底稿，不是用户手册，也不是"已支持"的承诺。
+> 状态：**部分实现**。M1–M5（消息模型/解析）已落地，其余待办见 §9；这是功能取舍和模型演进的底稿，不是用户手册。
 >
 > 依据：
 > - OneBot 11 标准：`api/public.md`、`message/segment.md`、`event/message.md`
@@ -17,7 +17,7 @@
 - **多选不是菜单动作，而是一个选择模式**：进入后输入栏整体换为底部操作栏（逐条转发 / 合并转发 / 保存到手机 / 收藏 / 删除 / 复制 / 退出）。
 - 本轮已明确不做：本地删除、表情回应、系统剪贴板复制。
 - 撤回不做本地权限/时限判断：只负责发 `delete_msg`，服务端拒绝后客户端必须能显示原因。
-- 收藏、设为精华：协议端扩展能力，**尽力而为**（能接则接，不阻塞标准路径）。
+- 收藏、设为精华：协议端扩展能力，**尽力而为 = 客户端只管发对应 action**；不预检、不做能力探测、不做开关、不判断权限，协议端返回失败就把错误文案显示出来。
 
 ## 2. 一条消息事件到底有什么
 
@@ -68,6 +68,8 @@
 当前代码在 `EventParser.parseMessage` 里：`m.text = Segment.toText(segs)`，`Segment.firstMedia(segs)` 只取**第一个**媒体段的类型和 URL，然后就把 `segs` 丢掉。
 
 ## 3. 当前 `Message` 实际留下什么
+
+> 注：本节是调研时的基线；M1–M5 后 Message 还保留 `rawSegments`、sender 快照和事件级元数据（见 §9.1）。
 
 `Message` 当前（不含 UI 状态）有：
 
@@ -127,13 +129,13 @@ id / seq / time / me / text / media / mediaUrl / sender / senderId / gif
 | 逐条转发 | 客户端按原消息段重发到目标会话 | `send_*_msg` | 不依赖扩展 | ✅ 可做，需原始段/get_msg |
 | 合并转发 | 客户端拼 `node` 段再发送 | `node` 段可发 | 另有 `send_*_forward_msg` | ✅ 可尝试，兼容性待验 |
 | 保存到手机 | `ImageLoader.loadRaw` → `FileUtil` | 无 | 无 | ✅ 本地做；JSR-75 file 权限待核 |
-| 收藏 | `create_collection(rawData, brief)` | 无 | `create_collection` | ⚠️ 尽力而为；参数不是 message_id，语义待验 |
-| 设为精华 | `set_essence_msg` | 无 | `set_essence_msg` | ⚠️ 尽力而为；群管理员 |
+| 收藏 | `create_collection(rawData, brief)` | 无 | `create_collection` | ⚠️ 尽力而为：直接发，失败显示协议端错误 |
+| 设为精华 | `set_essence_msg` | 无 | `set_essence_msg` | ⚠️ 尽力而为：直接发，失败显示协议端错误 |
 | 表情回应 | `set_msg_emoji_like` | 无 | `set_msg_emoji_like` | ❌ 不做（设备字体显示不了相应 emoji） |
 | 复制 | 应用内剪贴板/回填输入框 | 无（标准 MIDP 无系统剪贴板） | 无 | ❌ 不做（不做系统剪贴板） |
 | 本地删除 | 本地移除 msgs | 无 | 无 | ❌ 不做；重拉历史会再现，需墓碑 |
 
-标准里没有 `get_supported_actions`（那是 OneBot 12），扩展能力没法可靠枚举，只能试或做配置开关。
+标准里没有 `get_supported_actions`（那是 OneBot 12），扩展能力没法可靠枚举；直接调，失败按协议端返回显示。
 
 ### 5.2 多选模式底部操作栏
 
@@ -144,7 +146,7 @@ id / seq / time / me / text / media / mediaUrl / sender / senderId / gif
 | 逐条转发 | 对选中 message 逐条用原段 send_*_msg 重发 | 客户端 | ✅ 可做 |
 | 合并转发 | `get_msg` 或原段 → 组 `node` → 发送 | 客户端 + 标准 node 段 | ✅ 可尝试 |
 | 保存到手机 | `ImageLoader.loadRaw` → `FileUtil` 落盘 | 客户端/JSR-75 | ✅ 可做 |
-| 收藏 | 同单条收藏 | NapCat 扩展 | ⚠️ 尽力而为 |
+| 收藏 | 同单条收藏 | NapCat 扩展 | ⚠️ 尽力而为：直接发 |
 | 删除 | 本地移除选中消息 | 无 | ❌ 不做 |
 | 复制 | 应用内拼文本 | 无 | ❌ 不做 |
 | × 退出 | 退出选择模式，恢复输入栏 | 无 | ✅ 做 |
@@ -184,7 +186,7 @@ id / seq / time / me / text / media / mediaUrl / sender / senderId / gif
 - 已定不做：本地删除、表情回应、系统剪贴板复制。
 - 已定方向：消息模型以 `rawSegments` 方案为主、`get_msg` 兜底；多选要作为"选择模式"做；撤回不做客户端权限/时限判断，缺的是错误可见；转发走客户端拼装（不依赖 NapCat 的 forward 扩展）。
 - 已澄清："保存到手机"是本地保存，不是多设备传输。
-- 尽力而为：收藏、设为精华接受 NapCat-only 扩展；做得到就挂，不阻塞标准路径。
+- 尽力而为（收藏、设为精华）：客户端只管发对应扩展 action；不做能力探测/开关/权限预判，报错让客户端认得并显示。
 - 不混淆：`face.id` 是消息正文里的 QQ 内置表情段（`type=face`），**不是**“表情回应”；表情回应是 `set_msg_emoji_like` 的消息外状态，标准消息事件里也没有回应列表，本轮不做。
 - 待验证：协议端是否接受 `send_group_msg` 消息数组里的自定义 `node`；`get_msg` 的可取回范围；JSR-75 文件权限。
 
@@ -195,11 +197,11 @@ id / seq / time / me / text / media / mediaUrl / sender / senderId / gif
 
 ### 9.1 模型与解析（P0，阻塞后面）
 
-- [ ] **M1** `Message.rawSegments`：保留 `message` 段数组引用，`EventParser` 解析时挂上。
-- [ ] **M2** sender 快照：`nickname`、`card`、`role`、`level`、`title`（私聊发送者信息也要能补）。
-- [ ] **M3** 事件级元数据：按需保留 `sub_type`、`anonymous`、`message_type`、`raw_message`、`font`、`message_format`。
-- [ ] **M4** 去重/合并路径保留原始段：`addMessage`、`mergeEcho`、`markSent`。
-- [ ] **M5** `rawSegments` 内存预算：只存消息段数组和必要 sender 字段，不存整个事件；给 500 条/24 页设上限或压缩方案。
+- [x] **M1** `Message.rawSegments`：保留 `message` 段数组引用，`EventParser` 解析时挂上。
+- [x] **M2** sender 快照：`nickname`、`card`、`role`、`level`、`title`（私聊发送者信息也要能补）。
+- [x] **M3** 事件级元数据：按需保留 `sub_type`、`anonymous`、`message_type`、`raw_message`、`font`、`message_format`。
+- [x] **M4** 去重/合并路径保留原始段：`addMessage`、`mergeEcho`、`markSent`。
+- [x] **M5** `rawSegments` 内存预算：只存消息段数组和必要 sender 字段，不存整个事件；给 500 条/24 页设上限或压缩方案。
 
 ### 9.2 标准 API / 协议（P1~P2）
 
@@ -227,10 +229,10 @@ id / seq / time / me / text / media / mediaUrl / sender / senderId / gif
 - [ ] **R4** 群头衔/等级/角色标签；颜色按 `level`/`role` 客户端映射。
 - [ ] **R5** 匿名、分享、音乐、XML/JSON 等特殊段的展示/兜底。
 
-### 9.5 尽力而为（P2，NapCat-only；做要能力探测/开关）
+### 9.5 尽力而为（P2，NapCat-only；客户端只管发，报错可见）
 
-- [ ] **B1** 收藏：`create_collection(rawData, brief)`，先验证与 QQ 收藏是否等价。
-- [ ] **B2** 设为精华：`set_essence_msg`（群管理员）。
+- [ ] **B1** 收藏：直接调 `create_collection(rawData, brief)`；失败显示协议端错误。
+- [ ] **B2** 设为精华：直接调 `set_essence_msg`；失败显示协议端错误（不预判群管理员）。
 
 ### 9.6 验证与文档（P1）
 

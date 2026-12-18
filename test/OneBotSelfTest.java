@@ -32,6 +32,7 @@ public class OneBotSelfTest {
         testPoke();
         testHeartbeat();
         testHistoryEntry();
+        testMessageMeta();
         testFriendCodec();
         testGroupCodec();
         testKeys();
@@ -277,6 +278,61 @@ public class OneBotSelfTest {
                 + "\"message\":[{\"type\":\"text\",\"data\":{\"text\":\"我自己说的\"}}]}";
         EventParser.Parsed ownP = EventParser.parse(parse(own), 10001L);
         check("历史里自己的群消息标为 me", ownP.message != null && ownP.message.me);
+    }
+
+    // ---- 9c. 原始段/发送者快照/事件元数据 ----
+    private static void testMessageMeta() {
+        System.out.println("[9c] 原始消息段与发送者快照");
+        String s = "{\"post_type\":\"message\",\"message_type\":\"group\",\"sub_type\":\"normal\","
+                + "\"self_id\":10001,\"message_id\":1200,\"group_id\":55501,\"user_id\":20002,"
+                + "\"time\":1735000000,\"font\":0,\"message_format\":\"array\","
+                + "\"raw_message\":\"[CQ:reply,id=999] 看这个 [CQ:face,id=178]\","
+                + "\"sender\":{\"user_id\":20002,\"nickname\":\"Tom\",\"card\":\"汤姆\","
+                + "\"role\":\"admin\",\"level\":\"5\",\"title\":\"群头衔\"},"
+                + "\"anonymous\":{\"id\":\"a1\",\"name\":\"匿名\",\"flag\":\"f1\"},"
+                + "\"message\":[{\"type\":\"reply\",\"data\":{\"id\":\"999\"}},"
+                + "{\"type\":\"at\",\"data\":{\"qq\":\"10001\"}},"
+                + "{\"type\":\"text\",\"data\":{\"text\":\" 看这个 \"}},"
+                + "{\"type\":\"face\",\"data\":{\"id\":\"178\"}},"
+                + "{\"type\":\"image\",\"data\":{\"file\":\"a.jpg\",\"url\":\"http://x/a.jpg\"}}]}";
+        EventParser.Parsed p = EventParser.parse(parse(s), 10001L);
+        Message m = p.message;
+        check("rawSegments 保留全部 5 段", m.rawSegments != null && m.rawSegments.size() == 5);
+        check("rawSegments 保留 reply id",
+                m.rawSegments != null
+                        && "999".equals(Json.str(Json.map(m.rawSegments.elementAt(0), "data"), "id")));
+        check("sender 昵称快照", "Tom".equals(m.senderNickname));
+        check("sender 群名片快照", "汤姆".equals(m.senderCard));
+        check("sender role 快照", "admin".equals(m.senderRole));
+        check("sender level 快照", "5".equals(m.senderLevel));
+        check("sender title 快照", "群头衔".equals(m.senderTitle));
+        check("匿名快照", "匿名".equals(m.anonymousName));
+        check("事件级元数据", "normal".equals(m.subType) && "group".equals(m.messageType)
+                && "array".equals(m.messageFormat) && m.font == 0);
+        check("raw_message 快照", m.rawMessage.indexOf("CQ:reply") >= 0);
+        check("显示文本仍是渲染文本", m.text.indexOf("看这个") >= 0 && m.text.indexOf("[图片]") >= 0);
+
+        Message local = new Message("本地", true);
+        local.senderNickname = "旧名字";
+        local.fillMetaFrom(m);
+        check("合并补齐 rawSegments", local.rawSegments == m.rawSegments);
+        check("合并不覆盖已有 nickname", "旧名字".equals(local.senderNickname));
+        check("合并补齐 role", "admin".equals(local.senderRole));
+        check("合并不改文本", "本地".equals(local.text));
+
+        StringBuffer sb = new StringBuffer("[");
+        for (int i = 0; i < Message.MAX_RAW_SEGMENTS + 1; i++) {
+            if (i > 0) {
+                sb.append(',');
+            }
+            sb.append("{\"type\":\"text\",\"data\":{\"text\":\"x\"}}");
+        }
+        sb.append(']');
+        String big = "{\"post_type\":\"message\",\"message_type\":\"private\","
+                + "\"self_id\":10001,\"message_id\":1300,\"user_id\":20002,"
+                + "\"message\":" + sb.toString() + "}";
+        Message bm = EventParser.parse(parse(big), 10001L).message;
+        check("超过上限不保留 rawSegments", bm.rawSegments == null && bm.rawSegmentsTruncated);
     }
 
     // ---- 10. 好友持久化 ----

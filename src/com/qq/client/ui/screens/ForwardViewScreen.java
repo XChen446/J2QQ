@@ -51,10 +51,14 @@ public class ForwardViewScreen extends Screen {
         for (int i = 0; i < n; i++) {
             ForwardEntry e = (ForwardEntry) entries.elementAt(i);
             Vector wl = new Vector();
-            UI.wrap(e.text, UI.F_MED, w - 64, wl);
+            if (e.text != null && e.text.length() > 0) {
+                UI.wrap(e.text, UI.F_MED, w - 64, wl);
+            }
             wrapped.addElement(wl);
-            int bubbleH = Math.max(24, wl.size() * lh + 8);
-            rowH[i] = UI.F_SMALL.getHeight() + 2 + bubbleH + 8;
+            int bubbleH = wl.size() > 0 ? Math.max(24, wl.size() * lh + 8) : 0;
+            int nestedH = e.nested != null && e.nested.size() > 0 ? 48 : 0;
+            rowH[i] = UI.F_SMALL.getHeight() + 2 + bubbleH
+                    + (nestedH > 0 ? 4 + nestedH : 0) + 8;
             totalH += rowH[i];
         }
     }
@@ -130,18 +134,34 @@ public class ForwardViewScreen extends Screen {
             if (t.length() > 0) {
                 g.drawString(t, w - 8, y + 1, Graphics.TOP | Graphics.RIGHT);
             }
-            int bubbleY = y + UI.F_SMALL.getHeight() + 2;
+            int contentY = y + UI.F_SMALL.getHeight() + 2;
             int bw = w - 52;
             Vector wl = (Vector) wrapped.elementAt(i);
-            int bh = Math.max(24, wl.size() * lh + 8);
-            g.setColor(UI.C_BUBBLE_OTHER);
-            g.fillRoundRect(42, bubbleY, bw, bh, 8, 8);
-            g.setColor(UI.C_LINE);
-            g.drawRoundRect(42, bubbleY, bw - 1, bh - 1, 8, 8);
-            g.setFont(UI.F_MED);
-            g.setColor(UI.C_TEXT);
-            for (int j = 0; j < wl.size(); j++) {
-                g.drawString((String) wl.elementAt(j), 48, bubbleY + 4 + j * lh,
+            if (wl.size() > 0) {
+                int bh = Math.max(24, wl.size() * lh + 8);
+                g.setColor(UI.C_BUBBLE_OTHER);
+                g.fillRoundRect(42, contentY, bw, bh, 8, 8);
+                g.setColor(UI.C_LINE);
+                g.drawRoundRect(42, contentY, bw - 1, bh - 1, 8, 8);
+                g.setFont(UI.F_MED);
+                g.setColor(UI.C_TEXT);
+                for (int j = 0; j < wl.size(); j++) {
+                    g.drawString((String) wl.elementAt(j), 48, contentY + 4 + j * lh,
+                            Graphics.TOP | Graphics.LEFT);
+                }
+                contentY += bh + 4;
+            }
+            if (e.nested != null && e.nested.size() > 0) {
+                g.setColor(0xE8F0F7);
+                g.fillRoundRect(42, contentY, bw, 44, 6, 6);
+                g.setColor(UI.C_ACCENT);
+                g.drawRoundRect(42, contentY, bw - 1, 43, 6, 6);
+                g.setFont(UI.F_SMALL);
+                g.setColor(UI.C_TEXT);
+                g.drawString(UI.cut(e.nestedTitle, 18), 50, contentY + 6,
+                        Graphics.TOP | Graphics.LEFT);
+                g.setColor(UI.C_DIM);
+                g.drawString("点击查看 " + e.nested.size() + " 条", 50, contentY + 24,
                         Graphics.TOP | Graphics.LEFT);
             }
             y += rh;
@@ -184,7 +204,23 @@ public class ForwardViewScreen extends Screen {
     }
 
     public void pointerReleased(int px, int py) {
+        boolean drag = dragging;
         pressY = -1;
         dragging = false;
+        if (drag || py < areaY) {
+            return;
+        }
+        int logical = py - areaY + scrollPx;
+        int y = 0;
+        for (int i = 0; i < entries.size(); i++) {
+            if (logical >= y && logical < y + rowH[i]) {
+                ForwardEntry e = (ForwardEntry) entries.elementAt(i);
+                if (e.nested != null && e.nested.size() > 0) {
+                    ui.push(new ForwardViewScreen(e.nested, e.nestedTitle));
+                }
+                return;
+            }
+            y += rowH[i];
+        }
     }
 }

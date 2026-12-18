@@ -355,6 +355,17 @@ public class OneBotSelfTest {
         check("forwardEntries 解析 content", "你好".equals(fe0.text));
         check("forwardEntries 兼容 message", ((ForwardEntry) fentries.elementAt(1)).text.indexOf("[微笑]") >= 0);
         check("forwardTitle 取首个昵称", "A的聊天记录".equals(EventParser.forwardTitle(parse(fjson))));
+        String nestedJson = "{\"messages\":[{\"type\":\"node\",\"data\":{\"nickname\":\"A\","
+                + "\"message\":[{\"type\":\"text\",\"data\":{\"text\":\"外层\"}},"
+                + "{\"type\":\"forward\",\"data\":{\"content\":[{\"type\":\"node\","
+                + "\"data\":{\"nickname\":\"C\",\"message\":[{\"type\":\"text\","
+                + "\"data\":{\"text\":\"内层\"}}]}}]}}]}}]}";
+        Vector nestedEntries = EventParser.forwardEntries(parse(nestedJson), 50);
+        check("nested 外层一条", nestedEntries.size() == 1);
+        ForwardEntry nestedOuter = (ForwardEntry) nestedEntries.elementAt(0);
+        check("nested 正文不含 [聊天记录]", "外层".equals(nestedOuter.text));
+        check("nested 保留内层", nestedOuter.nested != null && nestedOuter.nested.size() == 1);
+        check("nested 内层正文", "内层".equals(((ForwardEntry) nestedOuter.nested.elementAt(0)).text));
         Vector twoImgs = Json.vec(Json.parse("["
                 + "{\"type\":\"image\",\"data\":{\"url\":\"http://x/1.jpg\"}},"
                 + "{\"type\":\"text\",\"data\":{\"text\":\"中间\"}},"

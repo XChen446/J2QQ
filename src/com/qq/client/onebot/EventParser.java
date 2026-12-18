@@ -244,6 +244,10 @@ public final class EventParser {
 
     /** 把 get_forward_msg 的 data.messages(node 数组)归一成转发页条目。 */
     public static Vector forwardEntries(Object data, int max) {
+        return forwardEntries(data, max, 0);
+    }
+
+    private static Vector forwardEntries(Object data, int max, int depth) {
         Vector out = new Vector();
         Vector nodes = Json.vec(data, "messages");
         if (nodes == null) {
@@ -274,8 +278,23 @@ public final class EventParser {
             if (content == null || content.size() == 0) {
                 content = Json.vec(node, "message");
             }
-            String text = Segment.toText(content);
-            if (text.length() == 0) {
+            String text = Segment.toTextForForward(content);
+            Vector nested = null;
+            String nestedTitle = "";
+            if (depth < 3 && content != null) {
+                Vector subNodes = nestedNodes(content);
+                if (subNodes != null && subNodes.size() > 0) {
+                    Hashtable wrap = new Hashtable();
+                    wrap.put("messages", subNodes);
+                    nested = forwardEntries(wrap, max, depth + 1);
+                    if (nested.size() == 0) {
+                        nested = null;
+                    } else {
+                        nestedTitle = forwardTitle(wrap);
+                    }
+                }
+            }
+            if (text.length() == 0 && nested == null) {
                 continue;
             }
             ForwardEntry e = new ForwardEntry();
@@ -283,9 +302,47 @@ public final class EventParser {
             e.userId = userId;
             e.time = (int) Json.lng(d, "time");
             e.text = text;
+            e.nested = nested;
+            e.nestedTitle = nestedTitle;
             out.addElement(e);
         }
         return out;
+    }
+
+    /** content 里若含嵌套 node/forward,取出它的子 node 数组。 */
+    private static Vector nestedNodes(Vector content) {
+        for (int i = 0; i < content.size(); i++) {
+            Hashtable seg = Json.map(content.elementAt(i));
+            if (seg == null) {
+                continue;
+            }
+            String type = Json.str(seg, "type");
+            if (!"node".equals(type) && !"forward".equals(type)) {
+                continue;
+            }
+            Hashtable data = Json.map(seg, "data");
+            Vector sub = Json.vec(data, "message");
+            if (sub == null || sub.size() == 0) {
+                sub = Json.vec(data, "content");
+            }
+            if (isNodeArray(sub)) {
+                return sub;
+            }
+        }
+        return null;
+    }
+
+    private static boolean isNodeArray(Vector segs) {
+        if (segs == null) {
+            return false;
+        }
+        for (int i = 0; i < segs.size(); i++) {
+            Hashtable seg = Json.map(segs.elementAt(i));
+            if (seg != null && "node".equals(Json.str(seg, "type"))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String messageIdText(Hashtable ev) {

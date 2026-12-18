@@ -113,6 +113,26 @@ public final class Segment {
         }
     }
 
+    /** 转发节点正文:跳过嵌套卡片段,避免把 [聊天记录] 混进正文。 */
+    public static String toTextForForward(Vector segs) {
+        StringBuffer sb = new StringBuffer();
+        if (segs == null) {
+            return "";
+        }
+        for (int i = 0; i < segs.size(); i++) {
+            Hashtable seg = Json.map(segs.elementAt(i));
+            if (seg == null) {
+                continue;
+            }
+            String type = Json.str(seg, "type");
+            if ("forward".equals(type) || "node".equals(type)) {
+                continue;
+            }
+            append(sb, type, Json.map(seg, "data"));
+        }
+        return sb.toString();
+    }
+
     private static String shortText(String s, int max) {
         if (s == null) {
             return "";

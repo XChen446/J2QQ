@@ -45,7 +45,7 @@ J2ME 手机 ←OneBot 11 over WebSocket→ 协议端
 ### 2.2 构建
 
 ```bat
-check.bat    :: 语法检查 + 324 项离线断言
+check.bat    :: 语法检查 + 328 项离线断言
 build.bat    :: stubs -> 编译 -> jar -> 类文件后处理 -> 校验 -> jad
 ```
 
@@ -259,7 +259,7 @@ j2qq/
 ## 8. 怎么验证
 
 ```bat
-check.bat     :: 语法 + 324 项断言（0-RTT 用例需要环境里有 openssl,没有则 SKIP）,应当几秒内退出 0
+check.bat     :: 语法 + 328 项断言（0-RTT 用例需要环境里有 openssl,没有则 SKIP）,应当几秒内退出 0
 build.bat     :: 产物 bin\J2QQ.jar + bin\J2QQ.jad（已含 ClassFixer）
 ```
 
@@ -583,6 +583,12 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 
 - V2（私聊链路): 向测试账号发二节点数组 `send_private_msg`，协议端返回 ok；随后 `get_msg` 返回 1 段 `forward`，`get_forward_msg` 返回 2 个 `node`；对刚发送消息与历史消息各做一次 `get_msg`，均能取回。未在群聊实发 node（没有授权测试群），`send_group_msg` 的群路径仍待补测。
 - V3: rawSegments 保留、`fillMetaFrom` 合并、`nodeSegment` 组装的纯逻辑测试已存在；本轮补 forwardEntries/imageUrls，断言 324。
+
+## 8.26 嵌套聊天记录
+
+- `ForwardEntry` 增加 `nested` / `nestedTitle`；EventParser 递归扫描 node content 里的 `node`/`forward` 子段，最多展开 3 层。
+- 正文用 `Segment.toTextForForward` 跳过嵌套卡片段，避免把 `[聊天记录]` 混进外层文字。
+- `ForwardViewScreen` 在每条记录下画嵌套卡片（标题 + 条数），点击继续 push 新页；4 项断言，OneBot 126、总 328。
 
 ## 9. 合规
 

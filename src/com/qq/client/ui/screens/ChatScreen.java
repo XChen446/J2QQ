@@ -13,8 +13,11 @@ import com.qq.client.model.Friend;
 import com.qq.client.model.Message;
 import com.qq.client.net.FileUtil;
 import com.qq.client.net.ImageLoader;
+import com.qq.client.net.Json;
 import com.qq.client.net.NativeGifPlayer;
 import com.qq.client.net.VoiceRecorder;
+import com.qq.client.onebot.Api;
+import com.qq.client.onebot.EventParser;
 import com.qq.client.onebot.Segment;
 import com.qq.client.ui.AvatarView;
 import com.qq.client.ui.Button;
@@ -84,6 +87,16 @@ public class ChatScreen extends Screen {
     /** 多选模式:输入栏换成底部操作栏;选中集保存 Message 引用 */
     private boolean selectionMode;
     private final Vector selectedMsgs = new Vector();
+
+    private static final String[] SELECTION_ACTIONS = { "逐条转发", "退出" };
+    private static final class ForwardState {
+        String target;
+        Vector items;
+        int index;
+        int ok;
+        final Vector errors = new Vector();
+    }
+    private ForwardState forwarding;
     /** 输入框里由长按头像插入的 @ 目标;发送时组装成 at 段 */
     private final Vector pendingMentions = new Vector();
     private boolean loadingOlder;
@@ -1080,6 +1093,9 @@ public class ChatScreen extends Screen {
     }
 
     private String subText() {
+        if (forwarding != null) {
+            return "转发 " + (forwarding.index + 1) + "/" + forwarding.items.size();
+        }
         if (voiceMode) {
             return "语音";
         }
@@ -1946,11 +1962,25 @@ public class ChatScreen extends Screen {
     private void paintSelectionBar(Graphics g) {
         g.setColor(UI.C_ACCENT);
         g.fillRect(0, inputY + 1, w, h - inputY - 1);
+        int n = SELECTION_ACTIONS.length;
+        int cw = w / n;
         g.setFont(UI.F_MED);
         g.setColor(0xFFFFFF);
-        g.drawString("退出多选", w / 2,
-                inputY + (h - inputY - UI.F_MED.getHeight()) / 2,
-                Graphics.TOP | Graphics.HCENTER);
+        for (int i = 0; i < n; i++) {
+            g.drawString(SELECTION_ACTIONS[i], i * cw + cw / 2,
+                    inputY + (h - inputY - UI.F_MED.getHeight()) / 2,
+                    Graphics.TOP | Graphics.HCENTER);
+        }
+    }
+
+    private void selectionBarClicked(int px, int py) {
+        int n = SELECTION_ACTIONS.length;
+        int i = Math.min(n - 1, Math.max(0, px * n / w));
+        if (i == 0) {
+            startSequentialForward();
+        } else if (i == 1) {
+            exitSelection();
+        }
     }
 
     private static boolean selectable(Message m) {
@@ -2008,6 +2038,155 @@ public class ChatScreen extends Screen {
         repaint();
     }
 
+    private Vector selectedInOrder() {
+        Vector out = new Vector();
+        for (int i = 0; i < msgs.size(); i++) {
+            Message m = (Message) msgs.elementAt(i);
+            if (isSelectedMessage(m)) {
+                out.addElement(m);
+            }
+        }
+        return out;
+    }
+
+    private void startSequentialForward() {
+        if (forwarding != null) {
+            ui.alert("正在转发中,请稍候");
+            return;
+        }
+        final Vector items = selectedInOrder();
+        if (items.size() == 0) {
+            ui.alert("请先选择消息");
+            return;
+        }
+        ui.push(new ForwardPickerScreen(new ForwardPickerScreen.Listener() {
+            public void onPick(String key) {
+                beginForward(items, key);
+            }
+        }));
+    }
+
+    private void beginForward(Vector items, String key) {
+        if (items == null || items.size() == 0) {
+            return;
+        }
+        ForwardState st = new ForwardState();
+        st.target = key;
+        st.items = items;
+        forwarding = st;
+        exitSelection();
+        sendNextForward(st);
+    }
+
+    private void sendNextForward(final ForwardState st) {
+        if (forwarding != st) {
+            return;
+        }
+        if (st.index >= st.items.size()) {
+            finishForward(st);
+            return;
+        }
+        final Message m = (Message) st.items.elementAt(st.index);
+        Vector segs = m.rawSegments;
+        if (segs != null && segs.size() > 0 && !m.rawSegmentsTruncated) {
+            sendForwardSegs(st, segs);
+            return;
+        }
+        if (m.id != null && m.id.length() > 0) {
+            session.requestMessageById(m.id, new Api.Result() {
+                public void onResult(final Object data, final boolean ok, final String message) {
+                    postToUi(new Runnable() {
+                        public void run() {
+                            if (forwarding != st) {
+                                return;
+                            }
+                            Message fetched = null;
+                            if (ok) {
+                                EventParser.Parsed p = EventParser.parse(Json.map(data), session.qq);
+                                if (p.kind == EventParser.KIND_MESSAGE) {
+                                    fetched = p.message;
+                                }
+                            }
+                            Vector segs = fetched == null ? null : fetched.rawSegments;
+                            if (segs == null || segs.size() == 0) {
+                                failForward(st, ok ? "get_msg 没有原始消息段"
+                                        : (message == null ? "get_msg 失败" : message));
+                                return;
+                            }
+                            sendForwardSegs(st, segs);
+                        }
+                    });
+                }
+            });
+            return;
+        }
+        failForward(st, "没有原始消息段");
+    }
+
+    private void sendForwardSegs(final ForwardState st, Vector segs) {
+        session.sendRawSegments(st.target, segs, new Api.Result() {
+            public void onResult(Object data, final boolean ok, final String message) {
+                postToUi(new Runnable() {
+                    public void run() {
+                        if (forwarding != st) {
+                            return;
+                        }
+                        if (ok) {
+                            st.ok++;
+                        } else {
+                            st.errors.addElement(forwardItemLabel(st) + ": "
+                                    + (message == null ? "失败" : message));
+                        }
+                        st.index++;
+                        sendNextForward(st);
+                    }
+                });
+            }
+        });
+    }
+
+    private String forwardItemLabel(ForwardState st) {
+        Message m = (Message) st.items.elementAt(st.index);
+        return "第 " + (st.index + 1) + " 条(" + UI.cut(m.text, 8) + ")";
+    }
+
+    private void failForward(ForwardState st, String why) {
+        if (forwarding != st) {
+            return;
+        }
+        st.errors.addElement(forwardItemLabel(st) + ": " + (why == null ? "失败" : why));
+        st.index++;
+        sendNextForward(st);
+    }
+
+    private void finishForward(ForwardState st) {
+        if (forwarding != st) {
+            return;
+        }
+        StringBuffer b = new StringBuffer();
+        b.append("逐条转发完成: 成功 ").append(st.ok).append('/').append(st.items.size());
+        if (st.errors.size() > 0) {
+            b.append("\n失败 ").append(st.errors.size()).append(" 条:");
+            int n = Math.min(3, st.errors.size());
+            for (int i = 0; i < n; i++) {
+                b.append('\n').append(st.errors.elementAt(i));
+            }
+            if (st.errors.size() > n) {
+                b.append("\n...");
+            }
+        }
+        forwarding = null;
+        repaint();
+        ui.alert(b.toString());
+    }
+
+    private void postToUi(final Runnable r) {
+        try {
+            ui.getMidlet().getDisplay().callSerially(r);
+        } catch (Throwable ignored) {
+        }
+    }
+
     public void keyPressed(int keyCode) {
         if (viewerImg != null) {
             closeViewer(); // 看图时任意键退出;软键也不再弹栈(否则退得太深)
@@ -2061,7 +2240,7 @@ public class ChatScreen extends Screen {
             return;
         }
         if (selectionMode && py >= inputY) {
-            exitSelection();
+            selectionBarClicked(px, py);
             return;
         }
         if (replyTo != null && py >= inputY - REPLY_BAR_H && py < inputY) {

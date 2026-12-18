@@ -527,6 +527,13 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - KEmulator 实测：长按菜单可见「多选」，进入后勾选计数 1→2，底栏退出恢复输入栏。
 - I3 的操作按钮还未接入，留待 I6–I10；总断言仍 301，check/build 通过。
 
+## 8.17 转发 I6 / I7（本轮）
+
+- 新增 `ForwardPickerScreen`：复用 `session.friends` / `session.groups` 列好友和群，选中后回调目标 key 并返回。
+- 新增 `Session.sendRawSegments`（无本地气泡发送，回执在 WS 线程）与 `requestMessageById`（HTTP get_msg 兜底）；`ChatScreen` 增加逐条转发状态机：按消息列表顺序发送，rawSegments 缺失时 get_msg 解析，每条报进度，结束/失败汇总弹窗。
+- 选择态底栏现为「逐条转发 / 退出」；KEmulator 实测可进入目标选择页，不实发（避免打到真实会话）。I3 其余按钮待 I8/I9。
+- 无新增断言；总 301；check/build 通过。
+
 ## 9. 合规
 
 桥接版用第三方协议登录 QQ 有封号风险（链路已退役，但风险说明仍适用于协议端一侧），

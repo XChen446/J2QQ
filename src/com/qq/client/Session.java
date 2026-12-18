@@ -893,6 +893,78 @@ public class Session implements OneBotWs.Listener {
         sendVia(a, key, segs, localId);
     }
 
+    /**
+     * 转发的无气泡发送:成功/失败只走 cb,不开本地乐观气泡。
+     * cb 在 WS 回调线程触发,调用方自行切回 UI 线程。
+     */
+    public boolean sendRawSegments(final String key, Vector segs, final Api.Result cb) {
+        Api a = api;
+        if (a == null || !selfVerified) {
+            if (cb != null) {
+                cb.onResult(null, false, a == null ? "未连接" : "尚未确认账号");
+            }
+            return false;
+        }
+        if (segs == null || segs.size() == 0) {
+            if (cb != null) {
+                cb.onResult(null, false, "空消息");
+            }
+            return false;
+        }
+        final long id = Friend.idOf(key);
+        if (id <= 0L) {
+            if (cb != null) {
+                cb.onResult(null, false, "无效会话");
+            }
+            return false;
+        }
+        touchConversation(key);
+        final int epoch = dataEpoch;
+        Api.Result guarded = new Api.Result() {
+            public void onResult(Object data, boolean ok, String message) {
+                if (cb == null) {
+                    return;
+                }
+                if (epoch != dataEpoch) {
+                    cb.onResult(null, false, "连接已变更");
+                    return;
+                }
+                cb.onResult(data, ok, message);
+            }
+        };
+        Api.Sink sink = Api.collect(guarded);
+        if (isGroup(key)) {
+            a.sendGroup(id, segs, sink);
+        } else {
+            a.sendPrivate(id, segs, sink);
+        }
+        return true;
+    }
+
+    /** A1 兜底:rawSegments 缺失时按 message_id 走 get_msg。回调在 HTTP 线程。 */
+    public void requestMessageById(final String messageId, final Api.Result cb) {
+        HttpApi a = http;
+        if (a == null) {
+            if (cb != null) {
+                cb.onResult(null, false, "HTTP 未连接");
+            }
+            return;
+        }
+        final int epoch = dataEpoch;
+        a.getMsg(messageId, new Api.Result() {
+            public void onResult(Object data, boolean ok, String message) {
+                if (cb == null) {
+                    return;
+                }
+                if (epoch != dataEpoch) {
+                    cb.onResult(null, false, "连接已变更");
+                    return;
+                }
+                cb.onResult(data, ok, message);
+            }
+        });
+    }
+
     /** 发一张图片。超过上限直接回失败,不把堆撑爆。 */
     public boolean sendImage(String key, byte[] data, String name) {
         return sendImage(key, data, name, "");

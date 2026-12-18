@@ -107,6 +107,29 @@ public class ApiSelfTest {
         check("echo 递增(不重复)",
                 !Json.str(req, "echo").equals(Json.str(r2, "echo")));
         check("第二条真的发出去了", f.count() == 2);
+        feed(api, "{\"status\":\"ok\",\"retcode\":0,\"data\":{},\"echo\":\""
+                + Json.str(r2, "echo") + "\"}");
+        Vector nodeContent = new Vector();
+        Hashtable textSeg = new Hashtable();
+        textSeg.put("type", "text");
+        Hashtable textData = new Hashtable();
+        textData.put("text", "转发测试");
+        textSeg.put("data", textData);
+        nodeContent.addElement(textSeg);
+        Vector nodes = new Vector();
+        nodes.addElement(Segment.nodeSegment(10001L, "A", nodeContent));
+        api.sendGroup(55501L, nodes, (Api.Sink) null);
+        Hashtable r3 = f.last();
+        check("群发送 action", "send_group_msg".equals(Json.str(r3, "action")));
+        Hashtable p3 = Json.map(r3, "params");
+        check("群发送 group_id", Json.lng(p3, "group_id") == 55501L);
+        Vector gotNodes = Json.vec(p3, "message");
+        check("群发送 message 是 node 数组", gotNodes.size() == 1
+                && "node".equals(Json.str(Json.map(gotNodes.elementAt(0)), "type")));
+        Vector gotContent = Json.vec(Json.map(Json.map(gotNodes.elementAt(0)), "data"), "content");
+        String gotText = gotContent.size() == 1
+                ? Json.str(Json.map(Json.map(gotContent.elementAt(0)), "data"), "text") : "";
+        check("node 内含原段", "转发测试".equals(gotText));
         api.stop();
     }
 

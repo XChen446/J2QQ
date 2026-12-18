@@ -237,5 +237,5 @@ id / seq / time / me / text / media / mediaUrl / sender / senderId / gif
 ### 9.6 验证与文档（P1）
 
 - [x] **V1** 核对 JSR-75 `Connector.file` 权限（jad 已补第 5 条权限）。
-- [ ] **V2** 真机/协议端兼容性实测：`send_group_msg` 的 `node` 数组、`get_msg` 可取回范围（私聊 node/get_msg/get_forward_msg 已实测；群 node 待授权测试群）。
+- [ ] **V2** 真机/协议端兼容性实测：`send_group_msg` 的 `node` 数组、`get_msg` 可取回范围（私聊 node/get_msg/get_forward_msg 已实测；群 node 客户端请求形状已有测试，真实群待授权测试群）。
 - [x] **V3** 新纯逻辑单测（原段保留、模型合并、node 组装）、AGENTS/HANDOVER 更新。

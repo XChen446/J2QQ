@@ -79,6 +79,11 @@ public class ChatScreen extends Screen {
     private static final int MA_OPEN = 3;
     private static final int MA_RESEND = 4;
     private static final int MA_QUOTE = 5;
+    private static final int MA_MULTI = 6;
+
+    /** 多选模式:输入栏换成底部操作栏;选中集保存 Message 引用 */
+    private boolean selectionMode;
+    private final Vector selectedMsgs = new Vector();
     /** 输入框里由长按头像插入的 @ 目标;发送时组装成 at 段 */
     private final Vector pendingMentions = new Vector();
     private boolean loadingOlder;
@@ -1045,7 +1050,9 @@ public class ChatScreen extends Screen {
             paintViewerHint(g);
             return;
         }
-        UI.drawHeader(g, w, session.displayName(friend), ui.canGoBack(), subText());
+        String headTitle = selectionMode
+                ? ("已选 " + selectedMsgs.size() + " 项") : session.displayName(friend);
+        UI.drawHeader(g, w, headTitle, ui.canGoBack(), selectionMode ? "多选" : subText());
         paintMessages(g);
         if (replyTo != null) {
             paintReplyBar(g);
@@ -1054,6 +1061,10 @@ public class ChatScreen extends Screen {
         g.drawLine(0, inputY, w, inputY);
         g.setColor(UI.C_CARD);
         g.fillRect(0, inputY + 1, w, h - inputY - 1);
+        if (selectionMode) {
+            paintSelectionBar(g);
+            return;
+        }
         btnEmoji.paint(g);
         if (voiceMode) {
             paintVoiceBar(g);
@@ -1209,6 +1220,20 @@ public class ChatScreen extends Screen {
             g.setFont(UI.F_SMALL);
             g.setColor(UI.C_DIM);
             g.drawString(fmtTime(m.time), bx + bw - 6, top + bh + 1, Graphics.TOP | Graphics.RIGHT);
+        }
+        if (selectionMode && m.state == Message.ST_NORMAL) {
+            int cbx = m.me ? bx - 20 : 4;
+            int cby = top + 2;
+            boolean on = isSelectedMessage(m);
+            g.setColor(on ? UI.C_ACCENT : UI.C_CARD);
+            g.fillRoundRect(cbx, cby, 14, 14, 4, 4);
+            g.setColor(on ? UI.C_ACCENT_D : UI.C_DIM);
+            g.drawRoundRect(cbx, cby, 13, 13, 4, 4);
+            if (on) {
+                g.setColor(0xFFFFFF);
+                g.drawLine(cbx + 3, cby + 7, cbx + 6, cby + 10);
+                g.drawLine(cbx + 6, cby + 10, cbx + 11, cby + 4);
+            }
         }
     }
 
@@ -1918,6 +1943,71 @@ public class ChatScreen extends Screen {
         clampScroll();
     }
 
+    private void paintSelectionBar(Graphics g) {
+        g.setColor(UI.C_ACCENT);
+        g.fillRect(0, inputY + 1, w, h - inputY - 1);
+        g.setFont(UI.F_MED);
+        g.setColor(0xFFFFFF);
+        g.drawString("退出多选", w / 2,
+                inputY + (h - inputY - UI.F_MED.getHeight()) / 2,
+                Graphics.TOP | Graphics.HCENTER);
+    }
+
+    private static boolean selectable(Message m) {
+        return m != null && m.state == Message.ST_NORMAL;
+    }
+
+    private boolean isSelectedMessage(Message m) {
+        for (int i = 0; i < selectedMsgs.size(); i++) {
+            if (selectedMsgs.elementAt(i) == m) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void toggleSelection(Message m) {
+        if (!selectable(m)) {
+            return;
+        }
+        for (int i = 0; i < selectedMsgs.size(); i++) {
+            if (selectedMsgs.elementAt(i) == m) {
+                selectedMsgs.removeElementAt(i);
+                repaint();
+                return;
+            }
+        }
+        selectedMsgs.addElement(m);
+        repaint();
+    }
+
+    private void enterSelection(Message m) {
+        if (!selectable(m)) {
+            return;
+        }
+        if (voiceMode) {
+            setVoiceMode(false);
+        }
+        emojiOpen = false;
+        if (replyTo != null) {
+            clearReplyState();
+        }
+        selectionMode = true;
+        selectedMsgs.removeAllElements();
+        selectedMsgs.addElement(m);
+        setFocus(null);
+        repaint();
+    }
+
+    private void exitSelection() {
+        selectionMode = false;
+        selectedMsgs.removeAllElements();
+        if (!voiceMode) {
+            setFocus(input);
+        }
+        repaint();
+    }
+
     public void keyPressed(int keyCode) {
         if (viewerImg != null) {
             closeViewer(); // 看图时任意键退出;软键也不再弹栈(否则退得太深)
@@ -1930,6 +2020,10 @@ public class ChatScreen extends Screen {
     public boolean onBack() {
         if (viewerImg != null) {
             closeViewer();
+            return true;
+        }
+        if (selectionMode) {
+            exitSelection();
             return true;
         }
         if (voiceMode) {
@@ -1953,11 +2047,21 @@ public class ChatScreen extends Screen {
             return;
         }
         if (py < UI.TITLE_H) {
+            if (selectionMode) {
+                if (px < 30) {
+                    exitSelection();
+                }
+                return;
+            }
             if (px < 30) {
                 ui.back();
             } else {
                 ui.push(new ProfileScreen(friend));
             }
+            return;
+        }
+        if (selectionMode && py >= inputY) {
+            exitSelection();
             return;
         }
         if (replyTo != null && py >= inputY - REPLY_BAR_H && py < inputY) {
@@ -2004,7 +2108,7 @@ public class ChatScreen extends Screen {
         }
         if (py >= msgAreaY && py < inputY) {
             // 点消息区时把焦点回给输入框,这样点完能直接继续打字(语音模式下不要动按钮焦点)
-            if (!voiceMode) {
+            if (!voiceMode && !selectionMode) {
                 setFocus(input);
             }
             msgDragging = true;
@@ -2081,6 +2185,15 @@ public class ChatScreen extends Screen {
             msgDragging = false;
             boolean longPress = System.currentTimeMillis() - pressMs > LONG_PRESS_MS;
             if (Math.abs(py - pressStartY) < 6 && Math.abs(px - pressStartX) < 6) {
+                if (selectionMode) {
+                    if (tapAny != null) {
+                        toggleSelection(tapAny);
+                    }
+                    tapAny = null;
+                    tapCandidate = null;
+                    tapAvatar = null;
+                    return;
+                }
                 if (longPress && tapAvatar != null) {
                     mentionFromAvatar(tapAvatar);
                     tapAvatar = null;
@@ -2143,6 +2256,7 @@ public class ChatScreen extends Screen {
                 addMenuItem(labels, actions, "重新发送", MA_RESEND);
             }
         } else if (m.state == Message.ST_NORMAL) {
+            addMenuItem(labels, actions, "多选", MA_MULTI);
             if (hasId) {
                 addMenuItem(labels, actions, "引用", MA_QUOTE);
             }
@@ -2247,6 +2361,8 @@ public class ChatScreen extends Screen {
             resend(m);
         } else if (act == MA_QUOTE && m != null) {
             beginReply(m);
+        } else if (act == MA_MULTI && m != null) {
+            enterSelection(m);
         }
         selMsg = null;
         menuActions = null;

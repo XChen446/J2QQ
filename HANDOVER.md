@@ -521,6 +521,12 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - 撤回失败（I5）：EVT_SYS 在 Session.dispatch 里接 UIManager.alert；删除原先重复的断线 EVT_SYS（断线仍由 EVT_BYE 弹窗）。
 - 自测：OneBotSelfTest 加 reply 段 2 项（OneBot 99），总断言 301；check.bat 通过。未做多选/转发等留待后续。
 
+## 8.16 多选模式 I2（本轮）
+
+- `ChatScreen` 增加 `selectionMode` 与选中集：菜单「多选」进入，消息出现勾选框，点按切换；标题显示「已选 N 项」，底部输入栏替换为选择态底栏（当前为「退出多选」），返回键与底栏都能退出。
+- KEmulator 实测：长按菜单可见「多选」，进入后勾选计数 1→2，底栏退出恢复输入栏。
+- I3 的操作按钮还未接入，留待 I6–I10；总断言仍 301，check/build 通过。
+
 ## 9. 合规
 
 桥接版用第三方协议登录 QQ 有封号风险（链路已退役，但风险说明仍适用于协议端一侧），

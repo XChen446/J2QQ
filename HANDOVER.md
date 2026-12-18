@@ -45,7 +45,7 @@ J2ME 手机 ←OneBot 11 over WebSocket→ 协议端
 ### 2.2 构建
 
 ```bat
-check.bat    :: 语法检查 + 301 项离线断言
+check.bat    :: 语法检查 + 306 项离线断言
 build.bat    :: stubs -> 编译 -> jar -> 类文件后处理 -> 校验 -> jad
 ```
 
@@ -258,7 +258,7 @@ j2qq/
 ## 8. 怎么验证
 
 ```bat
-check.bat     :: 语法 + 301 项断言（0-RTT 用例需要环境里有 openssl,没有则 SKIP）,应当几秒内退出 0
+check.bat     :: 语法 + 306 项断言（0-RTT 用例需要环境里有 openssl,没有则 SKIP）,应当几秒内退出 0
 build.bat     :: 产物 bin\J2QQ.jar + bin\J2QQ.jad（已含 ClassFixer）
 ```
 
@@ -533,6 +533,13 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - 新增 `Session.sendRawSegments`（无本地气泡发送，回执在 WS 线程）与 `requestMessageById`（HTTP get_msg 兜底）；`ChatScreen` 增加逐条转发状态机：按消息列表顺序发送，rawSegments 缺失时 get_msg 解析，每条报进度，结束/失败汇总弹窗。
 - 选择态底栏现为「逐条转发 / 退出」；KEmulator 实测可进入目标选择页，不实发（避免打到真实会话）。I3 其余按钮待 I8/I9。
 - 无新增断言；总 301；check/build 通过。
+
+## 8.18 合并转发 I8（本轮）
+
+- `Segment.nodeSegment(user_id, nickname, content)` 构造标准 `node` 段；`EventParser` 现在为所有消息（含私聊）保留 `senderId`，用于 node 的 user_id。
+- 多选底栏增加「合并转发」；与逐条共用 rawSegments/get_msg 解析路径，逐条收集 node 后一次发送 node 数组。任一条缺原始段即中止并提示，不发半截。
+- `OneBotSelfTest` 新增 5 项（node 类型/user_id/nickname/content 引用、私聊 senderId），OneBot 104，总 306；check/build 通过。
+- 未实发验证协议端是否接受 node 数组（V2）；I3 其余按钮、I9/I10 待续。
 
 ## 9. 合规
 

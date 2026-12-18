@@ -147,6 +147,7 @@ public final class EventParser {
         p.senderName = senderName(ev, selfId);
 
         Message m = new Message("", p.self);
+        m.senderId = p.senderId;
         m.id = messageIdText(ev);
         m.seq = Json.lng(ev, "message_seq");
         m.time = Json.lng(ev, "time");

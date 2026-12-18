@@ -88,10 +88,14 @@ public class ChatScreen extends Screen {
     private boolean selectionMode;
     private final Vector selectedMsgs = new Vector();
 
-    private static final String[] SELECTION_ACTIONS = { "逐条转发", "退出" };
+    private static final String[] SELECTION_ACTIONS = { "逐条转发", "合并转发", "退出" };
+    private static final int FORWARD_SEQ = 1;
+    private static final int FORWARD_MERGE = 2;
     private static final class ForwardState {
+        int mode;
         String target;
         Vector items;
+        Vector nodes;
         int index;
         int ok;
         final Vector errors = new Vector();
@@ -1169,14 +1173,16 @@ public class ChatScreen extends Screen {
         } else {
             int ac = session.isGroup(friend)
                     ? UI.C_QQ : UI.nameColor(session.displayName(friend));
-            if (session.isGroup(friend)) {
-                AvatarView.drawRound(g, 4, top + 2, 18, ac,
-                        m.sender != null && m.sender.length() > 0
-                                ? m.sender : "成员",
-                        m.senderId); // 0 -> 首字兜底,绝不能拿群号当 QQ 头像
-            } else {
-                AvatarView.draw(g, 4, top + 2, 18, ac,
-                        session.displayName(friend), Friend.idOf(friend));
+            if (!selectionMode) {
+                if (session.isGroup(friend)) {
+                    AvatarView.drawRound(g, 4, top + 2, 18, ac,
+                            m.sender != null && m.sender.length() > 0
+                                    ? m.sender : "成员",
+                            m.senderId); // 0 -> 首字兜底,绝不能拿群号当 QQ 头像
+                } else {
+                    AvatarView.draw(g, 4, top + 2, 18, ac,
+                            session.displayName(friend), Friend.idOf(friend));
+                }
             }
             bx = 26;
             g.setColor(UI.C_BUBBLE_OTHER);
@@ -1238,17 +1244,17 @@ public class ChatScreen extends Screen {
             g.drawString(fmtTime(m.time), bx + bw - 6, top + bh + 1, Graphics.TOP | Graphics.RIGHT);
         }
         if (selectionMode && m.state == Message.ST_NORMAL) {
-            int cbx = m.me ? bx - 20 : 4;
+            int cbx = m.me ? bx - 24 : 4;
             int cby = top + 2;
             boolean on = isSelectedMessage(m);
-            g.setColor(on ? UI.C_ACCENT : UI.C_CARD);
-            g.fillRoundRect(cbx, cby, 14, 14, 4, 4);
-            g.setColor(on ? UI.C_ACCENT_D : UI.C_DIM);
-            g.drawRoundRect(cbx, cby, 13, 13, 4, 4);
+            g.setColor(on ? UI.C_ACCENT : 0xFFFFFF);
+            g.fillRoundRect(cbx, cby, 18, 18, 5, 5);
+            g.setColor(on ? UI.C_ACCENT_D : UI.C_ACCENT);
+            g.drawRoundRect(cbx, cby, 17, 17, 5, 5);
             if (on) {
                 g.setColor(0xFFFFFF);
-                g.drawLine(cbx + 3, cby + 7, cbx + 6, cby + 10);
-                g.drawLine(cbx + 6, cby + 10, cbx + 11, cby + 4);
+                g.drawLine(cbx + 4, cby + 9, cbx + 8, cby + 13);
+                g.drawLine(cbx + 8, cby + 13, cbx + 14, cby + 5);
             }
         }
     }
@@ -1977,8 +1983,10 @@ public class ChatScreen extends Screen {
         int n = SELECTION_ACTIONS.length;
         int i = Math.min(n - 1, Math.max(0, px * n / w));
         if (i == 0) {
-            startSequentialForward();
+            startForward(FORWARD_SEQ);
         } else if (i == 1) {
+            startForward(FORWARD_MERGE);
+        } else if (i == 2) {
             exitSelection();
         }
     }
@@ -2049,7 +2057,7 @@ public class ChatScreen extends Screen {
         return out;
     }
 
-    private void startSequentialForward() {
+    private void startForward(final int mode) {
         if (forwarding != null) {
             ui.alert("正在转发中,请稍候");
             return;
@@ -2061,18 +2069,22 @@ public class ChatScreen extends Screen {
         }
         ui.push(new ForwardPickerScreen(new ForwardPickerScreen.Listener() {
             public void onPick(String key) {
-                beginForward(items, key);
+                beginForward(items, key, mode);
             }
         }));
     }
 
-    private void beginForward(Vector items, String key) {
+    private void beginForward(Vector items, String key, int mode) {
         if (items == null || items.size() == 0) {
             return;
         }
         ForwardState st = new ForwardState();
+        st.mode = mode;
         st.target = key;
         st.items = items;
+        if (mode == FORWARD_MERGE) {
+            st.nodes = new Vector();
+        }
         forwarding = st;
         exitSelection();
         sendNextForward(st);
@@ -2083,13 +2095,17 @@ public class ChatScreen extends Screen {
             return;
         }
         if (st.index >= st.items.size()) {
-            finishForward(st);
+            if (st.mode == FORWARD_MERGE) {
+                sendMergedForward(st);
+            } else {
+                finishForward(st);
+            }
             return;
         }
         final Message m = (Message) st.items.elementAt(st.index);
         Vector segs = m.rawSegments;
         if (segs != null && segs.size() > 0 && !m.rawSegmentsTruncated) {
-            sendForwardSegs(st, segs);
+            handleForwardSegments(st, segs);
             return;
         }
         if (m.id != null && m.id.length() > 0) {
@@ -2113,7 +2129,7 @@ public class ChatScreen extends Screen {
                                         : (message == null ? "get_msg 失败" : message));
                                 return;
                             }
-                            sendForwardSegs(st, segs);
+                            handleForwardSegments(st, segs);
                         }
                     });
                 }
@@ -2121,6 +2137,56 @@ public class ChatScreen extends Screen {
             return;
         }
         failForward(st, "没有原始消息段");
+    }
+
+    /** 逐条:立即发当前消息;合并:先收集 node 内容,最后一次性发。 */
+    private void handleForwardSegments(ForwardState st, Vector segs) {
+        if (st.mode == FORWARD_MERGE) {
+            Message m = (Message) st.items.elementAt(st.index);
+            st.nodes.addElement(buildForwardNode(m, segs));
+            st.index++;
+            sendNextForward(st);
+            return;
+        }
+        sendForwardSegs(st, segs);
+    }
+
+    private Hashtable buildForwardNode(Message m, Vector segs) {
+        long uid = m.me ? session.qq : m.senderId;
+        if (uid <= 0L && !session.isGroup(friend)) {
+            uid = Friend.idOf(friend);
+        }
+        String nick = m.me ? (session.user == null ? "我" : session.user)
+                : (m.senderNickname != null && m.senderNickname.length() > 0
+                        ? m.senderNickname : m.sender);
+        if (nick == null || nick.length() == 0) {
+            nick = session.isGroup(friend) ? "成员" : session.displayName(friend);
+        }
+        return Segment.nodeSegment(uid, nick, segs);
+    }
+
+    private void sendMergedForward(final ForwardState st) {
+        if (forwarding != st) {
+            return;
+        }
+        session.sendRawSegments(st.target, st.nodes, new Api.Result() {
+            public void onResult(Object data, final boolean ok, final String message) {
+                postToUi(new Runnable() {
+                    public void run() {
+                        if (forwarding != st) {
+                            return;
+                        }
+                        forwarding = null;
+                        repaint();
+                        if (ok) {
+                            ui.alert("合并转发已发送");
+                        } else {
+                            ui.alert("合并转发失败: " + (message == null ? "" : message));
+                        }
+                    }
+                });
+            }
+        });
     }
 
     private void sendForwardSegs(final ForwardState st, Vector segs) {
@@ -2152,6 +2218,13 @@ public class ChatScreen extends Screen {
 
     private void failForward(ForwardState st, String why) {
         if (forwarding != st) {
+            return;
+        }
+        if (st.mode == FORWARD_MERGE) {
+            forwarding = null;
+            repaint();
+            ui.alert("合并转发失败:\n" + forwardItemLabel(st) + ": "
+                    + (why == null ? "失败" : why));
             return;
         }
         st.errors.addElement(forwardItemLabel(st) + ": " + (why == null ? "失败" : why));

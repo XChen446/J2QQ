@@ -151,6 +151,13 @@ public class OneBotSelfTest {
         Hashtable rep = Segment.replySegment("999");
         check("reply 段 type = reply", "reply".equals(Json.str(rep, "type")));
         check("reply 段 id 保留", "999".equals(Json.str(Json.map(rep, "data"), "id")));
+        Vector nodeContent = Segment.textSegments("合并内容");
+        Hashtable node = Segment.nodeSegment(12345L, "昵称", nodeContent);
+        check("node 段 type = node", "node".equals(Json.str(node, "type")));
+        check("node user_id 保留", Json.lng(Json.map(node, "data"), "user_id") == 12345L);
+        check("node nickname 保留", "昵称".equals(Json.str(Json.map(node, "data"), "nickname")));
+        check("node content 是消息段数组",
+                Json.vec(Json.map(node, "data"), "content") == nodeContent);
 
         Vector mentions = new Vector();
         mentions.addElement(new Segment.Mention("@小明", 20002L));
@@ -185,6 +192,7 @@ public class OneBotSelfTest {
         check("message_seq 保留", p.message.seq == 123456L);
         check("时间保留", p.message.time == 1735000000L);
         check("群聊 sender 为空(私聊不显示)", p.message.sender == null);
+        check("私聊 senderId 快照保留", p.message.senderId == 20002L);
     }
 
     // ---- 5. 群聊消息 ----

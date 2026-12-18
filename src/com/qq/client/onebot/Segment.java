@@ -253,6 +253,18 @@ public final class Segment {
         return seg;
     }
 
+    /** 单个 node 段:合并转发的内容节点(user_id / nickname / content) */
+    public static Hashtable nodeSegment(long userId, String nickname, Vector content) {
+        Hashtable seg = new Hashtable();
+        seg.put("type", "node");
+        Hashtable data = new Hashtable();
+        data.put("user_id", new Long(userId));
+        data.put("nickname", nickname == null ? "" : nickname);
+        data.put("content", content == null ? new Vector() : content);
+        seg.put("data", data);
+        return seg;
+    }
+
     /** 单个 face 段 */
     public static Vector faceSegment(long faceId) {
         Vector segs = new Vector();

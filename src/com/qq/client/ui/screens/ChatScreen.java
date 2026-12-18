@@ -83,12 +83,14 @@ public class ChatScreen extends Screen {
     private static final int MA_RESEND = 4;
     private static final int MA_QUOTE = 5;
     private static final int MA_MULTI = 6;
+    private static final int MA_FAV = 7;
+    private static final int MA_ESSENCE = 8;
 
     /** 多选模式:输入栏换成底部操作栏;选中集保存 Message 引用 */
     private boolean selectionMode;
     private final Vector selectedMsgs = new Vector();
 
-    private static final String[] SELECTION_ACTIONS = { "逐条转发", "合并转发", "保存到手机", "退出" };
+    private static final String[] SELECTION_ACTIONS = { "逐条转发", "合并转发", "保存到手机", "收藏", "退出" };
     private static final int FORWARD_SEQ = 1;
     private static final int FORWARD_MERGE = 2;
     private static final class ForwardState {
@@ -108,6 +110,13 @@ public class ChatScreen extends Screen {
         final Vector errors = new Vector();
     }
     private SaveState saving;
+    private static final class CollectState {
+        Vector items;
+        int index;
+        int ok;
+        final Vector errors = new Vector();
+    }
+    private CollectState collecting;
     /** 输入框里由长按头像插入的 @ 目标;发送时组装成 at 段 */
     private final Vector pendingMentions = new Vector();
     private boolean loadingOlder;
@@ -1121,6 +1130,9 @@ public class ChatScreen extends Screen {
         if (saving != null) {
             return "保存 " + (saving.index + 1) + "/" + saving.items.size();
         }
+        if (collecting != null) {
+            return "收藏 " + (collecting.index + 1) + "/" + collecting.items.size();
+        }
         if (voiceMode) {
             return "语音";
         }
@@ -1989,11 +2001,11 @@ public class ChatScreen extends Screen {
         g.fillRect(0, inputY + 1, w, h - inputY - 1);
         int n = SELECTION_ACTIONS.length;
         int cw = w / n;
-        g.setFont(UI.F_MED);
+        g.setFont(UI.F_SMALL);
         g.setColor(0xFFFFFF);
         for (int i = 0; i < n; i++) {
             g.drawString(SELECTION_ACTIONS[i], i * cw + cw / 2,
-                    inputY + (h - inputY - UI.F_MED.getHeight()) / 2,
+                    inputY + (h - inputY - UI.F_SMALL.getHeight()) / 2,
                     Graphics.TOP | Graphics.HCENTER);
         }
     }
@@ -2008,6 +2020,8 @@ public class ChatScreen extends Screen {
         } else if (i == 2) {
             startMultiSave();
         } else if (i == 3) {
+            startMultiCollect();
+        } else if (i == 4) {
             exitSelection();
         }
     }
@@ -2383,6 +2397,87 @@ public class ChatScreen extends Screen {
         ui.alert(b.toString());
     }
 
+    private static String collectRawData(Message m) {
+        if (m.rawMessage != null && m.rawMessage.length() > 0) {
+            return m.rawMessage;
+        }
+        return m.text == null ? "" : m.text;
+    }
+
+    private static String collectBrief(Message m) {
+        return UI.cut(m.text == null ? "" : m.text, 24);
+    }
+
+    private void startMultiCollect() {
+        if (collecting != null) {
+            ui.alert("正在收藏中,请稍候");
+            return;
+        }
+        Vector items = selectedInOrder();
+        if (items.size() == 0) {
+            ui.alert("请先选择消息");
+            return;
+        }
+        CollectState st = new CollectState();
+        st.items = items;
+        collecting = st;
+        exitSelection();
+        nextCollect(st);
+    }
+
+    private void nextCollect(final CollectState st) {
+        if (collecting != st) {
+            return;
+        }
+        if (st.index >= st.items.size()) {
+            finishCollect(st);
+            return;
+        }
+        Message m = (Message) st.items.elementAt(st.index);
+        session.createCollection(collectRawData(m), collectBrief(m), new Api.Result() {
+            public void onResult(Object data, final boolean ok, final String message) {
+                postToUi(new Runnable() {
+                    public void run() {
+                        if (collecting != st) {
+                            return;
+                        }
+                        if (ok) {
+                            st.ok++;
+                        } else {
+                            Message m = (Message) st.items.elementAt(st.index);
+                            st.errors.addElement("第 " + (st.index + 1) + " 条("
+                                    + UI.cut(m.text, 8) + "): "
+                                    + (message == null ? "失败" : message));
+                        }
+                        st.index++;
+                        nextCollect(st);
+                    }
+                });
+            }
+        });
+    }
+
+    private void finishCollect(CollectState st) {
+        if (collecting != st) {
+            return;
+        }
+        StringBuffer b = new StringBuffer();
+        b.append("收藏完成: 成功 ").append(st.ok).append('/').append(st.items.size());
+        if (st.errors.size() > 0) {
+            b.append("\n失败 ").append(st.errors.size()).append(" 条:");
+            int n = Math.min(3, st.errors.size());
+            for (int i = 0; i < n; i++) {
+                b.append('\n').append(st.errors.elementAt(i));
+            }
+            if (st.errors.size() > n) {
+                b.append("\n...");
+            }
+        }
+        collecting = null;
+        repaint();
+        ui.alert(b.toString());
+    }
+
     private void postToUi(final Runnable r) {
         try {
             ui.getMidlet().getDisplay().callSerially(r);
@@ -2652,6 +2747,10 @@ public class ChatScreen extends Screen {
                     addMenuItem(labels, actions, "用系统打开", MA_OPEN);
                 }
             }
+            addMenuItem(labels, actions, "收藏", MA_FAV);
+            if (session.isGroup(friend) && hasId) {
+                addMenuItem(labels, actions, "设为精华", MA_ESSENCE);
+            }
             if (m.me && hasId) {
                 addMenuItem(labels, actions, "撤回该消息", MA_RECALL);
             }
@@ -2745,6 +2844,10 @@ public class ChatScreen extends Screen {
             beginReply(m);
         } else if (act == MA_MULTI && m != null) {
             enterSelection(m);
+        } else if (act == MA_FAV && m != null) {
+            session.createCollection(collectRawData(m), collectBrief(m));
+        } else if (act == MA_ESSENCE && m != null) {
+            session.setEssenceMsg(m.id);
         }
         selMsg = null;
         menuActions = null;

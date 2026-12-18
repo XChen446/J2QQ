@@ -1081,6 +1081,58 @@ public class Session implements OneBotWs.Listener {
         });
     }
 
+    /** 尽力而为的扩展写动作:只发,不探测/不预检;失败文案原样显示。 */
+    private void callExtensionWrite(final String action, Hashtable p,
+                                    final String okText, final String failPrefix,
+                                    final Api.Result cb) {
+        Api a = api;
+        if (a == null || !selfVerified) {
+            String why = a == null ? "未连接" : "尚未确认账号";
+            if (cb != null) {
+                cb.onResult(null, false, why);
+            } else {
+                postEvent(EVT_SYS, failPrefix + why);
+            }
+            return;
+        }
+        final int epoch = dataEpoch;
+        a.call(action, p, new Api.Result() {
+            public void onResult(Object data, boolean ok, String message) {
+                if (epoch != dataEpoch) {
+                    return;
+                }
+                if (cb != null) {
+                    cb.onResult(data, ok, message);
+                } else {
+                    postEvent(EVT_SYS, ok ? okText : (failPrefix + message));
+                }
+            }
+        });
+    }
+
+    /** 收藏(NapCat 扩展):rawData/brief 原样发;不判断能力或权限。 */
+    public void createCollection(String rawData, String brief) {
+        createCollection(rawData, brief, null);
+    }
+
+    public void createCollection(String rawData, String brief, Api.Result cb) {
+        Hashtable p = Api.params();
+        p.put("rawData", rawData == null ? "" : rawData);
+        p.put("brief", brief == null ? "" : brief);
+        callExtensionWrite("create_collection", p, "已收藏", "收藏失败: ", cb);
+    }
+
+    /** 设为精华(NapCat 扩展):只发 set_essence_msg,不预判管理员。 */
+    public void setEssenceMsg(String messageId) {
+        setEssenceMsg(messageId, null);
+    }
+
+    public void setEssenceMsg(String messageId, Api.Result cb) {
+        Hashtable p = Api.params();
+        p.put("message_id", messageId == null ? "" : messageId);
+        callExtensionWrite("set_essence_msg", p, "已设为精华", "设为精华失败: ", cb);
+    }
+
     /** 请求资料(好友或群) */
     public void requestProfile(String key) {
         HttpApi a = http;

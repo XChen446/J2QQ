@@ -23,7 +23,7 @@ J2ME 手机 ←OneBot 11 over WebSocket→ 协议端
 
 | # | 判据 | 状态 |
 |---|---|---|
-| 1 | `jar tf` 里没有 `javax/microedition`；jad 里有四条 `MIDlet-Permissions` | ✅ `build.bat` 第 6 步强制 + 已人工复核 |
+| 1 | `jar tf` 里没有 `javax/microedition`；jad 里有五条 `MIDlet-Permissions` | ✅ `build.bat` 第 6 步强制 + 已人工复核 |
 | 2 | 模拟器里连上真实协议端，`get_login_info` 拿到 user_id，能收能发私聊与群聊 | ✅ **已验**：KEmulator nnmod 2.22.1 + NapCat（见 §8） |
 | 3 | `src/` 下不存在对 `Protocol` / `NetThread` / `Session.login` 的引用 | ✅ grep 干净 |
 
@@ -65,11 +65,12 @@ javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options \
 
 ### 2.3 权限
 
-`tools/make-jad.ps1` 生成，四条必须都在（前三条是最初的验收项，第四条是语音）：
+`tools/make-jad.ps1` 生成，五条必须都在（前三条是最初的验收项，第四条是语音，第五条是 JSR-75 文件）：
 
 ```
 MIDlet-Permissions: javax.microedition.io.Connector.socket,\
  javax.microedition.io.Connector.http, javax.microedition.rms,\
+ javax.microedition.io.Connector.file,\
  javax.microedition.media.control.RecordControl
 ```
 
@@ -236,7 +237,7 @@ j2qq/
 | 4 | `model/` + `EventParser` + `Segment` | 75 项 |
 | 5 | `store/Rms` | 好友/群/自身/会话 |
 | 6 | UI 改造 | 4 标签 + 聊天页 + 资料 + 设置 + 连接页 |
-| 7 | 删死界面 + 补权限 | jar 无 javax、jad 四条权限 |
+| 7 | 删死界面 + 补权限 | jar 无 javax、jad 五条权限 |
 | 8 | **真机等价验证** | KEmulator + NapCat 实测通过（§8） |
 | 9 | TLS 客户端 | 1.0–1.3 + GCM/ECDHE_ECDSA + 会话恢复 + 0-RTT，TLS 自测 28 项（§8.1） |
 | 10 | `onebot/HttpApi` | HTTP 读取 29 项离线断言；KEmulator 实测 HTTP+WS 双连接（§8.2） |
@@ -266,7 +267,7 @@ build.bat     :: 产物 bin\J2QQ.jar + bin\J2QQ.jad（已含 ClassFixer）
 
 ```bat
 jar tf bin\J2QQ.jar | findstr javax      :: 应无输出
-type bin\J2QQ.jad                          :: 应含 MIDlet-Permissions(socket/http/rms/RecordControl)
+type bin\J2QQ.jad                          :: 应含 MIDlet-Permissions(socket/http/rms/file/RecordControl)
 ```
 
 ### KEmulator nnmod 端到端（实测路径）
@@ -551,6 +552,13 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - 多选底栏增加「保存到手机」：按选中顺序逐条 `ImageLoader.loadRaw` → `FileUtil.saveImage`，标题右侧显示「保存 N/M」，结束时弹窗汇总成功数与最多 3 条失败原因（超过用 ... 省略）。
 - 转发与保存的失败原因都保留原始错误文本（协议端报错/下载失败/无媒体/保存失败），不吞错；单条失败不中断队列。
 - 多选底栏变为四键：逐条转发 / 合并转发 / 保存到手机 / 退出。未新增断言；总 306；check/build 通过。
+
+## 8.21 收藏/精华尽力而为与 JSR-75 权限（本轮）
+
+- B1/B2：`Session.createCollection` / `setEssenceMsg` 直接调 `create_collection` / `set_essence_msg`，不做能力探测、开关或权限预判；成功/失败都走 `EVT_SYS` 提示，失败文案保留协议端原文。单条菜单新增「收藏」「设为精华」（精华仅群聊且消息有 id）。
+- 多选底栏补齐 5 键：逐条转发 / 合并转发 / 保存到手机 / 收藏 / 退出；多选收藏逐条发 `create_collection`，标题右侧显示「收藏 N/M」，结束汇总成功/失败（与保存同一套错误格式）。
+- V1：`tools/make-jad.ps1` 的 MIDlet-Permissions 补第 5 条 `javax.microedition.io.Connector.file`；`build.bat` 生成的 jad 已验证包含。
+- 总断言 306；`check.bat`、`build.bat` 通过。
 
 ## 9. 合规
 

@@ -1,6 +1,6 @@
 # 消息帧能力与消息操作调研
 
-> 状态：**部分实现**。M1–M5、A1、I1、I2、I4、I5、I6、I7、I8、I9、I10 已落地；I3 已有逐条/合并转发、保存到手机与退出底栏，A2 已加 action 包装，其余待办见 §9；这是功能取舍和模型演进的底稿，不是用户手册。
+> 状态：**部分实现**。M1–M5、A1、I1–I10、B1、B2、V1 已落地；A2 已加 action 包装，其余待办见 §9；这是功能取舍和模型演进的底稿，不是用户手册。
 >
 > 依据：
 > - OneBot 11 标准：`api/public.md`、`message/segment.md`、`event/message.md`
@@ -212,7 +212,7 @@ id / seq / time / me / text / media / mediaUrl / sender / senderId / gif
 
 - [x] **I1** 任意消息（不只自己）长按菜单；按消息类型和可用性决定菜单项。
 - [x] **I2** 多选模式：`selectionMode`、选中集、勾选、标题计数、退出。
-- [ ] **I3** 多选时输入栏整体替换为底部操作栏（当前逐条/合并转发、保存到手机、退出已接；收藏待补）。
+- [x] **I3** 多选时输入栏整体替换为底部操作栏（逐条转发/合并转发/保存到手机/收藏/退出）。
 - [x] **I4** 引用/回复输入态：预览条、取消、发送 `reply` 消息段。
 - [x] **I5** 撤回只管发 `delete_msg`；补上失败可见（`EVT_SYS` 现在会弹 UI 提示）。
 - [x] **I6** 转发目标选择页（复用好友/群列表）。
@@ -231,11 +231,11 @@ id / seq / time / me / text / media / mediaUrl / sender / senderId / gif
 
 ### 9.5 尽力而为（P2，NapCat-only；客户端只管发，报错可见）
 
-- [ ] **B1** 收藏：直接调 `create_collection(rawData, brief)`；失败显示协议端错误。
-- [ ] **B2** 设为精华：直接调 `set_essence_msg`；失败显示协议端错误（不预判群管理员）。
+- [x] **B1** 收藏：直接调 `create_collection(rawData, brief)`；失败显示协议端错误。
+- [x] **B2** 设为精华：直接调 `set_essence_msg`；失败显示协议端错误（不预判群管理员）。
 
 ### 9.6 验证与文档（P1）
 
-- [ ] **V1** 核对 JSR-75 `Connector.file` 权限（当前 jad 只有 4 个权限）。
+- [x] **V1** 核对 JSR-75 `Connector.file` 权限（jad 已补第 5 条权限）。
 - [ ] **V2** 真机/协议端兼容性实测：`send_group_msg` 的 `node` 数组、`get_msg` 可取回范围。
 - [ ] **V3** 新纯逻辑单测（原段保留、模型合并、node 组装）、AGENTS/HANDOVER 更新。

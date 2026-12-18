@@ -53,7 +53,7 @@ build.bat     :: 编译 + 打包 + 校验 + 生成 jad
 产物：
 
 - `bin\J2QQ.jar`  —— 可直接安装
-- `bin\J2QQ.jad`  —— 含 `MIDlet-Permissions`（socket / http / rms / RecordControl）
+- `bin\J2QQ.jad`  —— 含 `MIDlet-Permissions`（socket / http / rms / file / RecordControl）
 
 **为什么是这套构建**：构建环境没有 WTK，JDK 25 也已移除 `-bootclasspath`。
 所以路线是 `javac -source 8 -target 8` + `tools/stubs` 里的 MIDP 桩库。
@@ -269,7 +269,7 @@ java --add-opens java.base/java.net=ALL-UNNAMED --add-opens java.base/java.io=AL
 
 1. `check.bat` 退出 0（有 OpenSSL 时包含 0-RTT 用例）。
 2. `build.bat` 退出 0，得到 `bin\J2QQ.jar` 与 `bin\J2QQ.jad`。
-3. `jar tf bin\J2QQ.jar | findstr javax` 无输出；`type bin\J2QQ.jad` 有四条 `MIDlet-Permissions`。
+3. `jar tf bin\J2QQ.jar | findstr javax` 无输出；`type bin\J2QQ.jad` 有五条 `MIDlet-Permissions`。
 4. KEmulator 或 J2ME Loader 打开 jar，连接页填协议端地址，确认握手成功、`get_login_info` 拿到账号、好友/群列表能加载。
 5. 用测试小号向另一账号发一条消息并从对端确认收到；群聊同样走一遍，再验证图片/语音/历史翻页。
 

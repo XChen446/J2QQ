@@ -26,6 +26,7 @@ public class HttpApiSelfTest {
         testErrors();
         testKeepAliveAndBasePath();
         testRetryPolicy();
+        testMessageLookupActions();
 
         System.out.println();
         System.out.println("passed=" + passed + " failed=" + failed);
@@ -335,6 +336,69 @@ public class HttpApiSelfTest {
         check("401 不重试", !HttpApi.isRetryableStatus(401));
         check("403 可重试(CF 边缘)", HttpApi.isRetryableStatus(403));
         check("404 不重试", !HttpApi.isRetryableStatus(404));
+    }
+
+    private static void testMessageLookupActions() throws Exception {
+        System.out.println("[6] get_msg / get_forward_msg 动作");
+        final ServerSocket ss = new ServerSocket(0);
+        final String[] lines = new String[2];
+        final String[] bodies = new String[2];
+        Thread server = new Thread(new Runnable() {
+            public void run() {
+                try (Socket s = ss.accept()) {
+                    InputStream in = s.getInputStream();
+                    OutputStream out = s.getOutputStream();
+                    for (int i = 0; i < 2; i++) {
+                        Hashtable req = readRequest(in);
+                        lines[i] = (String) req.get("request");
+                        bodies[i] = (String) req.get("body");
+                        String data = i == 0
+                                ? "{\"status\":\"ok\",\"retcode\":0,\"data\":{\"message_id\":42,\"message\":[]}}"
+                                : "{\"status\":\"ok\",\"retcode\":0,\"data\":{\"messages\":[]}}";
+                        writeFixed(out, 200, data.getBytes("UTF-8"));
+                    }
+                } catch (Throwable t) {
+                    t.printStackTrace();
+                }
+            }
+        });
+        server.start();
+        Socket sock = new Socket("127.0.0.1", ss.getLocalPort());
+        final boolean[] ok = new boolean[2];
+        Hashtable p = Api.params();
+        p.put("message_id", new Long(42));
+        HttpApi.exchange(sock.getInputStream(), sock.getOutputStream(),
+                "localhost", ss.getLocalPort(), "", "get_msg", Json.stringify(p), "",
+                new Api.Sink() {
+                    public void consume(Json.Reader r) throws IOException {
+                        r.parseValue();
+                    }
+
+                    public void done(boolean good, String why) {
+                        ok[0] = good;
+                    }
+                });
+        Hashtable p2 = Api.params();
+        p2.put("id", "abc");
+        HttpApi.exchange(sock.getInputStream(), sock.getOutputStream(),
+                "localhost", ss.getLocalPort(), "", "get_forward_msg", Json.stringify(p2), "",
+                new Api.Sink() {
+                    public void consume(Json.Reader r) throws IOException {
+                        r.parseValue();
+                    }
+
+                    public void done(boolean good, String why) {
+                        ok[1] = good;
+                    }
+                });
+        sock.close();
+        ss.close();
+        server.join(2000);
+        check("get_msg 请求行", "POST /get_msg HTTP/1.1".equals(lines[0]));
+        check("get_msg 带 message_id", bodies[0] != null && bodies[0].indexOf("\"message_id\":42") >= 0);
+        check("get_forward_msg 请求行", "POST /get_forward_msg HTTP/1.1".equals(lines[1]));
+        check("get_forward_msg 带 id", bodies[1] != null && bodies[1].indexOf("\"id\":\"abc\"") >= 0);
+        check("两个动作都成功", ok[0] && ok[1]);
     }
 
     private static void check(String name, boolean cond) {

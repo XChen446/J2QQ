@@ -28,7 +28,7 @@
   3. `src/` 下不存在对 `Protocol` / `NetThread` / `Session.login` 的引用。
 - 当前仓库只有 `src/` 是活代码；旧的客户端/桥/私服/部署脚本留在 `legacy/`，**已 gitignore，不在构建和运行路径中，也绝不作为参考实现**。
 - 已实现功能：私聊/群聊文本、图片、收藏表情、JSR-135 语音发送；历史回填和向上分页；撤回；群通知/戳一戳；会话列表 RMS 缓存和冷启动近似未读；好友分组、群列表；群头像和群聊发言人；全屏看图；自带 TLS 1.0–1.3（含会话恢复和 0-RTT）；断线重连；后台保活设置；离线演示模式。
-- 唯一门禁是 `check.bat`（当前 294 项断言）；产物只通过 `build.bat` 生成：
+- 唯一门禁是 `check.bat`（当前 299 项断言）；产物只通过 `build.bat` 生成：
   - `bin/J2QQ.jar`：最终 jar；
   - `bin/J2QQ.jad`：含四条权限。
 - 仍然受限或未做的事项见 §12；不要因为“顺手”去补兜底逻辑。
@@ -273,7 +273,7 @@ j2qq/
 ### 6.1 用到的标准动作和事件
 
 - WS 动作（发送/撤回）：`send_private_msg`、`send_group_msg`、`delete_msg`。
-- HTTP 动作（只读）：`get_login_info`、`get_status`、`get_version_info`、`get_friend_list`、`get_group_list`、`get_friends_with_category`、`get_group_info`、`get_stranger_info`、`get_group_msg_history`、`get_friend_msg_history`。
+- HTTP 动作（只读）：`get_login_info`、`get_status`、`get_version_info`、`get_friend_list`、`get_group_list`、`get_friends_with_category`、`get_group_info`、`get_stranger_info`、`get_group_msg_history`、`get_friend_msg_history`、`get_msg`、`get_forward_msg`。
 - 事件：`message`、`message_sent`、`notice`、`request`、`meta_event`（含 heartbeat/lifecycle）。`message` 和 `message_sent` 都归一为 `KIND_MESSAGE`；`message_sent` 的私聊对方在 `target_id`；群消息忽略 `target_id`。
 - `get_friend_list` 只有 `user_id` / `nickname` / `remark`：没有分组、没有在线状态。
 - 历史接口返回的条目没有 `post_type`，但字段形状和 message 一样；`EventParser` 也接受这种条目（必须走同一套解析，否则会是两套消息模型）。
@@ -356,12 +356,12 @@ j2qq/
 ### 9.1 命令
 
 ```bat
-check.bat    :: 语法检查 + 294 项离线断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP
+check.bat    :: 语法检查 + 299 项离线断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP
 build.bat    :: stubs -> 编译 -> jar -> ClassFixer -> 校验 -> jad
 ```
 
-- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 8 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言 294：
-  - Json 45、WsFrame 39、OneBot 97、Api 34、HttpApi 29、Conversation 10、Voice 8、GifSupport 4、TLS 28。
+- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 8 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言 299：
+  - Json 45、WsFrame 39、OneBot 97、Api 34、HttpApi 34、Conversation 10、Voice 8、GifSupport 4、TLS 28。
 - `build.bat` 七步：stubs → compile client → resources → ClassFixer/ClassCheck → jar + class fix → verify（无 `javax/microedition` + ClassCheck） → jad。
 - 成功标准：`check.bat` 退出 0；`build.bat` 退出 0；生成 `bin/J2QQ.jar` 和 `bin/J2QQ.jad`。
 - 手动复核：

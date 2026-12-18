@@ -45,7 +45,7 @@ J2ME 手机 ←OneBot 11 over WebSocket→ 协议端
 ### 2.2 构建
 
 ```bat
-check.bat    :: 语法检查 + 294 项离线断言
+check.bat    :: 语法检查 + 299 项离线断言
 build.bat    :: stubs -> 编译 -> jar -> 类文件后处理 -> 校验 -> jad
 ```
 
@@ -258,7 +258,7 @@ j2qq/
 ## 8. 怎么验证
 
 ```bat
-check.bat     :: 语法 + 294 项断言（0-RTT 用例需要环境里有 openssl,没有则 SKIP）,应当几秒内退出 0
+check.bat     :: 语法 + 299 项断言（0-RTT 用例需要环境里有 openssl,没有则 SKIP）,应当几秒内退出 0
 build.bat     :: 产物 bin\J2QQ.jar + bin\J2QQ.jad（已含 ClassFixer）
 ```
 
@@ -507,6 +507,12 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - `Message` 增加 sender 快照（nickname/card/role/level/title，私聊也带）、事件级元数据（sub_type/message_type/raw_message/font/message_format、匿名三字段）。`sender` 显示字段的群聊限定不变。
 - `addMessage`、`mergeEcho`、`markSent` 的合并路径通过 `Message.fillMetaFrom` 补齐原始段和元数据，不覆盖本地文本/已有显示字段。
 - `OneBotSelfTest` 新增 16 项断言（解析 5 段、sender 快照、匿名、截断、fillMetaFrom），总断言 294；`check.bat` 通过。
+
+## 8.14 标准消息读取动作 A1–A2（本轮）
+
+- `HttpApi` 新增 `getMsg(message_id)`（A1 兜底）与 `getForwardMsg(id)`（A2 包装）两个标准只读动作；`message_id` 能转 long 时发数值，否则保留字符串（`putMessageId` 统一历史接口与新动作）。
+- A2 当前只做了 action 包装，合并转发内容解析/展示仍待 I8/R5；A1 也待转发功能接入调用点。
+- `HttpApiSelfTest` 新增 5 项断言（两个动作的请求行/参数、回调），HttpApi 34 项，总断言 299；`check.bat` 通过。
 
 ## 9. 合规
 

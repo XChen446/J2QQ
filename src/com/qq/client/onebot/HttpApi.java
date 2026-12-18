@@ -318,6 +318,31 @@ public final class HttpApi {
         return call("get_group_info", p, cb);
     }
 
+    /** get_msg:标准只读动作;rawSegments 缺失时按 message_id 取完整消息。 */
+    public String getMsg(String messageId, Api.Result cb) {
+        Hashtable p = Api.params();
+        putMessageId(p, messageId);
+        return call("get_msg", p, cb);
+    }
+
+    /** get_forward_msg:读取合并转发节点里的消息内容(P2)。 */
+    public String getForwardMsg(String forwardId, Api.Result cb) {
+        Hashtable p = Api.params();
+        p.put("id", forwardId == null ? "" : forwardId);
+        return call("get_forward_msg", p, cb);
+    }
+
+    private static void putMessageId(Hashtable p, String messageId) {
+        if (messageId == null || messageId.length() == 0) {
+            return;
+        }
+        try {
+            Api.putLong(p, "message_id", Long.parseLong(messageId));
+        } catch (NumberFormatException e) {
+            p.put("message_id", messageId);
+        }
+    }
+
     public String getGroupMsgHistory(long groupId, long count, Api.Sink sink) {
         return getGroupMsgHistory(groupId, count, null, sink);
     }
@@ -335,13 +360,7 @@ public final class HttpApi {
         Hashtable p = Api.params();
         Api.putLong(p, "group_id", groupId);
         Api.putLong(p, "count", count);
-        if (beforeId != null && beforeId.length() > 0) {
-            try {
-                Api.putLong(p, "message_id", Long.parseLong(beforeId));
-            } catch (NumberFormatException e) {
-                p.put("message_id", beforeId);
-            }
-        }
+        putMessageId(p, beforeId);
         if (beforeSeq > 0) {
             Api.putLong(p, "message_seq", beforeSeq);
         }
@@ -361,13 +380,7 @@ public final class HttpApi {
         Hashtable p = Api.params();
         Api.putLong(p, "user_id", userId);
         Api.putLong(p, "count", count);
-        if (beforeId != null && beforeId.length() > 0) {
-            try {
-                Api.putLong(p, "message_id", Long.parseLong(beforeId));
-            } catch (NumberFormatException e) {
-                p.put("message_id", beforeId);
-            }
-        }
+        putMessageId(p, beforeId);
         if (beforeSeq > 0) {
             Api.putLong(p, "message_seq", beforeSeq);
         }

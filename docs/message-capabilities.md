@@ -1,6 +1,6 @@
 # 消息帧能力与消息操作调研
 
-> 状态：**部分实现**。M1–M5（消息模型/解析）已落地，其余待办见 §9；这是功能取舍和模型演进的底稿，不是用户手册。
+> 状态：**部分实现**。M1–M5、A1 已落地，A2 已加 action 包装，其余待办见 §9；这是功能取舍和模型演进的底稿，不是用户手册。
 >
 > 依据：
 > - OneBot 11 标准：`api/public.md`、`message/segment.md`、`event/message.md`
@@ -174,7 +174,7 @@ id / seq / time / me / text / media / mediaUrl / sender / senderId / gif
 ## 7. 当前实现缺口（供下一步排期）
 
 1. `Message` 没有原始 `message` 段；`EventParser` 只存了 `text`、首个 `media`、`sender` 的显示名和 `senderId`。
-2. `HttpApi` 尚无 `get_msg` 包装；标准存在，可作为模型兜底。
+2. A1 已补 `HttpApi.getMsg` 包装（A2 同时补 `getForwardMsg`）；尚未接入转发/展示调用点。
 3. 撤回失败走 `EVT_SYS`，而 UI 没有任何 `EVT_SYS` 消费者，当前失败是静默的。
 4. 长按菜单目前只对 `m.me` 的消息有效（`hitMsg`），且撤回没有时间/权限判断——按本轮结论：**不做本地判断，但要对服务端错误可见**。
 5. 目标会话选择页（转发用）还没有。
@@ -205,8 +205,8 @@ id / seq / time / me / text / media / mediaUrl / sender / senderId / gif
 
 ### 9.2 标准 API / 协议（P1~P2）
 
-- [ ] **A1** `HttpApi.get_msg(message_id)` 包装，作为 rawSegments 缺失时的兜底。
-- [ ] **A2** `get_forward_msg`（P2，读取合并转发卡片里的内容）。
+- [x] **A1** `HttpApi.get_msg(message_id)` 包装，作为 rawSegments 缺失时的兜底。
+- [ ] **A2** `get_forward_msg`（P2，读取合并转发卡片里的内容；action 包装已加，内容解析待做）。
 
 ### 9.3 交互与操作（P1）
 

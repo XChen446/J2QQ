@@ -579,6 +579,11 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - R3：EventParser 在多图 message 上建 `Message.mediaParts`（最多 4 槽）；ChatScreen 纵向排列媒体槽、逐张懒加载 `ImageLoader.load` 并缩放；单图路径保持不变。
 - 自测：forwardId/forwardEntries/imageUrls/mediaParts 共 10 项，OneBot 122、总 324；check/build 通过。
 
+## 8.25 V2 协议联动实测 / V3 收尾
+
+- V2（私聊链路): 向测试账号发二节点数组 `send_private_msg`，协议端返回 ok；随后 `get_msg` 返回 1 段 `forward`，`get_forward_msg` 返回 2 个 `node`；对刚发送消息与历史消息各做一次 `get_msg`，均能取回。未在群聊实发 node（没有授权测试群），`send_group_msg` 的群路径仍待补测。
+- V3: rawSegments 保留、`fillMetaFrom` 合并、`nodeSegment` 组装的纯逻辑测试已存在；本轮补 forwardEntries/imageUrls，断言 324。
+
 ## 9. 合规
 
 桥接版用第三方协议登录 QQ 有封号风险（链路已退役，但风险说明仍适用于协议端一侧），

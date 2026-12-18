@@ -4,6 +4,7 @@ import com.qq.client.model.Message;
 import com.qq.client.model.Presence;
 import com.qq.client.net.Json;
 import com.qq.client.onebot.EventParser;
+import com.qq.client.onebot.FaceMap;
 import com.qq.client.onebot.Segment;
 
 import java.util.Hashtable;
@@ -70,7 +71,9 @@ public class OneBotSelfTest {
         String text = Segment.toText(segs);
         check("at 渲染为 @号", text.indexOf("@10001") >= 0);
         check("text 原文保留", text.indexOf("你好") >= 0);
-        check("face 渲染为 [表情]", text.indexOf("[表情]") >= 0);
+        check("face.id 178 映射为 [斜眼笑]", text.indexOf("[斜眼笑]") >= 0);
+        check("face.id 未知回退 [表情]", Segment.toText(Json.vec(Json.parse("[{\"type\":\"face\",\"data\":{\"id\":\"99999\"}}]"))).indexOf("[表情]") >= 0);
+        check("FaceMap 表覆盖至少 300 个", FaceMap.size() >= 300);
         check("image 渲染为 [图片]", text.indexOf("[图片]") >= 0);
     }
 
@@ -320,10 +323,21 @@ public class OneBotSelfTest {
         check("sender level 快照", "5".equals(m.senderLevel));
         check("sender title 快照", "群头衔".equals(m.senderTitle));
         check("匿名快照", "匿名".equals(m.anonymousName));
+        check("匿名消息的显示名", "匿名:匿名".equals(m.sender));
+        check("匿名消息不信原 senderId", m.senderId == 0);
         check("事件级元数据", "normal".equals(m.subType) && "group".equals(m.messageType)
                 && "array".equals(m.messageFormat) && m.font == 0);
         check("raw_message 快照", m.rawMessage.indexOf("CQ:reply") >= 0);
         check("显示文本仍是渲染文本", m.text.indexOf("看这个") >= 0 && m.text.indexOf("[图片]") >= 0);
+
+        Vector special = Json.vec(Json.parse("["
+                + "{\"type\":\"share\",\"data\":{\"title\":\"分享标题\"}},"
+                + "{\"type\":\"music\",\"data\":{\"title\":\"音乐名\"}},"
+                + "{\"type\":\"json\",\"data\":{\"prompt\":\"卡片摘要\"}}]"));
+        String st = Segment.toText(special);
+        check("share 显示标题", st.indexOf("[分享:分享标题]") >= 0);
+        check("music 显示标题", st.indexOf("[音乐:音乐名]") >= 0);
+        check("json 显示摘要", st.indexOf("[卡片:卡片摘要]") >= 0);
 
         Message local = new Message("本地", true);
         local.senderNickname = "旧名字";

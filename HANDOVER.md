@@ -45,7 +45,7 @@ J2ME 手机 ←OneBot 11 over WebSocket→ 协议端
 ### 2.2 构建
 
 ```bat
-check.bat    :: 语法检查 + 307 项离线断言
+check.bat    :: 语法检查 + 314 项离线断言
 build.bat    :: stubs -> 编译 -> jar -> 类文件后处理 -> 校验 -> jad
 ```
 
@@ -259,7 +259,7 @@ j2qq/
 ## 8. 怎么验证
 
 ```bat
-check.bat     :: 语法 + 307 项断言（0-RTT 用例需要环境里有 openssl,没有则 SKIP）,应当几秒内退出 0
+check.bat     :: 语法 + 314 项断言（0-RTT 用例需要环境里有 openssl,没有则 SKIP）,应当几秒内退出 0
 build.bat     :: 产物 bin\J2QQ.jar + bin\J2QQ.jad（已含 ClassFixer）
 ```
 
@@ -565,6 +565,13 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - 收到的消息若 rawSegments 首部带 reply 段，在气泡顶部画引用条（引用发送者 + 文本预览）；`msgHeight` 同时加上引用条高度。
 - 点击引用条按 reply.id 在当前 msgs 中找原消息并滚动居中；找不到时引用条显示「已不在窗口」、点击不跳。
 - 新增 `Segment.replyId` 断言 1 项（原 rawSegments 里 reply id=999），OneBot 105、总 307；check/build 通过。
+
+## 8.23 富渲染 R2/R4/R5（本轮）
+
+- R2：新增 `FaceMap`（NapCat face_config.json 的 329 条系统 face id→名称），`Segment.toText` 的 face 段优先显示名称，未知 id 回退 `[表情]`；原段仍在 rawSegments 可原样转发。
+- R4：群聊发送者行在名字后追加角色（群主/管理员）、群头衔、`Lv` 等级；role/level 颜色按客户端映射表。
+- R5：share/music 输出带标题摘要；json/xml 输出 `[卡片:摘要]`；匿名消息在 sender 行用「匿名:名称」，匿名 senderId 清零不信 sender。
+- `OneBotSelfTest` 新增 7 项（FaceMap 3、匿名 2、特殊段 3 中扣除改旧断言净增 7）；OneBot 112、总 314；check/build 通过。
 
 ## 9. 合规
 

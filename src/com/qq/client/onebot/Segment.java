@@ -51,7 +51,12 @@ public final class Segment {
                 sb.append('@').append(qq).append(' ');
             }
         } else if ("face".equals(type)) {
-            sb.append("[表情]");
+            String name = FaceMap.name(Json.str(data, "id"));
+            if (name == null) {
+                sb.append("[表情]");
+            } else {
+                sb.append('[').append(name).append(']');
+            }
         } else if ("image".equals(type)) {
             sb.append("[图片]");
         } else if ("record".equals(type)) {
@@ -66,13 +71,28 @@ public final class Segment {
             }
             sb.append(']');
         } else if ("mface".equals(type)) {
-            sb.append("[表情]");
+            String summary = Json.str(data, "summary");
+            if (summary.length() == 0) {
+                summary = Json.str(data, "name");
+            }
+            sb.append(summary.length() == 0 ? "[表情]" : ("[表情:" + shortText(summary, 20) + "]"));
         } else if ("reply".equals(type)) {
             // 引用回复不占正文位置,气泡里靠 replyId() 单独显示
         } else if ("forward".equals(type)) {
             sb.append("[聊天记录]");
         } else if ("json".equals(type) || "xml".equals(type)) {
-            sb.append("[卡片消息]");
+            String prompt = Json.str(data, "prompt");
+            if (prompt.length() == 0) {
+                prompt = Json.str(data, "title");
+            }
+            if (prompt.length() > 0) {
+                sb.append("[卡片:").append(shortText(prompt, 20)).append(']');
+            } else {
+                sb.append("[卡片消息]");
+            }
+        } else if ("share".equals(type)) {
+            String title = Json.str(data, "title");
+            sb.append(title.length() == 0 ? "[分享]" : ("[分享:" + shortText(title, 20) + "]"));
         } else if ("poke".equals(type)) {
             sb.append("[戳一戳]");
         } else if ("dice".equals(type) || "rps".equals(type)) {
@@ -82,7 +102,8 @@ public final class Segment {
         } else if ("contact".equals(type)) {
             sb.append("[推荐联系人]");
         } else if ("music".equals(type)) {
-            sb.append("[音乐]");
+            String title = Json.str(data, "title");
+            sb.append(title.length() == 0 ? "[音乐]" : ("[音乐:" + shortText(title, 20) + "]"));
         } else if ("shake".equals(type)) {
             sb.append("[窗口抖动]");
         } else if ("markdown".equals(type)) {
@@ -90,6 +111,16 @@ public final class Segment {
         } else if (type.length() > 0) {
             sb.append('[').append(type).append(']');
         }
+    }
+
+    private static String shortText(String s, int max) {
+        if (s == null) {
+            return "";
+        }
+        if (s.length() <= max) {
+            return s;
+        }
+        return s.substring(0, max) + "…";
     }
 
     private static boolean isDirectUrl(String s) {

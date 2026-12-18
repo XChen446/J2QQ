@@ -928,9 +928,101 @@ public class ChatScreen extends Screen {
         }
     }
 
-    /** 群聊里发言者的名字占一行;私聊为空 */
+    /** 群聊里发言者名字/头衔/等级占一行;私聊为空 */
+    private static String senderDisplay(Message m) {
+        if (m.sender != null && m.sender.length() > 0) {
+            return m.sender;
+        }
+        if (m.anonymousName != null && m.anonymousName.length() > 0) {
+            return "匿名:" + m.anonymousName;
+        }
+        return "";
+    }
+
     private static int senderLineH(Message m) {
-        return (m.sender != null && m.sender.length() > 0) ? UI.F_SMALL.getHeight() : 0;
+        return senderDisplay(m).length() > 0 ? UI.F_SMALL.getHeight() : 0;
+    }
+
+    private static String senderRoleLabel(String role) {
+        if ("owner".equals(role)) {
+            return "群主";
+        }
+        if ("admin".equals(role)) {
+            return "管理员";
+        }
+        return "";
+    }
+
+    private static int senderRoleColor(String role) {
+        if ("owner".equals(role)) {
+            return 0xD97706;
+        }
+        if ("admin".equals(role)) {
+            return 0x2563EB;
+        }
+        return UI.C_DIM;
+    }
+
+    private static int senderLevelColor(String level) {
+        int v = 0;
+        try {
+            v = Integer.parseInt(level);
+        } catch (Throwable ignored) {
+        }
+        if (v >= 100) {
+            return 0xC026D3;
+        }
+        if (v >= 50) {
+            return 0xDC2626;
+        }
+        if (v >= 20) {
+            return 0x059669;
+        }
+        return 0x64748B;
+    }
+
+    private void paintSenderLine(Graphics g, Message m, int x, int y) {
+        String name = senderDisplay(m);
+        if (name.length() == 0) {
+            return;
+        }
+        g.setFont(UI.F_SMALL);
+        g.setColor(UI.C_DIM);
+        String nm = UI.cut(name, 10);
+        g.drawString(nm, x, y, Graphics.TOP | Graphics.LEFT);
+        int px = x + UI.F_SMALL.stringWidth(nm) + 4;
+        if (m.anonymousName != null && m.anonymousName.length() > 0) {
+            return;
+        }
+        String role = senderRoleLabel(m.senderRole);
+        if (role.length() > 0) {
+            int tw = UI.F_SMALL.stringWidth(role);
+            if (px + tw > w - 6) {
+                return;
+            }
+            g.setColor(senderRoleColor(m.senderRole));
+            g.drawString(role, px, y, Graphics.TOP | Graphics.LEFT);
+            px += tw + 4;
+        }
+        if (m.senderTitle != null && m.senderTitle.length() > 0) {
+            String title = UI.cut("「" + m.senderTitle + "」", 10);
+            int tw = UI.F_SMALL.stringWidth(title);
+            if (px + tw > w - 6) {
+                return;
+            }
+            g.setColor(0x7C3AED);
+            g.drawString(title, px, y, Graphics.TOP | Graphics.LEFT);
+            px += tw + 4;
+        }
+        if (m.senderLevel != null && m.senderLevel.length() > 0) {
+            String lv = "Lv" + UI.cut(m.senderLevel, 5);
+            int tw = UI.F_SMALL.stringWidth(lv);
+            if (px + tw > w - 6) {
+                return;
+            }
+            g.setColor(senderLevelColor(m.senderLevel));
+            g.drawString(lv, px, y, Graphics.TOP | Graphics.LEFT);
+        }
     }
 
     private int msgHeight(Message m, Vector wl) {
@@ -1311,11 +1403,9 @@ public class ChatScreen extends Screen {
             g.setColor(UI.C_BUBBLE_OTHER_BD);
             g.drawRoundRect(bx, top, bw - 1, bh - 1, 8, 8);
         }
-        // 群聊:在气泡上方标出发言者
+        // 群聊:在气泡上方标出发言者 + 角色/头衔/等级
         if (slh > 0) {
-            g.setFont(UI.F_SMALL);
-            g.setColor(UI.C_DIM);
-            g.drawString(UI.cut(m.sender, 12), bx + 2, y + 1, Graphics.TOP | Graphics.LEFT);
+            paintSenderLine(g, m, bx + 2, y + 1);
         }
         if (rh > 0) {
             g.setColor(0xDDEBF7);

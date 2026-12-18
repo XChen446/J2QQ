@@ -199,8 +199,13 @@ public final class EventParser {
             }
         }
         if (p.key != null && Friend.kindOf(p.key) == Friend.KIND_GROUP && !p.self) {
-            m.sender = p.senderName;
-            m.senderId = uid;
+            if (m.anonymousName != null && m.anonymousName.length() > 0) {
+                m.sender = "匿名:" + m.anonymousName;
+                m.senderId = 0;
+            } else {
+                m.sender = p.senderName;
+                m.senderId = uid;
+            }
         }
         p.message = m;
     }

@@ -366,6 +366,32 @@ public class OneBotSelfTest {
         check("nested 正文不含 [聊天记录]", "外层".equals(nestedOuter.text));
         check("nested 保留内层", nestedOuter.nested != null && nestedOuter.nested.size() == 1);
         check("nested 内层正文", "内层".equals(((ForwardEntry) nestedOuter.nested.elementAt(0)).text));
+        String cardRaw = "{\"app\":\"com.tencent.multimsg\",\"meta\":{\"detail\":{\"resid\":\"res123\","
+                + "\"source\":\"群聊的聊天记录\",\"summary\":\"查看2条转发消息\"}}}";
+        Hashtable jsonSeg = new Hashtable();
+        jsonSeg.put("type", "json");
+        Hashtable jsonData = new Hashtable();
+        jsonData.put("data", cardRaw);
+        jsonSeg.put("data", jsonData);
+        Vector cardContent = new Vector();
+        cardContent.addElement(jsonSeg);
+        Hashtable cardNodeData = new Hashtable();
+        cardNodeData.put("nickname", "A");
+        cardNodeData.put("message", cardContent);
+        Hashtable cardNode = new Hashtable();
+        cardNode.put("type", "node");
+        cardNode.put("data", cardNodeData);
+        Vector cardNodes = new Vector();
+        cardNodes.addElement(cardNode);
+        Hashtable cardRoot = new Hashtable();
+        cardRoot.put("messages", cardNodes);
+        Vector cardEntries = EventParser.forwardEntries(cardRoot, 50);
+        check("multimsg 卡片一条", cardEntries.size() == 1);
+        ForwardEntry cardEntry = (ForwardEntry) cardEntries.elementAt(0);
+        check("multimsg 提取 resid", "res123".equals(cardEntry.nestedCardId));
+        check("multimsg 标题/摘要", "群聊的聊天记录".equals(cardEntry.nestedCardTitle)
+                && "查看2条转发消息".equals(cardEntry.nestedCardSummary));
+        check("multimsg 不混入 [卡片消息]", cardEntry.text.length() == 0);
         Vector twoImgs = Json.vec(Json.parse("["
                 + "{\"type\":\"image\",\"data\":{\"url\":\"http://x/1.jpg\"}},"
                 + "{\"type\":\"text\",\"data\":{\"text\":\"中间\"}},"

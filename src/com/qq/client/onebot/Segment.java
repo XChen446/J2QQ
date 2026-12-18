@@ -115,6 +115,11 @@ public final class Segment {
 
     /** 转发节点正文:跳过嵌套卡片段,避免把 [聊天记录] 混进正文。 */
     public static String toTextForForward(Vector segs) {
+        return toTextForForward(segs, -1);
+    }
+
+    /** 同上,额外跳过指定下标的 json/xml 卡片段。 */
+    public static String toTextForForward(Vector segs, int skipIndex) {
         StringBuffer sb = new StringBuffer();
         if (segs == null) {
             return "";
@@ -125,7 +130,7 @@ public final class Segment {
                 continue;
             }
             String type = Json.str(seg, "type");
-            if ("forward".equals(type) || "node".equals(type)) {
+            if (i == skipIndex || "forward".equals(type) || "node".equals(type)) {
                 continue;
             }
             append(sb, type, Json.map(seg, "data"));

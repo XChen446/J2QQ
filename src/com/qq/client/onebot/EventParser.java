@@ -278,7 +278,19 @@ public final class EventParser {
             if (content == null || content.size() == 0) {
                 content = Json.vec(node, "message");
             }
-            String text = Segment.toTextForForward(content);
+            int cardIndex = -1;
+            ForwardEntry card = null;
+            if (content != null) {
+                for (int k = 0; k < content.size(); k++) {
+                    ForwardEntry c = forwardCard(Json.map(content.elementAt(k)));
+                    if (c != null) {
+                        card = c;
+                        cardIndex = k;
+                        break;
+                    }
+                }
+            }
+            String text = Segment.toTextForForward(content, cardIndex);
             Vector nested = null;
             String nestedTitle = "";
             if (depth < 3 && content != null) {
@@ -294,7 +306,7 @@ public final class EventParser {
                     }
                 }
             }
-            if (text.length() == 0 && nested == null) {
+            if (text.length() == 0 && nested == null && card == null) {
                 continue;
             }
             ForwardEntry e = new ForwardEntry();
@@ -304,9 +316,56 @@ public final class EventParser {
             e.text = text;
             e.nested = nested;
             e.nestedTitle = nestedTitle;
+            if (card != null) {
+                e.nestedCardId = card.nestedCardId;
+                e.nestedCardTitle = card.nestedCardTitle;
+                e.nestedCardSummary = card.nestedCardSummary;
+            }
             out.addElement(e);
         }
         return out;
+    }
+
+    /** 识别 com.tencent.multimsg 的 json 聊天记录卡片。 */
+    private static ForwardEntry forwardCard(Hashtable seg) {
+        if (seg == null) {
+            return null;
+        }
+        String type = Json.str(seg, "type");
+        if (!"json".equals(type) && !"xml".equals(type)) {
+            return null;
+        }
+        Hashtable sd = Json.map(seg, "data");
+        String raw = Json.str(sd, "data");
+        if (raw.length() == 0) {
+            raw = Json.str(sd, "xml");
+        }
+        if (raw.length() == 0 || raw.indexOf("com.tencent.multimsg") < 0) {
+            return null;
+        }
+        Hashtable card;
+        try {
+            card = Json.map(Json.parse(raw));
+        } catch (Throwable t) {
+            return null;
+        }
+        Hashtable detail = Json.map(Json.map(card, "meta"), "detail");
+        String resid = Json.str(detail, "resid");
+        if (resid.length() == 0) {
+            return null;
+        }
+        ForwardEntry e = new ForwardEntry();
+        e.nestedCardId = resid;
+        String title = Json.str(detail, "source");
+        if (title.length() == 0) {
+            title = Json.str(detail, "summary");
+        }
+        if (title.length() == 0) {
+            title = "聊天记录";
+        }
+        e.nestedCardTitle = title;
+        e.nestedCardSummary = Json.str(detail, "summary");
+        return e;
     }
 
     /** content 里若含嵌套 node/forward,取出它的子 node 数组。 */

@@ -1,6 +1,6 @@
 # 消息帧能力与消息操作调研
 
-> 状态：**部分实现**。M1–M5、A1、A2、I1–I10、R1–R5、B1、B2、V1 已落地；其余待办见 §9；这是功能取舍和模型演进的底稿，不是用户手册。
+> 状态：**已实现**。M1–M5、A1–A2、I1–I10、R1–R5、B1–B2、V1–V3 全部落地；这是功能取舍和模型演进的底稿，不是用户手册。
 >
 > 依据：
 > - OneBot 11 标准：`api/public.md`、`message/segment.md`、`event/message.md`
@@ -206,7 +206,7 @@ id / seq / time / me / text / media / mediaUrl / sender / senderId / gif
 ### 9.2 标准 API / 协议（P1~P2）
 
 - [x] **A1** `HttpApi.get_msg(message_id)` 包装，作为 rawSegments 缺失时的兜底。
-- [x] **A2** `get_forward_msg`（P2，读取合并转发卡片里的内容；action 包装已加，支持嵌套记录）。
+- [x] **A2** `get_forward_msg`（P2，读取合并转发卡片里的内容；action 包装已加，支持嵌套记录（node/forward 与 multimsg JSON 卡片））。
 
 ### 9.3 交互与操作（P1）
 
@@ -237,5 +237,5 @@ id / seq / time / me / text / media / mediaUrl / sender / senderId / gif
 ### 9.6 验证与文档（P1）
 
 - [x] **V1** 核对 JSR-75 `Connector.file` 权限（jad 已补第 5 条权限）。
-- [ ] **V2** 真机/协议端兼容性实测：`send_group_msg` 的 `node` 数组、`get_msg` 可取回范围（私聊 node/get_msg/get_forward_msg 已实测；群 node 客户端请求形状已有测试，真实群待授权测试群）。
+- [x] **V2** 真机/协议端兼容性实测：私聊与真实群 `send_group_msg` 的 `node` 数组均已实测，`get_msg` / `get_forward_msg` 可取回；群聊只发 1 条测试消息。
 - [x] **V3** 新纯逻辑单测（原段保留、模型合并、node 组装）、AGENTS/HANDOVER 更新。

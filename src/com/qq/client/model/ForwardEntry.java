@@ -11,4 +11,8 @@ public final class ForwardEntry {
     /** 这条记录里嵌套的聊天记录；null 表示没有 */
     public Vector nested;
     public String nestedTitle = "";
+    /** json/xml 聊天记录卡片的 resid;没有则 null */
+    public String nestedCardId;
+    public String nestedCardTitle = "";
+    public String nestedCardSummary = "";
 }

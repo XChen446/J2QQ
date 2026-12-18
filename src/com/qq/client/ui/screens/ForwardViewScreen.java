@@ -6,6 +6,8 @@ import javax.microedition.lcdui.Graphics;
 import javax.microedition.lcdui.Image;
 
 import com.qq.client.model.ForwardEntry;
+import com.qq.client.onebot.Api;
+import com.qq.client.onebot.EventParser;
 import com.qq.client.net.ImageLoader;
 import com.qq.client.ui.AvatarView;
 import com.qq.client.ui.Screen;
@@ -25,6 +27,7 @@ public class ForwardViewScreen extends Screen {
     private int pressY = -1;
     private int pressScroll;
     private boolean dragging;
+    private boolean loadingCard;
 
     public ForwardViewScreen(Vector entries, String title) {
         this.entries = entries;
@@ -56,7 +59,7 @@ public class ForwardViewScreen extends Screen {
             }
             wrapped.addElement(wl);
             int bubbleH = wl.size() > 0 ? Math.max(24, wl.size() * lh + 8) : 0;
-            int nestedH = e.nested != null && e.nested.size() > 0 ? 48 : 0;
+            int nestedH = hasNested(e) ? 48 : 0;
             rowH[i] = UI.F_SMALL.getHeight() + 2 + bubbleH
                     + (nestedH > 0 ? 4 + nestedH : 0) + 8;
             totalH += rowH[i];
@@ -151,17 +154,22 @@ public class ForwardViewScreen extends Screen {
                 }
                 contentY += bh + 4;
             }
-            if (e.nested != null && e.nested.size() > 0) {
+            if (hasNested(e)) {
                 g.setColor(0xE8F0F7);
                 g.fillRoundRect(42, contentY, bw, 44, 6, 6);
                 g.setColor(UI.C_ACCENT);
                 g.drawRoundRect(42, contentY, bw - 1, 43, 6, 6);
                 g.setFont(UI.F_SMALL);
                 g.setColor(UI.C_TEXT);
-                g.drawString(UI.cut(e.nestedTitle, 18), 50, contentY + 6,
+                String nt = e.nested != null && e.nested.size() > 0
+                        ? e.nestedTitle : e.nestedCardTitle;
+                g.drawString(UI.cut(nt, 18), 50, contentY + 6,
                         Graphics.TOP | Graphics.LEFT);
                 g.setColor(UI.C_DIM);
-                g.drawString("点击查看 " + e.nested.size() + " 条", 50, contentY + 24,
+                String ns = e.nested != null && e.nested.size() > 0
+                        ? ("点击查看 " + e.nested.size() + " 条")
+                        : (e.nestedCardSummary.length() > 0 ? e.nestedCardSummary : "点击查看");
+                g.drawString(UI.cut(ns, 22), 50, contentY + 24,
                         Graphics.TOP | Graphics.LEFT);
             }
             y += rh;
@@ -174,6 +182,44 @@ public class ForwardViewScreen extends Screen {
             g.setColor(UI.C_LINE);
             g.fillRect(w - 4, barY, 2, barH);
         }
+    }
+
+    private static boolean hasNested(ForwardEntry e) {
+        return (e.nested != null && e.nested.size() > 0)
+                || (e.nestedCardId != null && e.nestedCardId.length() > 0);
+    }
+
+    private void openForwardCard(ForwardEntry entry) {
+        if (loadingCard) {
+            return;
+        }
+        loadingCard = true;
+        session.requestForwardMsg(entry.nestedCardId, new Api.Result() {
+            public void onResult(Object data, final boolean ok, final String message) {
+                try {
+                    ui.getMidlet().getDisplay().callSerially(new Runnable() {
+                        public void run() {
+                            loadingCard = false;
+                            if (!ok) {
+                                ui.alert("读取聊天记录失败: "
+                                        + (message == null ? "" : message));
+                                return;
+                            }
+                            final Vector nested =
+                                    EventParser.forwardEntries(data, 50);
+                            if (nested.size() == 0) {
+                                ui.alert("聊天记录为空");
+                                return;
+                            }
+                            ui.push(new ForwardViewScreen(nested,
+                                    EventParser.forwardTitle(data)));
+                        }
+                    });
+                } catch (Throwable ignored) {
+                    loadingCard = false;
+                }
+            }
+        });
     }
 
     public void pointerPressed(int px, int py) {
@@ -217,6 +263,8 @@ public class ForwardViewScreen extends Screen {
                 ForwardEntry e = (ForwardEntry) entries.elementAt(i);
                 if (e.nested != null && e.nested.size() > 0) {
                     ui.push(new ForwardViewScreen(e.nested, e.nestedTitle));
+                } else if (e.nestedCardId != null && e.nestedCardId.length() > 0) {
+                    openForwardCard(e);
                 }
                 return;
             }

@@ -206,7 +206,7 @@ id / seq / time / me / text / media / mediaUrl / sender / senderId / gif
 ### 9.2 标准 API / 协议（P1~P2）
 
 - [x] **A1** `HttpApi.get_msg(message_id)` 包装，作为 rawSegments 缺失时的兜底。
-- [x] **A2** `get_forward_msg`（P2，读取合并转发卡片里的内容；action 包装已加，支持嵌套记录（node/forward 与 multimsg JSON 卡片））。
+- [x] **A2** `get_forward_msg`（P2，读取合并转发卡片里的内容；action 包装已加，支持嵌套记录（node/forward；multimsg JSON 卡片可继续拉取，XML viewMultiMsg 卡片只展示并在无资源时明确提示））。
 
 ### 9.3 交互与操作（P1）
 

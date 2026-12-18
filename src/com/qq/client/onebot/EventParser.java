@@ -326,7 +326,7 @@ public final class EventParser {
         return out;
     }
 
-    /** 识别 com.tencent.multimsg 的 json 聊天记录卡片。 */
+    /** 识别聊天记录卡片:json multimsg 或 xml viewMultiMsg。 */
     private static ForwardEntry forwardCard(Hashtable seg) {
         if (seg == null) {
             return null;
@@ -340,7 +340,26 @@ public final class EventParser {
         if (raw.length() == 0) {
             raw = Json.str(sd, "xml");
         }
-        if (raw.length() == 0 || raw.indexOf("com.tencent.multimsg") < 0) {
+        if (raw.length() == 0) {
+            return null;
+        }
+        if (raw.indexOf("viewMultiMsg") >= 0 || raw.indexOf("serviceID=\"35\"") >= 0) {
+            ForwardEntry e = new ForwardEntry();
+            e.nestedCardId = xmlAttr(raw, "m_resid");
+            e.nestedCardTitle = xmlValue(raw, "title");
+            if (e.nestedCardTitle.length() == 0) {
+                e.nestedCardTitle = "聊天记录";
+            }
+            e.nestedCardSummary = xmlValue(raw, "summary");
+            if (e.nestedCardSummary.length() == 0) {
+                String tsum = xmlAttr(raw, "tSum");
+                e.nestedCardSummary = tsum.length() > 0
+                        ? ("查看" + tsum + "条转发消息")
+                        : "协议端未提供可展开内容";
+            }
+            return e;
+        }
+        if (raw.indexOf("com.tencent.multimsg") < 0) {
             return null;
         }
         Hashtable card;
@@ -351,9 +370,6 @@ public final class EventParser {
         }
         Hashtable detail = Json.map(Json.map(card, "meta"), "detail");
         String resid = Json.str(detail, "resid");
-        if (resid.length() == 0) {
-            return null;
-        }
         ForwardEntry e = new ForwardEntry();
         e.nestedCardId = resid;
         String title = Json.str(detail, "source");
@@ -365,7 +381,41 @@ public final class EventParser {
         }
         e.nestedCardTitle = title;
         e.nestedCardSummary = Json.str(detail, "summary");
+        if (e.nestedCardSummary.length() == 0) {
+            e.nestedCardSummary = resid.length() == 0
+                    ? "协议端未提供可展开内容" : "点击查看";
+        }
         return e;
+    }
+
+    private static String xmlValue(String raw, String tag) {
+        int a = raw.indexOf("<" + tag);
+        if (a < 0) {
+            return "";
+        }
+        int b = raw.indexOf('>', a);
+        int c = b < 0 ? -1 : raw.indexOf("</" + tag + ">", b + 1);
+        if (b < 0 || c < 0) {
+            return "";
+        }
+        String v = raw.substring(b + 1, c).trim();
+        if (v.startsWith("<![CDATA[")) {
+            int d = v.indexOf("]]>");
+            if (d >= 0) {
+                v = v.substring(9, d);
+            }
+        }
+        return v;
+    }
+
+    private static String xmlAttr(String raw, String name) {
+        int i = raw.indexOf(name + "=\"");
+        if (i < 0) {
+            return "";
+        }
+        i += name.length() + 2;
+        int e = raw.indexOf('"', i);
+        return e < 0 ? "" : raw.substring(i, e);
     }
 
     /** content 里若含嵌套 node/forward,取出它的子 node 数组。 */

@@ -392,6 +392,32 @@ public class OneBotSelfTest {
         check("multimsg 标题/摘要", "群聊的聊天记录".equals(cardEntry.nestedCardTitle)
                 && "查看2条转发消息".equals(cardEntry.nestedCardSummary));
         check("multimsg 不混入 [卡片消息]", cardEntry.text.length() == 0);
+        String xmlRaw = "<?xml version=\"1.0\"?><msg serviceID=\"35\" action=\"viewMultiMsg\""
+                + " brief=\"[聊天记录]\" m_fileName=\"f\" m_resid=\"\" tSum=\"2\">"
+                + "<item><title>群聊的聊天记录</title><summary>查看2条转发消息</summary></item></msg>";
+        Hashtable xmlSeg = new Hashtable();
+        xmlSeg.put("type", "xml");
+        Hashtable xmlData = new Hashtable();
+        xmlData.put("xml", xmlRaw);
+        xmlSeg.put("data", xmlData);
+        Vector xmlContent = new Vector();
+        xmlContent.addElement(xmlSeg);
+        Hashtable xmlNodeData = new Hashtable();
+        xmlNodeData.put("nickname", "A");
+        xmlNodeData.put("message", xmlContent);
+        Hashtable xmlNode = new Hashtable();
+        xmlNode.put("type", "node");
+        xmlNode.put("data", xmlNodeData);
+        Vector xmlNodes = new Vector();
+        xmlNodes.addElement(xmlNode);
+        Hashtable xmlRoot = new Hashtable();
+        xmlRoot.put("messages", xmlNodes);
+        Vector xmlEntries = EventParser.forwardEntries(xmlRoot, 50);
+        check("viewMultiMsg 卡片一条", xmlEntries.size() == 1);
+        ForwardEntry xmlEntry = (ForwardEntry) xmlEntries.elementAt(0);
+        check("viewMultiMsg 标题", "群聊的聊天记录".equals(xmlEntry.nestedCardTitle));
+        check("viewMultiMsg 无 resid", xmlEntry.nestedCardId == null || xmlEntry.nestedCardId.length() == 0);
+        check("viewMultiMsg 不混入 [卡片消息]", xmlEntry.text.length() == 0);
         Vector twoImgs = Json.vec(Json.parse("["
                 + "{\"type\":\"image\",\"data\":{\"url\":\"http://x/1.jpg\"}},"
                 + "{\"type\":\"text\",\"data\":{\"text\":\"中间\"}},"

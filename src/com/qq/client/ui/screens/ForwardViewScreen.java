@@ -186,11 +186,16 @@ public class ForwardViewScreen extends Screen {
 
     private static boolean hasNested(ForwardEntry e) {
         return (e.nested != null && e.nested.size() > 0)
-                || (e.nestedCardId != null && e.nestedCardId.length() > 0);
+                || (e.nestedCardId != null && e.nestedCardId.length() > 0)
+                || e.nestedCardTitle.length() > 0;
     }
 
     private void openForwardCard(ForwardEntry entry) {
         if (loadingCard) {
+            return;
+        }
+        if (entry.nestedCardId == null || entry.nestedCardId.length() == 0) {
+            ui.alert("协议端没有提供这段聊天记录的可展开内容");
             return;
         }
         loadingCard = true;
@@ -263,7 +268,7 @@ public class ForwardViewScreen extends Screen {
                 ForwardEntry e = (ForwardEntry) entries.elementAt(i);
                 if (e.nested != null && e.nested.size() > 0) {
                     ui.push(new ForwardViewScreen(e.nested, e.nestedTitle));
-                } else if (e.nestedCardId != null && e.nestedCardId.length() > 0) {
+                } else if (e.nestedCardTitle.length() > 0) {
                     openForwardCard(e);
                 }
                 return;

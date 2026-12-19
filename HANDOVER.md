@@ -601,6 +601,14 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - BigInteger：TLS 使用 `com.qq.client.tls.BigInteger`，vendored 自 Bouncy Castle Java ME 版本（MIT 风格，见 `THIRD_PARTY_NOTICES.md`）；不依赖 `java.math`。`ws` 不受影响，真机 `wss` 仍需握手验证。
 - 已知边界：`get_forward_msg` 有 1MB HTTP 响应体硬上限，解析后仍先物化再限 50 条；`rawSegments` 限顶层 32 段且整树约 32K 字符；多图每条约 4 个缩放图槽且按视口加载、离开聊天页释放；`HttpApiSelfTest` 的参数由正式 `getMsgParams`/`getForwardMsgParams` 生成，传输仍走 exchange 直测。
 
+## 8.28 资料页重排（本轮）
+
+- `ProfileScreen` 改为卡片式布局：顶部浅蓝渐变区 + 身份卡（80px 头像、浅蓝光晕/白色相框、居中昵称、QQ/群号胶囊），下方字段卡。
+- 字段卡按真实返回分列：个人资料为 QQ 号 / 性别 / 年龄 / 等级四行；群资料为群号 / 群成员两行，`max_member_count > 0` 时画成员占比进度条。
+- 标题按对象显示「个人资料 / 群资料 / 我的资料」；长昵称按实际字宽截断，避免压到胶囊；错误信息用可折行状态卡显示。
+- 从「我的」页用自己的 key 打开资料页也识别为 self（原先只认 `key == null`），因此标题正确且隐藏发消息按钮。
+- KEmulator 360×640 与 480×800 实测自己的资料、好友资料、群资料三页；`check.bat` 355 项与 `build.bat` 通过（jar 398125 bytes）。
+
 ## 9. 合规
 
 桥接版用第三方协议登录 QQ 有封号风险（链路已退役，但风险说明仍适用于协议端一侧），

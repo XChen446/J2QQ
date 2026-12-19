@@ -394,6 +394,7 @@ public class ChatScreen extends Screen {
     public void onHide() {
         cancelVoice(); // 离开聊天页时把还没说完的录音丢掉
         stopNativeGif();
+        releaseMediaThumbs();
         if (!initialHistoryLoaded) {
             initialHistoryPending = false; // 回填没回来就离开:下次打开再试
         }
@@ -1258,6 +1259,22 @@ public class ChatScreen extends Screen {
         }
         UI.wrap(cap, UI.F_MED, maxW, out);
         return out;
+    }
+
+    private void releaseMediaThumbs() {
+        for (int i = 0; i < msgs.size(); i++) {
+            Message m = (Message) msgs.elementAt(i);
+            if (m == null || m.mediaParts == null) {
+                continue;
+            }
+            for (int j = 0; j < m.mediaParts.size(); j++) {
+                Message.MediaPart part = (Message.MediaPart) m.mediaParts.elementAt(j);
+                if (part.state == 2) {
+                    part.image = null;
+                    part.state = 0;
+                }
+            }
+        }
     }
 
     private void loadMediaPart(final Message m, final int index) {

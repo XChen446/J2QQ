@@ -322,17 +322,25 @@ public final class HttpApi {
     }
 
     /** get_msg:标准只读动作;rawSegments 缺失时按 message_id 取完整消息。 */
-    public String getMsg(String messageId, Api.Result cb) {
+    public static Hashtable getMsgParams(String messageId) {
         Hashtable p = Api.params();
         putMessageId(p, messageId);
-        return call("get_msg", p, cb);
+        return p;
+    }
+
+    public String getMsg(String messageId, Api.Result cb) {
+        return call("get_msg", getMsgParams(messageId), cb);
     }
 
     /** get_forward_msg:读取合并转发节点里的消息内容(P2)。 */
-    public String getForwardMsg(String forwardId, Api.Result cb) {
+    public static Hashtable getForwardMsgParams(String forwardId) {
         Hashtable p = Api.params();
         p.put("id", forwardId == null ? "" : forwardId);
-        return call("get_forward_msg", p, cb);
+        return p;
+    }
+
+    public String getForwardMsg(String forwardId, Api.Result cb) {
+        return call("get_forward_msg", getForwardMsgParams(forwardId), cb);
     }
 
     private static void putMessageId(Hashtable p, String messageId) {

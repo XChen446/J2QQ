@@ -180,7 +180,7 @@ id / seq / time / me / text / media / mediaUrl / sender / senderId / gif
 5. I6/I7：目标选择页带好友/群号，按下/松手命中同一行才选定；逐条转发按原段优先、`get_msg` 兜底。
 6. JSR-75 `Connector.file` 权限已在 jad 的第 5 条补齐；保存写盘在下载工作线程，UI 只收结果。
 7. I2/I3/I9/I10：多选、选择底栏、按媒体槽保存与文件级进度/失败汇总均已接；收藏/精华作为扩展动作尽力而为。
-8. 已知内存边界：`get_forward_msg` 响应体受 `HttpApi` 1MB 硬上限约束，解析后仍先物化再按 50 条显示（标题标“前 N/共 M 条”）；合并转发发送上限 50 条；多图消息最多保留 4 个缩放图槽，且只加载视口附近的槽。尚未做整棵消息树字节数和跨会话全局缩略图预算。
+8. 已知内存边界：`get_forward_msg` 响应体受 `HttpApi` 1MB 硬上限约束，解析后仍先物化再按 50 条显示（标题标“前 N/共 M 条”）；合并转发发送上限 50 条；多图消息最多保留 4 个缩放图槽，只加载视口附近的槽，离开聊天页时释放已加载缩略图。尚未做整棵消息树字节数预算。
 9. 协议端证据：A2 的扩展 action 只证明当前测试协议端接受；不保证所有 OneBot 11 实现。
 
 ## 8. 已定 / 待定
@@ -240,4 +240,4 @@ id / seq / time / me / text / media / mediaUrl / sender / senderId / gif
 
 - [x] **V1** 核对 JSR-75 `Connector.file` 权限（jad 已补第 5 条权限）。
 - [x] **V2** 真机/协议端兼容性实测：私聊 `send_private_msg` 与授权群 `send_group_msg` 的 node 数组均实测，`get_msg`/`get_forward_msg` 可取回；`ApiSelfTest` 只证明客户端请求形状，不证明所有协议端。
-- [x] **V3** 新纯逻辑单测（原段保留、模型合并、node 组装）、AGENTS/HANDOVER 更新；`HttpApiSelfTest` 仍以 exchange 直测，两个包装方法未单独直测（已知测试缺口）。
+- [x] **V3** 新纯逻辑单测（原段保留、模型合并、node 组装）、AGENTS/HANDOVER 更新；`HttpApiSelfTest` 的参数由正式 `getMsgParams`/`getForwardMsgParams` 生成，请求仍走 exchange 直测；包装方法本身未直调 server（已知测试缺口）。

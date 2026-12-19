@@ -597,7 +597,7 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - High：`Api.stop()` 明确失败在途回调；转发/批量收藏绑定 `connectionEpoch`，断线/换号中止并结算；`get_msg` 长消息直接取 `message` 数组，绕过 32 段展示上限。
 - Medium：转发记录页卡片按实际矩形命中、迟到响应先校验当前页；引用支持负编号、回显后重算高度、重发保留 reply/at；多选集随裁剪/撤回清理；转发不标记目标已读；多图按槽打开/保存，写盘移出 UI 线程；同条记录内联子树与资源卡片并列显示；混合正文与多图共存；合并转发最多 50 条。
 - 测试：OneBot 142、Api 42、总数 352；`check.bat`/`build.bat` 通过，jar 约 352KB。
-- 已知边界：`get_forward_msg` 有 1MB HTTP 响应体硬上限，解析后仍先物化再限 50 条；`rawSegments` 只限顶层 32 段，未限制整棵消息树字节数；多图每条约 4 个缩放图槽且按视口加载；`HttpApiSelfTest` 仍以 exchange 直测，两个包装方法未单独直测。
+- 已知边界：`get_forward_msg` 有 1MB HTTP 响应体硬上限，解析后仍先物化再限 50 条；`rawSegments` 只限顶层 32 段，未限制整棵消息树字节数；多图每条约 4 个缩放图槽且按视口加载、离开聊天页释放；`HttpApiSelfTest` 的参数由正式 `getMsgParams`/`getForwardMsgParams` 生成，传输仍走 exchange 直测。
 
 ## 9. 合规
 

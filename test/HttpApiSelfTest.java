@@ -365,8 +365,7 @@ public class HttpApiSelfTest {
         server.start();
         Socket sock = new Socket("127.0.0.1", ss.getLocalPort());
         final boolean[] ok = new boolean[2];
-        Hashtable p = Api.params();
-        p.put("message_id", new Long(42));
+        Hashtable p = HttpApi.getMsgParams("42");
         HttpApi.exchange(sock.getInputStream(), sock.getOutputStream(),
                 "localhost", ss.getLocalPort(), "", "get_msg", Json.stringify(p), "",
                 new Api.Sink() {
@@ -378,8 +377,7 @@ public class HttpApiSelfTest {
                         ok[0] = good;
                     }
                 });
-        Hashtable p2 = Api.params();
-        p2.put("id", "abc");
+        Hashtable p2 = HttpApi.getForwardMsgParams("abc");
         HttpApi.exchange(sock.getInputStream(), sock.getOutputStream(),
                 "localhost", ss.getLocalPort(), "", "get_forward_msg", Json.stringify(p2), "",
                 new Api.Sink() {

@@ -26,6 +26,7 @@ public class ForwardViewScreen extends Screen {
     private int scrollPx;
     private int pressY = -1;
     private int pressScroll;
+    private int pressCardRow = -1;
     private boolean dragging;
     private boolean loadingCard;
 
@@ -205,6 +206,9 @@ public class ForwardViewScreen extends Screen {
                     ui.getMidlet().getDisplay().callSerially(new Runnable() {
                         public void run() {
                             loadingCard = false;
+                            if (ui == null || ui.getCurrent() != ForwardViewScreen.this) {
+                                return;
+                            }
                             if (!ok) {
                                 ui.alert("读取聊天记录失败: "
                                         + (message == null ? "" : message));
@@ -227,6 +231,31 @@ public class ForwardViewScreen extends Screen {
         });
     }
 
+    private int nestedCardTop(int index) {
+        int y = areaY - scrollPx;
+        for (int i = 0; i < index; i++) {
+            y += rowH[i];
+        }
+        Vector wl = (Vector) wrapped.elementAt(index);
+        int contentY = y + UI.F_SMALL.getHeight() + 2;
+        if (wl.size() > 0) {
+            contentY += Math.max(24, wl.size() * (UI.F_MED.getHeight() + 2) + 8) + 4;
+        }
+        return contentY;
+    }
+
+    private boolean hitNestedCard(int index, int px, int py) {
+        if (index < 0 || index >= entries.size()
+                || !hasNested((ForwardEntry) entries.elementAt(index))) {
+            return false;
+        }
+        if (px < 42 || px > w - 10) {
+            return false;
+        }
+        int top = nestedCardTop(index);
+        return py >= top && py < top + 44;
+    }
+
     public void pointerPressed(int px, int py) {
         if (py < UI.TITLE_H && px < 30) {
             ui.back();
@@ -235,7 +264,18 @@ public class ForwardViewScreen extends Screen {
         if (py >= areaY) {
             pressY = py;
             pressScroll = scrollPx;
+            pressCardRow = -1;
             dragging = false;
+            int y = areaY - scrollPx;
+            for (int i = 0; i < entries.size(); i++) {
+                if (py >= y && py < y + rowH[i]) {
+                    if (hitNestedCard(i, px, py)) {
+                        pressCardRow = i;
+                    }
+                    break;
+                }
+                y += rowH[i];
+            }
         }
     }
 
@@ -256,24 +296,18 @@ public class ForwardViewScreen extends Screen {
 
     public void pointerReleased(int px, int py) {
         boolean drag = dragging;
+        int cardRow = pressCardRow;
         pressY = -1;
+        pressCardRow = -1;
         dragging = false;
-        if (drag || py < areaY) {
+        if (drag || cardRow < 0 || !hitNestedCard(cardRow, px, py)) {
             return;
         }
-        int logical = py - areaY + scrollPx;
-        int y = 0;
-        for (int i = 0; i < entries.size(); i++) {
-            if (logical >= y && logical < y + rowH[i]) {
-                ForwardEntry e = (ForwardEntry) entries.elementAt(i);
-                if (e.nested != null && e.nested.size() > 0) {
-                    ui.push(new ForwardViewScreen(e.nested, e.nestedTitle));
-                } else if (e.nestedCardTitle.length() > 0) {
-                    openForwardCard(e);
-                }
-                return;
-            }
-            y += rowH[i];
+        ForwardEntry e = (ForwardEntry) entries.elementAt(cardRow);
+        if (e.nested != null && e.nested.size() > 0) {
+            ui.push(new ForwardViewScreen(e.nested, e.nestedTitle));
+        } else if (e.nestedCardTitle.length() > 0) {
+            openForwardCard(e);
         }
     }
 }

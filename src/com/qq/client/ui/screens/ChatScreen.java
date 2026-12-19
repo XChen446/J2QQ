@@ -89,6 +89,7 @@ public class ChatScreen extends Screen {
     /** 多选模式:输入栏换成底部操作栏;选中集保存 Message 引用 */
     private boolean selectionMode;
     private final Vector selectedMsgs = new Vector();
+    private boolean openingForward;
 
     private static final String[] SELECTION_ACTIONS = { "逐条转发", "合并转发", "保存到手机", "收藏", "退出" };
     private static final int FORWARD_SEQ = 1;
@@ -2902,15 +2903,24 @@ public class ChatScreen extends Screen {
     }
 
     private void openForward(Message m) {
-        String id = Segment.forwardId(m.rawSegments);
+        if (openingForward) {
+            return;
+        }
+        final String id = Segment.forwardId(m.rawSegments);
         if (id == null || id.length() == 0) {
             ui.alert("没有合并转发 id");
             return;
         }
+        openingForward = true;
         session.requestForwardMsg(id, new Api.Result() {
             public void onResult(Object data, final boolean ok, final String message) {
                 postToUi(new Runnable() {
                     public void run() {
+                        boolean current = ui != null && ui.getCurrent() == ChatScreen.this;
+                        openingForward = false;
+                        if (!current) {
+                            return;
+                        }
                         if (!ok) {
                             ui.alert("读取聊天记录失败: " + (message == null ? "" : message));
                             return;

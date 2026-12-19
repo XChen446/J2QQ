@@ -39,6 +39,9 @@ if not exist "bin\classes\META-INF" mkdir "bin\classes\META-INF"
 copy /y LICENSE "bin\classes\META-INF\LICENSE" >nul
 copy /y LICENSE-LGPL-3.0 "bin\classes\META-INF\LICENSE-LGPL-3.0" >nul
 copy /y THIRD_PARTY_NOTICES.md "bin\classes\META-INF\THIRD_PARTY_NOTICES.md" >nul
+copy /y README.md "bin\classes\META-INF\README.md" >nul
+copy /y "src\com\qq\client\tls\LICENSE" "bin\classes\META-INF\LICENSE-TLS" >nul
+copy /y "src\com\qq\client\net\LICENSE" "bin\classes\META-INF\LICENSE-NET" >nul
 
 echo [4/7] build the class fixer and checker
 if exist tools\build rmdir /s /q tools\build

@@ -596,7 +596,7 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - High：`ListView` 现在把松手坐标传进 `release`，按下和松手共用行命中（排除边框/列表外），跨行、横移、空白都不触发；转发选择页显示好友/群号。
 - High：`Api.call` 的运行检查与入队同锁，`Pending.settled` 保证只有第一个结算者能回调，stop/发送异常/超时/响应竞态不重复结算；转发选择页打开时记录 epoch，确认和发送前复查 epoch、消息仍在窗口且 `ST_NORMAL`，合并转发遇到失效项中止；`get_msg` 长消息直接取 `message` 数组。
 - Medium：转发记录页卡片按实际矩形命中、迟到响应先校验当前页；引用支持负编号、回显后重算高度、重发保留 reply/at；多选集随裁剪/撤回清理；转发不标记目标已读；多图按槽打开/保存，命中缓存也走后台写盘，离页使在途缩略图失效并释放；同条记录内联子树与资源卡片并列显示；混合正文与多图共存；合并转发在选择页前和确认时都做 50 条预检；选择底栏绘制/命中共用 ceil 边界；未知长度响应 drain 失败不再 done(true)；rawSegments 被字符预算裁掉时 reply/forward/多图说明仍保留。
-- 测试：OneBot 143、Api 44、总数 355；`check.bat`/`build.bat` 通过，jar 约 384KB。
+- 测试：OneBot 143、Api 44、总数 355；`check.bat`/`build.bat` 通过，jar 约 386KB。
 - BigInteger：TLS 使用 `com.qq.client.tls.BigInteger`，vendored 自 Bouncy Castle Java ME 版本（MIT 风格，见 `THIRD_PARTY_NOTICES.md`）；不依赖 `java.math`。`ws` 不受影响，真机 `wss` 仍需握手验证。
 - 已知边界：`get_forward_msg` 有 1MB HTTP 响应体硬上限，解析后仍先物化再限 50 条；`rawSegments` 限顶层 32 段且整树约 32K 字符；多图每条约 4 个缩放图槽且按视口加载、离开聊天页释放；`HttpApiSelfTest` 的参数由正式 `getMsgParams`/`getForwardMsgParams` 生成，传输仍走 exchange 直测。
 

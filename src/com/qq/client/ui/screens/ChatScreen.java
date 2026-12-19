@@ -105,8 +105,12 @@ public class ChatScreen extends Screen {
         final Vector errors = new Vector();
     }
     private ForwardState forwarding;
+    private static final class SaveTask {
+        String url;
+        String label;
+    }
     private static final class SaveState {
-        Vector items;
+        Vector tasks;
         int index;
         int ok;
         final Vector errors = new Vector();
@@ -1209,6 +1213,32 @@ public class ChatScreen extends Screen {
         return w;
     }
 
+    /** 命中多图气泡中的第几个槽;只按当前列表布局的纵坐标判断。 */
+    private int mediaPartIndexAt(Message target, int py) {
+        int idx = msgs.indexOf(target);
+        if (idx < 0) {
+            return -1;
+        }
+        int y = msgAreaY + msgAreaH - 4 - totalH + scrollPx;
+        for (int i = 0; i < idx; i++) {
+            y += msgHeight((Message) msgs.elementAt(i),
+                    (Vector) msgLines.elementAt(i)) + 8;
+        }
+        int top = y + senderLineH(target) + (hasReply(target) ? replyExtraH() : 0) + 4;
+        if (target.mediaParts == null) {
+            return -1;
+        }
+        for (int i = 0; i < target.mediaParts.size(); i++) {
+            Message.MediaPart part = (Message.MediaPart) target.mediaParts.elementAt(i);
+            int ph = mediaPartH(part);
+            if (py >= top && py < top + ph) {
+                return i;
+            }
+            top += ph + 4;
+        }
+        return -1;
+    }
+
     private void loadMediaPart(final Message m, final int index) {
         final Message.MediaPart part = (Message.MediaPart) m.mediaParts.elementAt(index);
         if (part.state != 0 || part.url == null || part.url.length() == 0) {
@@ -1422,7 +1452,7 @@ public class ChatScreen extends Screen {
             return "转发 " + (forwarding.index + 1) + "/" + forwarding.items.size();
         }
         if (saving != null) {
-            return "保存 " + (saving.index + 1) + "/" + saving.items.size();
+            return "保存 " + (saving.index + 1) + "/" + saving.tasks.size();
         }
         if (collecting != null) {
             return "收藏 " + (collecting.index + 1) + "/" + collecting.items.size();
@@ -1955,16 +1985,17 @@ public class ChatScreen extends Screen {
      * 原图没下过就先显示缩略图,再去取原图,取到后原地替换。
      */
     private void openViewer(final Message m) {
-        Image src = (Image) m.img;
+        openViewer(m.mediaUrl, (Image) m.img);
+    }
+
+    private void openViewer(final String url, final Image thumb) {
+        Image src = thumb;
         if (src == null) {
             return;
         }
         stopNativeGif();
         viewerHint = null;
-        byte[] raw = ImageLoader.cachedRaw(m.mediaUrl);
-        if (raw != null && ImageLoader.isGifData(raw)) {
-            m.gif = true;
-        }
+        byte[] raw = ImageLoader.cachedRaw(url);
         Image full = null;
         if (raw != null) {
             try {
@@ -1975,7 +2006,6 @@ public class ChatScreen extends Screen {
         viewerSeq++;
         viewerImg = fitScreen(full != null ? full : src);
         repaint();
-        String url = m.mediaUrl;
         if (raw != null) {
             if (ImageLoader.isGifData(raw)) {
                 tryNativeGif(raw);
@@ -1987,7 +2017,7 @@ public class ChatScreen extends Screen {
             return;
         }
         final int token = viewerSeq;
-        ImageLoader.loadRaw(m.mediaUrl, new ImageLoader.RawListener() {
+        ImageLoader.loadRaw(url, new ImageLoader.RawListener() {
             public void bytesLoaded(String u, final byte[] data) {
                 if (data == null || data.length == 0) {
                     return;
@@ -2008,7 +2038,6 @@ public class ChatScreen extends Screen {
                                 repaint();
                             }
                             if (ImageLoader.isGifData(data)) {
-                                m.gif = true;
                                 tryNativeGif(data);
                             }
                         }
@@ -2703,7 +2732,25 @@ public class ChatScreen extends Screen {
             return;
         }
         SaveState st = new SaveState();
-        st.items = items;
+        st.tasks = new Vector();
+        for (int i = 0; i < items.size(); i++) {
+            Message m = (Message) items.elementAt(i);
+            if (hasMediaParts(m)) {
+                for (int j = 0; j < m.mediaParts.size(); j++) {
+                    Message.MediaPart part = (Message.MediaPart) m.mediaParts.elementAt(j);
+                    SaveTask task = new SaveTask();
+                    task.url = part.url;
+                    task.label = "第 " + (i + 1) + " 条(" + UI.cut(m.text, 6)
+                            + ") 图 " + (j + 1) + "/" + m.mediaParts.size();
+                    st.tasks.addElement(task);
+                }
+            } else {
+                SaveTask task = new SaveTask();
+                task.url = m.mediaUrl;
+                task.label = "第 " + (i + 1) + " 条(" + UI.cut(m.text, 8) + ")";
+                st.tasks.addElement(task);
+            }
+        }
         saving = st;
         exitSelection();
         nextSave(st);
@@ -2713,12 +2760,12 @@ public class ChatScreen extends Screen {
         if (saving != st) {
             return;
         }
-        if (st.index >= st.items.size()) {
+        if (st.index >= st.tasks.size()) {
             finishSave(st);
             return;
         }
-        Message m = (Message) st.items.elementAt(st.index);
-        String url = m.mediaUrl;
+        SaveTask task = (SaveTask) st.tasks.elementAt(st.index);
+        String url = task.url;
         if (url == null || url.length() == 0
                 || url.startsWith("demo") || url.startsWith("local")) {
             saveFail(st, "没有可下载的媒体");
@@ -2727,16 +2774,20 @@ public class ChatScreen extends Screen {
         final String u = url;
         ImageLoader.loadRaw(u, new ImageLoader.RawListener() {
             public void bytesLoaded(String loadedUrl, final byte[] data) {
+                if (data == null || data.length == 0) {
+                    postToUi(new Runnable() {
+                        public void run() {
+                            saveFail(st, "下载失败");
+                        }
+                    });
+                    return;
+                }
+                final String saved = FileUtil.saveImage(data, saveExtForUrl(u));
                 postToUi(new Runnable() {
                     public void run() {
                         if (saving != st) {
                             return;
                         }
-                        if (data == null || data.length == 0) {
-                            saveFail(st, "下载失败");
-                            return;
-                        }
-                        String saved = FileUtil.saveImage(data, saveExtForUrl(u));
                         if (saved == null) {
                             saveFail(st, "保存失败:没有存储权限或磁盘已满");
                             return;
@@ -2771,9 +2822,8 @@ public class ChatScreen extends Screen {
         if (saving != st) {
             return;
         }
-        Message m = (Message) st.items.elementAt(st.index);
-        st.errors.addElement("第 " + (st.index + 1) + " 条(" + UI.cut(m.text, 8) + "): "
-                + (why == null ? "失败" : why));
+        SaveTask task = (SaveTask) st.tasks.elementAt(st.index);
+        st.errors.addElement(task.label + ": " + (why == null ? "失败" : why));
         st.index++;
         nextSave(st);
     }
@@ -2783,7 +2833,8 @@ public class ChatScreen extends Screen {
             return;
         }
         StringBuffer b = new StringBuffer();
-        b.append("保存完成: 成功 ").append(st.ok).append('/').append(st.items.size());
+        b.append("保存完成: 成功 ").append(st.ok).append('/').append(st.tasks.size())
+                .append(" 个文件");
         if (st.errors.size() > 0) {
             b.append("\n失败 ").append(st.errors.size()).append(" 条:");
             int n = Math.min(3, st.errors.size());
@@ -3158,6 +3209,33 @@ public class ChatScreen extends Screen {
                     return;
                 }
                 if (tapAny != null && tapAny.state == Message.ST_NORMAL) {
+                    if (hasMediaParts(tapAny)) {
+                        int pi = mediaPartIndexAt(tapAny, py);
+                        if (pi < 0) {
+                            tapAny = null;
+                            tapCandidate = null;
+                            return;
+                        }
+                        Message.MediaPart part = (Message.MediaPart) tapAny.mediaParts.elementAt(pi);
+                        if (part.state == 1) {
+                            tapAny = null;
+                            tapCandidate = null;
+                            return;
+                        }
+                        if (part.state != 2 || part.image == null) {
+                            part.state = 0;
+                            loadMediaPart(tapAny, pi);
+                            tapAny = null;
+                            tapCandidate = null;
+                            return;
+                        }
+                        String partUrl = part.url;
+                        Image partImg = (Image) part.image;
+                        tapAny = null;
+                        tapCandidate = null;
+                        openViewer(partUrl, partImg);
+                        return;
+                    }
                     if (tapAny.media == Message.MEDIA_IMAGE && tapAny.imgState != 2) {
                         loadImage(tapAny);
                         tapAny = null;
@@ -3257,9 +3335,13 @@ public class ChatScreen extends Screen {
         ui.alert("正在下载,请稍候...");
         final String url = m.mediaUrl;
         ImageLoader.loadRaw(url, new ImageLoader.RawListener() {
-            public void bytesLoaded(String u, byte[] data) {
+            public void bytesLoaded(String u, final byte[] data) {
                 if (data == null) {
-                    ui.alert("下载失败,无法保存");
+                    postToUi(new Runnable() {
+                        public void run() {
+                            ui.alert("下载失败,无法保存");
+                        }
+                    });
                     return;
                 }
                 String lower = url.toLowerCase();
@@ -3273,12 +3355,16 @@ public class ChatScreen extends Screen {
                 } else if (lower.indexOf(".3gp") >= 0) {
                     ext = "3gp";
                 }
-                String saved = FileUtil.saveImage(data, ext);
-                if (saved == null) {
-                    ui.alert("保存失败:没有存储权限或磁盘已满");
-                } else {
-                    ui.alert("已保存:\n" + saved);
-                }
+                final String saved = FileUtil.saveImage(data, ext);
+                postToUi(new Runnable() {
+                    public void run() {
+                        if (saved == null) {
+                            ui.alert("保存失败:没有存储权限或磁盘已满");
+                        } else {
+                            ui.alert("已保存:\n" + saved);
+                        }
+                    }
+                });
             }
         });
     }

@@ -28,7 +28,7 @@
   3. `src/` 下不存在对 `Protocol` / `NetThread` / `Session.login` 的引用。
 - 当前仓库只有 `src/` 是活代码；旧的客户端/桥/私服/部署脚本留在 `legacy/`，**已 gitignore，不在构建和运行路径中，也绝不作为参考实现**。
 - 已实现功能：私聊/群聊文本、图片、收藏表情、JSR-135 语音发送；历史回填和向上分页；撤回；群通知/戳一戳；会话列表 RMS 缓存和冷启动近似未读；好友分组、群列表；群头像和群聊发言人；全屏看图；自带 TLS 1.0–1.3（含会话恢复和 0-RTT）；断线重连；后台保活设置；离线演示模式。
-- 唯一门禁是 `check.bat`（当前 352 项断言）；产物只通过 `build.bat` 生成：
+- 唯一门禁是 `check.bat`（当前 353 项断言）；产物只通过 `build.bat` 生成：
   - `bin/J2QQ.jar`：最终 jar；
   - `bin/J2QQ.jad`：含五条权限。
 - 仍然受限或未做的事项见 §12；不要因为“顺手”去补兜底逻辑。
@@ -221,7 +221,7 @@ j2qq/
 |---|---|---|---|
 | `Friend` | `long id`、`int kind`（0 私聊/1 群）、`name`、`remark`、`unread`、`status`、`category` | 会话主体，同时表示好友和群；`key()` 返回 `u<id>` / `g<id>`，**会话唯一标识是 key，不是昵称**；`idOf/kindOf/placeholderName` | `toLine/fromLine`：id、kind、name、remark、category；保留转义（反斜杠 / 制表符 / 换行） |
 | `Group` | `long groupId`、`String groupName`、`int memberCount` | 仅表示群列表项；生命周期与会话不同（登录时全量拉取 vs 消息触发创建）；`toFriend()` 转成群会话 | `toLine` = groupId、memberCount、Friend.toLine |
-| `Message` | `text`、`me`、`time`（秒）、`localId`（本地乐观气泡标识）、`id`（协议 message_id，可 null）、`seq`（long）、`state`、`media`、`mediaUrl`、`imgState`、`imgW`、`imgH`、`img`、`gif`、`failWhy`、`sender`、`senderId`、`rawSegments`（≤32 段）、`rawSegmentsTruncated`、sender 快照（`senderNickname/senderCard/senderRole/senderLevel/senderTitle`）、事件元数据（`subType/messageType/rawMessage/font/messageFormat`、匿名三字段） | 一条聊天气泡；`state` 为 `ST_NORMAL/RECALLED/SYSTEM/SENDING/FAILED`；`media` 为 `MEDIA_TEXT/IMAGE/FILE/VOICE`；`countable()` 排除系统行/撤回行和空文本；`localId` 与 `id` 分离，回显/回执只更新协议字段 | 不持久化；只活在 ChatScreen 的消息列表里 |
+| `Message` | `text`、`me`、`time`（秒）、`localId`（本地乐观气泡标识）、`id`（协议 message_id，可 null）、`seq`（long）、`state`、`media`、`mediaUrl`、`imgState`、`imgW`、`imgH`、`img`、`gif`、`failWhy`、`sender`、`senderId`、`rawSegments`（≤32 段/约32K字符）、`rawSegmentsTruncated`、sender 快照（`senderNickname/senderCard/senderRole/senderLevel/senderTitle`）、事件元数据（`subType/messageType/rawMessage/font/messageFormat`、匿名三字段） | 一条聊天气泡；`state` 为 `ST_NORMAL/RECALLED/SYSTEM/SENDING/FAILED`；`media` 为 `MEDIA_TEXT/IMAGE/FILE/VOICE`；`countable()` 排除系统行/撤回行和空文本；`localId` 与 `id` 分离，回显/回执只更新协议字段 | 不持久化；只活在 ChatScreen 的消息列表里 |
 | `Conversation` | `key`、`preview`、`time`、`unread`、`lastSeen`、`hasNew` | 会话列表轻量缓存；`unread` 只有本次运行内准确；`hasNew` 是跨重启保留的近似未读标志 | `toLine/fromLine`：key、time、unread、lastSeen、preview、hasNew（第 6 列可选，旧 5 列行仍可读）；preview 压成单行 |
 | `Presence` | 常量 `OFFLINE/ONLINE/BUSY/AWAY/UNKNOWN` | 好友列表没有在线状态，好友一律 `UNKNOWN`；自身状态由 `get_status` 的 online/good 推导 | 不持久化（`Friend.status` 也只是内存字段） |
 
@@ -229,7 +229,7 @@ j2qq/
 
 - 模型中的“空”与“缺失”：字段多为 `String` 或 `long`，没有统一的 Optional；`Message.id == null` 表示没有 message_id，`seq == 0` 表示协议端未给；`Message.time <= 0` 时 `EventParser` 用客户端当前时间补上。
 - `Message.sender` 只在**群聊且非自己**的消息里由 `EventParser` 填充；`senderId` 对所有消息尽力保留（群聊匿名消息清零），自己发的群消息预览会回退到 `Session.user`。sender 快照字段（`senderNickname` 等）对所有消息尽力保留，私聊也有。
-- `Message.rawSegments` 直接引用解析出的 message 段数组（不存整个事件）；单条超过 32 段不保留并置 `rawSegmentsTruncated=true`，留待 `get_msg` 兜底。
+- `Message.rawSegments` 直接引用解析出的 message 段数组（不存整个事件）；单条超过 32 段或原始段树超过约 32K 字符不保留并置 `rawSegmentsTruncated=true`，留待 `get_msg` 兜底。
 - 群聊会话预览格式为 `发送者: 内容`（QQ 习惯）；私聊预览就是文本；撤回/系统行不参与预览。
 - `Message.countable()` 排除 `ST_SYSTEM` / `ST_RECALLED` 和空文本。
 - `ChatScreen.getLastPreview()` 负责生成最近一条可计数消息的预览；实时消息、历史回填、RMS 缓存最终都走同一个方法。
@@ -363,12 +363,12 @@ j2qq/
 ### 9.1 命令
 
 ```bat
-check.bat    :: 语法检查 + 352 项离线断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP
+check.bat    :: 语法检查 + 353 项离线断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP
 build.bat    :: stubs -> 编译 -> jar -> ClassFixer -> 校验 -> jad
 ```
 
-- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 8 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言 352：
-  - Json 45、WsFrame 39、OneBot 142、Api 42、HttpApi 34、Conversation 10、Voice 8、GifSupport 4、TLS 28。
+- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 8 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言 353：
+  - Json 45、WsFrame 39、OneBot 143、Api 42、HttpApi 34、Conversation 10、Voice 8、GifSupport 4、TLS 28。
 - `build.bat` 七步：stubs → compile client → resources → ClassFixer/ClassCheck → jar + class fix → verify（无 `javax/microedition` + ClassCheck） → jad。
 - 成功标准：`check.bat` 退出 0；`build.bat` 退出 0；生成 `bin/J2QQ.jar` 和 `bin/J2QQ.jad`。
 - 手动复核：
@@ -470,7 +470,7 @@ type bin\J2QQ.jad                       :: 应含 MIDlet-Permissions(socket/http
 - `get_recent_contact` 在部分协议端是占位实现；冷启动未读只能近似。
 - 无证书链校验；无客户端证书/ALPN/HTTP2；TLS 1.2/1.3 会话恢复与 0-RTT 只按现有自测范围验证。
 - 消息正文不持久化；没有本地消息搜索；未读只在本次运行准确。
-- 转发记录/长消息的内存边界：`get_forward_msg` 有 1MB HTTP 响应体硬上限，解析后仍先物化再按 50 条显示；`rawSegments` 只限顶层 32 段，未限制整棵消息树字节数；多图消息每条约保留 4 个缩放图槽，只加载视口附近的槽，离开聊天页释放缩略图。
+- 转发记录/长消息的内存边界：`get_forward_msg` 有 1MB HTTP 响应体硬上限，解析后仍先物化再按 50 条显示；`rawSegments` 限顶层 32 段且整树约 32K 字符；多图消息每条约保留 4 个缩放图槽，只加载视口附近的槽，离开聊天页释放缩略图。
 - `legacy/` 里是旧部署材料（含历史凭据），不能作为发布内容。
 
 ## 13. 文档索引

@@ -173,14 +173,14 @@ id / seq / time / me / text / media / mediaUrl / sender / senderId / gif
 
 ## 7. 当前实现与已知边界
 
-1. M1–M5：`rawSegments`、sender 快照、事件级元数据、回显合并均已接；单条只保留最多 32 个顶层段，每会话 500 条消息、最多 24 个 ChatScreen。**没有整棵消息树/HTTP 响应字节预算**。
+1. M1–M5：`rawSegments`、sender 快照、事件级元数据、回显合并均已接；单条最多 32 个顶层段且整树约 32K 字符，每会话 500 条消息、最多 24 个 ChatScreen；HTTP 响应体另有 1MB 硬上限。
 2. A1/A2：`get_msg`/`get_forward_msg` 包装已接入转发展开；长消息转发直接从响应取 `message` 数组，绕过 32 段展示上限；`node/forward` 内联、`com.tencent.multimsg` JSON、`viewMultiMsg` XML 都有路径，XML 无 `m_resid` 时只展示并提示不可展开。
 3. I5：撤回失败走 `EVT_SYS` 到 UI `alert`，客户端不做本地时间/权限判断。
 4. I1：长按菜单只对可操作状态（非系统/已撤回）开放，撤回仍只依赖服务端回执。
 5. I6/I7：目标选择页带好友/群号，按下/松手命中同一行才选定；逐条转发按原段优先、`get_msg` 兜底。
 6. JSR-75 `Connector.file` 权限已在 jad 的第 5 条补齐；保存写盘在下载工作线程，UI 只收结果。
 7. I2/I3/I9/I10：多选、选择底栏、按媒体槽保存与文件级进度/失败汇总均已接；收藏/精华作为扩展动作尽力而为。
-8. 已知内存边界：`get_forward_msg` 响应体受 `HttpApi` 1MB 硬上限约束，解析后仍先物化再按 50 条显示（标题标“前 N/共 M 条”）；合并转发发送上限 50 条；多图消息最多保留 4 个缩放图槽，只加载视口附近的槽，离开聊天页时释放已加载缩略图。尚未做整棵消息树字节数预算。
+8. 已知内存边界：`get_forward_msg` 响应体受 `HttpApi` 1MB 硬上限约束，解析后仍先物化再按 50 条显示（标题标“前 N/共 M 条”）；合并转发发送上限 50 条；多图消息最多保留 4 个缩放图槽，只加载视口附近的槽，离开聊天页时释放已加载缩略图。`rawSegments` 保留整树字符上限约 32K；解析阶段仍可能暂时持有不超过 1MB 的 HTTP 数据。
 9. 协议端证据：A2 的扩展 action 只证明当前测试协议端接受；不保证所有 OneBot 11 实现。
 
 ## 8. 已定 / 待定
@@ -203,7 +203,7 @@ id / seq / time / me / text / media / mediaUrl / sender / senderId / gif
 - [x] **M2** sender 快照：`nickname`、`card`、`role`、`level`、`title`（私聊发送者信息也要能补）。
 - [x] **M3** 事件级元数据：按需保留 `sub_type`、`anonymous`、`message_type`、`raw_message`、`font`、`message_format`。
 - [x] **M4** 去重/合并路径保留原始段：`addMessage`、`mergeEcho`、`markSent`。
-- [x] **M5** `rawSegments` 上限：只存消息段数组和必要 sender 字段，不存整个事件；单条最多 32 个顶层段、每会话 500 条、最多 24 个 ChatScreen。尚未做整棵消息树/响应字节预算。
+- [x] **M5** `rawSegments` 上限：只存消息段数组和必要 sender 字段，不存整个事件；单条最多 32 个顶层段且整树约 32K 字符、每会话 500 条、最多 24 个 ChatScreen。HTTP 响应体另有 1MB 硬上限。
 
 ### 9.2 标准 API / 协议（P1~P2）
 

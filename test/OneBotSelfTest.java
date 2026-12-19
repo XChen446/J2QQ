@@ -480,6 +480,16 @@ public class OneBotSelfTest {
                 + "\"message\":" + sb.toString() + "}";
         Message bm = EventParser.parse(parse(big), 10001L).message;
         check("超过上限不保留 rawSegments", bm.rawSegments == null && bm.rawSegmentsTruncated);
+        StringBuffer longText = new StringBuffer();
+        for (int i = 0; i < 33000; i++) {
+            longText.append('x');
+        }
+        String charEv = "{\"post_type\":\"message\",\"message_type\":\"private\","
+                + "\"self_id\":10001,\"message_id\":1301,\"user_id\":20002,"
+                + "\"message\":[{\"type\":\"text\",\"data\":{\"text\":\""
+                + longText.toString() + "\"}}]}";
+        Message cm = EventParser.parse(parse(charEv), 10001L).message;
+        check("rawSegments 字符预算", cm.rawSegments == null && cm.rawSegmentsTruncated);
         Vector longSegs = new Vector();
         for (int i = 0; i < 33; i++) {
             longSegs.addElement("s" + i);

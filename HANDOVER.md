@@ -45,7 +45,7 @@ J2ME 手机 ←OneBot 11 over WebSocket→ 协议端
 ### 2.2 构建
 
 ```bat
-check.bat    :: 语法检查 + 352 项离线断言
+check.bat    :: 语法检查 + 353 项离线断言
 build.bat    :: stubs -> 编译 -> jar -> 类文件后处理 -> 校验 -> jad
 ```
 
@@ -347,7 +347,7 @@ src/com/qq/client/onebot/HttpApi.java    HTTP/1.1 客户端(keep-alive、chunked
 - 端点从上游地址推导（同 host:port，路径前缀沿用）；HTTP 与 WS 各一条连接，HTTP 用 keep-alive
 - HTTP 只读请求对 403/408/425/429/5xx 按 3s/5s/10s 退避重试（403 常见于 Cloudflare 边缘 1034）；网络错误立即重开一次；WS 发送不自动重试
 - 首次连接完整加载；重连只用 `get_login_info` 探活，self_id 没变就跳过列表/分组/版本，只恢复在线态
-- 验证：`check.bat` 的 `HttpApiSelfTest` 29 项 —— 请求格式、定长/chunked、大数组流式、
+- 验证：`check.bat` 的 `HttpApiSelfTest` 34 项 —— 请求格式、定长/chunked、大数组流式、
   retcode/HTTP 错误、keep-alive、路径前缀、退避策略；KEmulator + Cloudflare 命名隧道实测：
   启动后同时存在 HTTP/WS 两条 ESTABLISHED，HTTP 侧拉到 34 群/23 好友，WS 侧继续收事件
 - **不做 SSE**：事件已经有 WS；真要纯 HTTP 再另说。
@@ -588,7 +588,7 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 
 - `ForwardEntry` 增加 `nested` / `nestedTitle`；EventParser 递归扫描 node content 里的 `node`/`forward` 子段，最多展开 3 层。
 - 正文用 `Segment.toTextForForward` 跳过嵌套卡片段，避免把 `[聊天记录]` 混进外层文字。
-- `ForwardViewScreen` 在每条记录下画嵌套卡片（标题 + 条数），点击继续 push 新页；node/forward 直接展开，`json` 的 `com.tencent.multimsg` 卡片提取 `meta.detail.resid` 后再请求 `get_forward_msg`；XML `viewMultiMsg` 卡片解析 title/summary，m_resid 为空时明确提示协议端未提供可展开内容。4+4+4 项断言；当前 OneBot 142、总 352（详见 8.27）。
+- `ForwardViewScreen` 在每条记录下画嵌套卡片（标题 + 条数），点击继续 push 新页；node/forward 直接展开，`json` 的 `com.tencent.multimsg` 卡片提取 `meta.detail.resid` 后再请求 `get_forward_msg`；XML `viewMultiMsg` 卡片解析 title/summary，m_resid 为空时明确提示协议端未提供可展开内容。4+4+4 项断言；当前 OneBot 143、总 353（详见 8.27）。
 
 ## 8.27 独立评审修复（本轮）
 
@@ -596,8 +596,8 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - High：`ListView` 只有按下/松手同一有效行且未拖动才触发，空白处不再激活旧选项；转发选择页显示好友/群号。
 - High：`Api.stop()` 明确失败在途回调；转发/批量收藏绑定 `connectionEpoch`，断线/换号中止并结算；`get_msg` 长消息直接取 `message` 数组，绕过 32 段展示上限。
 - Medium：转发记录页卡片按实际矩形命中、迟到响应先校验当前页；引用支持负编号、回显后重算高度、重发保留 reply/at；多选集随裁剪/撤回清理；转发不标记目标已读；多图按槽打开/保存，写盘移出 UI 线程；同条记录内联子树与资源卡片并列显示；混合正文与多图共存；合并转发最多 50 条。
-- 测试：OneBot 142、Api 42、总数 352；`check.bat`/`build.bat` 通过，jar 约 352KB。
-- 已知边界：`get_forward_msg` 有 1MB HTTP 响应体硬上限，解析后仍先物化再限 50 条；`rawSegments` 只限顶层 32 段，未限制整棵消息树字节数；多图每条约 4 个缩放图槽且按视口加载、离开聊天页释放；`HttpApiSelfTest` 的参数由正式 `getMsgParams`/`getForwardMsgParams` 生成，传输仍走 exchange 直测。
+- 测试：OneBot 143、Api 42、总数 353；`check.bat`/`build.bat` 通过，jar 约 352KB。
+- 已知边界：`get_forward_msg` 有 1MB HTTP 响应体硬上限，解析后仍先物化再限 50 条；`rawSegments` 限顶层 32 段且整树约 32K 字符；多图每条约 4 个缩放图槽且按视口加载、离开聊天页释放；`HttpApiSelfTest` 的参数由正式 `getMsgParams`/`getForwardMsgParams` 生成，传输仍走 exchange 直测。
 
 ## 9. 合规
 

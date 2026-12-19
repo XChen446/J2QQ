@@ -1,5 +1,6 @@
 package com.qq.client.onebot;
 
+import java.util.Enumeration;
 import java.util.Hashtable;
 import java.util.Vector;
 
@@ -202,7 +203,8 @@ public final class EventParser {
             }
         }
         if (segs != null) {
-            if (segs.size() <= Message.MAX_RAW_SEGMENTS) {
+            if (segs.size() <= Message.MAX_RAW_SEGMENTS
+                    && segmentChars(segs) <= Message.MAX_RAW_SEGMENT_CHARS) {
                 m.rawSegments = segs;
             } else {
                 m.rawSegmentsTruncated = true;
@@ -230,6 +232,30 @@ public final class EventParser {
     }
 
     /** 合并转发的展示标题:第一个 node 的昵称 + "的聊天记录" */
+    private static long segmentChars(Object o) {
+        if (o instanceof String) {
+            return ((String) o).length();
+        }
+        long total = 0L;
+        if (o instanceof Vector) {
+            Vector v = (Vector) o;
+            for (int i = 0; i < v.size(); i++) {
+                total += segmentChars(v.elementAt(i));
+            }
+            return total;
+        }
+        if (o instanceof Hashtable) {
+            Hashtable h = (Hashtable) o;
+            Enumeration e = h.keys();
+            while (e.hasMoreElements()) {
+                Object k = e.nextElement();
+                total += segmentChars(k);
+                total += segmentChars(h.get(k));
+            }
+        }
+        return total;
+    }
+
     public static String forwardTitle(Object data) {
         Vector nodes = Json.vec(data, "messages");
         if (nodes != null && nodes.size() > 0) {

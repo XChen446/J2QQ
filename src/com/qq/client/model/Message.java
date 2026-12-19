@@ -63,6 +63,8 @@ public class Message {
     public boolean rawSegmentsTruncated;
     /** 单条消息最多保留 32 段:按 500 条/24 页的内存预算守住上限 */
     public static final int MAX_RAW_SEGMENTS = 32;
+    /** 单条消息原始段树最多保留约 32K 字符,防止超长文本/嵌套子树占住内存 */
+    public static final int MAX_RAW_SEGMENT_CHARS = 32768;
 
     /** 多图消息里的单个图片槽(只用于 image 段多于 1 条时) */
     public static final class MediaPart {

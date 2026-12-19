@@ -446,6 +446,7 @@ public class OneBotSelfTest {
                 + "{\"type\":\"text\",\"data\":{\"text\":\"中间\"}},"
                 + "{\"type\":\"image\",\"data\":{\"file\":\"http://x/2.png\"}}]"));
         check("imageUrls 取两张直链", Segment.imageUrls(twoImgs, 4).size() == 2);
+        check("多图正文去掉图片占位", "中间".equals(Segment.textWithoutImages(twoImgs)));
         String multiEv = "{\"post_type\":\"message\",\"message_type\":\"group\","
                 + "\"self_id\":10001,\"message_id\":1500,\"group_id\":55501,\"user_id\":20002,"
                 + "\"message\":[{\"type\":\"image\",\"data\":{\"url\":\"http://x/1.jpg\"}},"

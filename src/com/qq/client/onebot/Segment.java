@@ -113,6 +113,22 @@ public final class Segment {
         }
     }
 
+    /** 多图气泡的正文:去掉每个 [图片] 占位,保留同条的文字/at/表情。 */
+    public static String textWithoutImages(Vector segs) {
+        StringBuffer sb = new StringBuffer();
+        if (segs == null) {
+            return "";
+        }
+        for (int i = 0; i < segs.size(); i++) {
+            Hashtable seg = Json.map(segs.elementAt(i));
+            if (seg == null || "image".equals(Json.str(seg, "type"))) {
+                continue;
+            }
+            append(sb, Json.str(seg, "type"), Json.map(seg, "data"));
+        }
+        return sb.toString();
+    }
+
     /** 转发节点正文:跳过嵌套卡片段,避免把 [聊天记录] 混进正文。 */
     public static String toTextForForward(Vector segs) {
         return toTextForForward(segs, -1);

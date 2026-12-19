@@ -1082,7 +1082,9 @@ public class ChatScreen extends Screen {
         if (hasForwardCard(m)) {
             h = 56;
         } else if (hasMediaParts(m)) {
-            h = mediaPartsH(m) + 8;
+            Vector cap = mediaCaptionLines(m);
+            h = mediaPartsH(m) + 8 + (cap.size() > 0
+                    ? cap.size() * (UI.F_MED.getHeight() + 2) + 4 : 0);
         } else if (m.media == Message.MEDIA_IMAGE && m.imgState == 2 && m.imgH > 0) {
             h = m.imgH + 12;
         } else if (m.media == Message.MEDIA_IMAGE) {
@@ -1224,7 +1226,9 @@ public class ChatScreen extends Screen {
             y += msgHeight((Message) msgs.elementAt(i),
                     (Vector) msgLines.elementAt(i)) + 8;
         }
-        int top = y + senderLineH(target) + (hasReply(target) ? replyExtraH() : 0) + 4;
+        Vector cap = mediaCaptionLines(target);
+        int capH = cap.size() > 0 ? cap.size() * (UI.F_MED.getHeight() + 2) + 4 : 0;
+        int top = y + senderLineH(target) + (hasReply(target) ? replyExtraH() : 0) + 4 + capH;
         if (target.mediaParts == null) {
             return -1;
         }
@@ -1237,6 +1241,23 @@ public class ChatScreen extends Screen {
             top += ph + 4;
         }
         return -1;
+    }
+
+    private Vector mediaCaptionLines(Message m) {
+        Vector out = new Vector();
+        if (!hasMediaParts(m) || m.rawSegments == null) {
+            return out;
+        }
+        String cap = Segment.textWithoutImages(m.rawSegments);
+        if (cap == null || cap.trim().length() == 0) {
+            return out;
+        }
+        int maxW = maxBubbleW() - 16;
+        if (maxW < 1) {
+            maxW = 1;
+        }
+        UI.wrap(cap, UI.F_MED, maxW, out);
+        return out;
     }
 
     private void loadMediaPart(final Message m, final int index) {
@@ -1507,14 +1528,26 @@ public class ChatScreen extends Screen {
         boolean quote = hasReply(m);
         int rh = quote ? replyExtraH() : 0;
         String quoteText = quote ? replyText(m) : "";
+        Vector capLines = null;
+        int capH = 0;
+        int capW = 0;
+        if (hasMediaParts(m)) {
+            capLines = mediaCaptionLines(m);
+            for (int i = 0; i < capLines.size(); i++) {
+                capW = Math.max(capW, UI.F_MED.stringWidth((String) capLines.elementAt(i)));
+            }
+            if (capLines.size() > 0) {
+                capH = capLines.size() * lh + 4;
+            }
+        }
         int bw;
         int bh;
         if (hasForwardCard(m)) {
             bw = Math.min(maxBubbleW(), 180);
             bh = 56 + rh;
         } else if (hasMediaParts(m)) {
-            bw = Math.min(maxBubbleW(), mediaPartsW(m) + 12);
-            bh = mediaPartsH(m) + 8 + rh;
+            bw = Math.min(maxBubbleW(), Math.max(mediaPartsW(m) + 12, capW + 16));
+            bh = mediaPartsH(m) + 8 + rh + capH;
         } else if (m.media == Message.MEDIA_IMAGE && m.imgState == 2 && m.imgW > 0) {
             bw = m.imgW + 12;
             bh = m.imgH + 12 + rh;
@@ -1588,6 +1621,15 @@ public class ChatScreen extends Screen {
             g.drawString("点击查看", bx + 34, contentTop + 27, Graphics.TOP | Graphics.LEFT);
         } else if (hasMediaParts(m)) {
             int py = contentTop + 4;
+            if (capLines != null && capLines.size() > 0) {
+                g.setFont(UI.F_MED);
+                g.setColor(UI.C_TEXT);
+                for (int i = 0; i < capLines.size(); i++) {
+                    g.drawString((String) capLines.elementAt(i), bx + 8,
+                            contentTop + 4 + i * lh, Graphics.TOP | Graphics.LEFT);
+                }
+                py = contentTop + 4 + capH;
+            }
             for (int i = 0; i < m.mediaParts.size(); i++) {
                 Message.MediaPart part = (Message.MediaPart) m.mediaParts.elementAt(i);
                 loadMediaPart(m, i);

@@ -2665,6 +2665,10 @@ public class ChatScreen extends Screen {
             abortForward(st, st.epoch != session.connectionEpoch() ? "连接已变更" : "连接已断开");
             return;
         }
+        if (st.nodes.size() > 50) {
+            abortForward(st, "合并转发最多 50 条");
+            return;
+        }
         session.sendRawSegments(st.target, st.nodes, new Api.Result() {
             public void onResult(Object data, final boolean ok, final String message) {
                 postToUi(new Runnable() {
@@ -3023,7 +3027,7 @@ public class ChatScreen extends Screen {
                             ui.alert("聊天记录为空");
                             return;
                         }
-                        ui.push(new ForwardViewScreen(entries, EventParser.forwardTitle(data)));
+                        ui.push(new ForwardViewScreen(entries, EventParser.forwardTitle(data, 50)));
                     }
                 });
             }

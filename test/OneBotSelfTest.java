@@ -357,6 +357,9 @@ public class OneBotSelfTest {
         check("forwardEntries 解析 content", "你好".equals(fe0.text));
         check("forwardEntries 兼容 message", ((ForwardEntry) fentries.elementAt(1)).text.indexOf("[微笑]") >= 0);
         check("forwardTitle 取首个昵称", "A的聊天记录".equals(EventParser.forwardTitle(parse(fjson))));
+        check("forwardMessageCount 统计 node 数", EventParser.forwardMessageCount(parse(fjson)) == 2);
+        check("forwardTitle 截断提示", EventParser.forwardTitle(parse(fjson), 1)
+                .indexOf("前1/共2条") >= 0);
         String nestedJson = "{\"messages\":[{\"type\":\"node\",\"data\":{\"nickname\":\"A\","
                 + "\"message\":[{\"type\":\"text\",\"data\":{\"text\":\"外层\"}},"
                 + "{\"type\":\"forward\",\"data\":{\"content\":[{\"type\":\"node\","

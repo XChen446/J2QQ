@@ -251,6 +251,21 @@ public final class EventParser {
         return "聊天记录";
     }
 
+    /** 合并转发响应里的 node 总数(用于截断提示/发送上限)。 */
+    public static int forwardMessageCount(Object data) {
+        Vector nodes = Json.vec(data, "messages");
+        return nodes == null ? 0 : nodes.size();
+    }
+
+    public static String forwardTitle(Object data, int max) {
+        String title = forwardTitle(data);
+        int total = forwardMessageCount(data);
+        if (total > max) {
+            title = title + " (前" + max + "/共" + total + "条)";
+        }
+        return title;
+    }
+
     /** 把 get_forward_msg 的 data.messages(node 数组)归一成转发页条目。 */
     public static Vector forwardEntries(Object data, int max) {
         return forwardEntries(data, max, 0);

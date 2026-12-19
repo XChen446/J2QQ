@@ -6,8 +6,9 @@ import java.math.BigInteger;
  * NIST P-256(secp256r1)上的 ECDH。
  *
  * Cloudflare 这类现代 TLS 边缘只接 ECDHE 套件,所以握手必须能算 P-256 的
- * 点乘。CLDC 1.1 自带 java.math.BigInteger(含 modPow),够用 ——
- * 只是慢,因此内部用雅可比坐标:只在最后转仿射时做一次模逆。
+ * 点乘。这里依赖 java.math.BigInteger；标准 CLDC 1.1 API 没有 java.math，
+ * 只有 KEmulator/JDK 或额外提供该类的平台可用（真机 WSS 兼容性见 README）。
+ * 运算本身较慢，因此内部用雅可比坐标：只在最后转仿射时做一次模逆。
  */
 public final class P256 {
 

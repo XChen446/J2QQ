@@ -33,5 +33,5 @@ SOFTWARE.
 ## Minimal utility shims
 
 `src/org/bouncycastle/util/Arrays.java` and `Integers.java` contain only the
-three operations required by the vendored BigInteger and are provided under the
-same license notice.
+three operations required by the vendored BigInteger. They are original J2QQ
+code and are licensed under Apache-2.0, not under the Bouncy Castle notice.

@@ -35,6 +35,10 @@ if errorlevel 1 goto compilefail
 
 echo [3/7] resources
 copy /y res\icon.png bin\classes\icon.png >nul
+if not exist "bin\classes\META-INF" mkdir "bin\classes\META-INF"
+copy /y LICENSE "bin\classes\META-INF\LICENSE" >nul
+copy /y LICENSE-LGPL-3.0 "bin\classes\META-INF\LICENSE-LGPL-3.0" >nul
+copy /y THIRD_PARTY_NOTICES.md "bin\classes\META-INF\THIRD_PARTY_NOTICES.md" >nul
 
 echo [4/7] build the class fixer and checker
 if exist tools\build rmdir /s /q tools\build

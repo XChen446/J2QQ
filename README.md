@@ -299,6 +299,21 @@ docs/                  message-capabilities.md（消息能力调研）、protoco
 
 更详细的架构、约束和踩坑见 [AGENTS.md](AGENTS.md) 与 [HANDOVER.md](HANDOVER.md)，消息帧能力与操作候选见 [docs/message-capabilities.md](docs/message-capabilities.md)。
 
+## 7.1 许可证
+
+本仓库是**多许可证聚合**，不是整库统一一个许可证：
+
+- **默认：Apache-2.0**。除下面单独列出的文件外，其余源码按 Apache-2.0 发布。
+- **LGPL-3.0-or-later**：
+  - `src/com/qq/client/tls/**`，但 `com/qq/client/tls/BigInteger.java` 除外；
+  - `src/com/qq/client/net/StepPool.java`、`src/com/qq/client/net/StepJob.java`。
+  - 包的边界声明见 `src/com/qq/client/tls/LICENSE` 和 `src/com/qq/client/net/LICENSE`。
+- **Bouncy Castle / MIT-style**：`src/com/qq/client/tls/BigInteger.java`，完整声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+- **Apache-2.0**：`src/org/bouncycastle/util` 下的两个本地 shim；它们不是 Bouncy Castle 原代码。
+
+对外发布二进制时，请一并提供 `LICENSE`、`LICENSE-LGPL-3.0`、`THIRD_PARTY_NOTICES.md`；当前项目仍是一个单体 MIDlet jar，LGPL 部分按组合分发处理。将来拆出独立库时，再按独立库的 LGPL 分发路径处理。
+
+
 ---
 
 ## 8. 合规与免责

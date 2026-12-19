@@ -1,0 +1,10 @@
+Files in this directory are licensed under the GNU Lesser General Public
+License, version 3 or (at your option) any later version (LGPL-3.0-or-later).
+
+The only exception is:
+
+  BigInteger.java
+
+which is derived from Bouncy Castle Java ME BigInteger and remains under the
+Bouncy Castle License (MIT-style). See the repository root
+THIRD_PARTY_NOTICES.md for its full notice.

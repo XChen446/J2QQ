@@ -99,6 +99,15 @@ public final class EventParser {
         return uid == 0 ? "" : Long.toString(uid);
     }
 
+    /** 直接从 get_msg 响应取 message 数组;不依赖 message_type/会话路由,也不受 32 段展示上限影响。 */
+    public static Vector rawMessageSegments(Object data) {
+        Hashtable d = Json.map(data);
+        if (d == null) {
+            return null;
+        }
+        return Json.vec(d, "message");
+    }
+
     public static Parsed parse(Hashtable ev, long selfId) {
         Parsed p = new Parsed();
         if (ev == null) {

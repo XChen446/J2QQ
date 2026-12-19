@@ -144,6 +144,12 @@ public final class Api {
      * Api 不替 Sink 做这个决定,否则就会出现"物化了却没人接"的空洞。
      */
     public String call(String action, Hashtable params, Sink sink) {
+        if (!running) {
+            if (sink != null) {
+                sink.done(false, "连接已关闭");
+            }
+            return "";
+        }
         Pending p = new Pending();
         p.action = action;
         p.params = params;
@@ -341,15 +347,13 @@ public final class Api {
         }
     }
 
-    /** 停止看门狗与队列 */
+    /** 停止看门狗与队列,并把在途请求明确判失败 */
     public void stop() {
+        if (!running) {
+            return;
+        }
         running = false;
-        synchronized (lock) {
-            current = null;
-        }
-        synchronized (queue) {
-            queue.removeAllElements();
-        }
+        reset("连接已关闭");
     }
 
     // ---------------- 看门狗 ----------------

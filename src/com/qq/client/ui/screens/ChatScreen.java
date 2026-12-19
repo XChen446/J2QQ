@@ -100,6 +100,7 @@ public class ChatScreen extends Screen {
         Vector nodes;
         int index;
         int ok;
+        int epoch;
         final Vector errors = new Vector();
     }
     private ForwardState forwarding;
@@ -114,6 +115,7 @@ public class ChatScreen extends Screen {
         Vector items;
         int index;
         int ok;
+        int epoch;
         final Vector errors = new Vector();
     }
     private CollectState collecting;
@@ -406,6 +408,42 @@ public class ChatScreen extends Screen {
         loadingOlder = false;
         initialHistoryPending = false;
         olderTicket = -1;
+        if (forwarding != null) {
+            abortForward(forwarding, "连接已断开");
+        }
+        if (collecting != null) {
+            abortCollect(collecting, "连接已断开");
+        }
+    }
+
+    private void abortForward(ForwardState st, String why) {
+        if (forwarding != st) {
+            return;
+        }
+        forwarding = null;
+        repaint();
+        StringBuffer b = new StringBuffer();
+        b.append("转发已中止: ").append(why == null ? "失败" : why);
+        b.append((char) 10).append("已成功 ").append(st.ok).append('/').append(st.items.size());
+        if (st.errors.size() > 0) {
+            b.append("，失败 ").append(st.errors.size()).append(" 条");
+        }
+        ui.alert(b.toString());
+    }
+
+    private void abortCollect(CollectState st, String why) {
+        if (collecting != st) {
+            return;
+        }
+        collecting = null;
+        repaint();
+        StringBuffer b = new StringBuffer();
+        b.append("收藏已中止: ").append(why == null ? "失败" : why);
+        b.append((char) 10).append("已成功 ").append(st.ok).append('/').append(st.items.size());
+        if (st.errors.size() > 0) {
+            b.append("，失败 ").append(st.errors.size()).append(" 条");
+        }
+        ui.alert(b.toString());
     }
 
     // ---------------- 消息追加 ----------------
@@ -2427,6 +2465,7 @@ public class ChatScreen extends Screen {
         st.mode = mode;
         st.target = key;
         st.items = items;
+        st.epoch = session.connectionEpoch();
         if (mode == FORWARD_MERGE) {
             st.nodes = new Vector();
         }
@@ -2437,6 +2476,14 @@ public class ChatScreen extends Screen {
 
     private void sendNextForward(final ForwardState st) {
         if (forwarding != st) {
+            return;
+        }
+        if (st.epoch != session.connectionEpoch()) {
+            abortForward(st, "连接已变更");
+            return;
+        }
+        if (!session.connected()) {
+            abortForward(st, "连接已断开");
             return;
         }
         if (st.index >= st.items.size()) {
@@ -2461,14 +2508,20 @@ public class ChatScreen extends Screen {
                             if (forwarding != st) {
                                 return;
                             }
-                            Message fetched = null;
+                            if (st.epoch != session.connectionEpoch()) {
+                                abortForward(st, "连接已变更");
+                                return;
+                            }
+                            Vector segs = null;
                             if (ok) {
-                                EventParser.Parsed p = EventParser.parse(Json.map(data), session.qq);
-                                if (p.kind == EventParser.KIND_MESSAGE) {
-                                    fetched = p.message;
+                                segs = EventParser.rawMessageSegments(data);
+                                if (segs == null || segs.size() == 0) {
+                                    EventParser.Parsed p = EventParser.parse(Json.map(data), session.qq);
+                                    if (p.kind == EventParser.KIND_MESSAGE) {
+                                        segs = p.message == null ? null : p.message.rawSegments;
+                                    }
                                 }
                             }
-                            Vector segs = fetched == null ? null : fetched.rawSegments;
                             if (segs == null || segs.size() == 0) {
                                 failForward(st, ok ? "get_msg 没有原始消息段"
                                         : (message == null ? "get_msg 失败" : message));
@@ -2514,11 +2567,19 @@ public class ChatScreen extends Screen {
         if (forwarding != st) {
             return;
         }
+        if (st.epoch != session.connectionEpoch() || !session.connected()) {
+            abortForward(st, st.epoch != session.connectionEpoch() ? "连接已变更" : "连接已断开");
+            return;
+        }
         session.sendRawSegments(st.target, st.nodes, new Api.Result() {
             public void onResult(Object data, final boolean ok, final String message) {
                 postToUi(new Runnable() {
                     public void run() {
                         if (forwarding != st) {
+                            return;
+                        }
+                        if (st.epoch != session.connectionEpoch()) {
+                            abortForward(st, "连接已变更");
                             return;
                         }
                         forwarding = null;
@@ -2535,11 +2596,21 @@ public class ChatScreen extends Screen {
     }
 
     private void sendForwardSegs(final ForwardState st, Vector segs) {
+        if (st.epoch != session.connectionEpoch() || !session.connected()) {
+            abortForward(st, st.epoch != session.connectionEpoch() ? "连接已变更" : "连接已断开");
+            return;
+        }
         session.sendRawSegments(st.target, segs, new Api.Result() {
             public void onResult(Object data, final boolean ok, final String message) {
                 postToUi(new Runnable() {
                     public void run() {
                         if (forwarding != st) {
+                            return;
+                        }
+                        if (st.epoch != session.connectionEpoch()
+                                || (!ok && !session.connected())) {
+                            abortForward(st, st.epoch != session.connectionEpoch()
+                                    ? "连接已变更" : "连接已断开");
                             return;
                         }
                         if (ok) {
@@ -2728,6 +2799,7 @@ public class ChatScreen extends Screen {
         }
         CollectState st = new CollectState();
         st.items = items;
+        st.epoch = session.connectionEpoch();
         collecting = st;
         exitSelection();
         nextCollect(st);
@@ -2735,6 +2807,14 @@ public class ChatScreen extends Screen {
 
     private void nextCollect(final CollectState st) {
         if (collecting != st) {
+            return;
+        }
+        if (st.epoch != session.connectionEpoch()) {
+            abortCollect(st, "连接已变更");
+            return;
+        }
+        if (!session.connected()) {
+            abortCollect(st, "连接已断开");
             return;
         }
         if (st.index >= st.items.size()) {
@@ -2747,6 +2827,12 @@ public class ChatScreen extends Screen {
                 postToUi(new Runnable() {
                     public void run() {
                         if (collecting != st) {
+                            return;
+                        }
+                        if (st.epoch != session.connectionEpoch()
+                                || (!ok && !session.connected())) {
+                            abortCollect(st, st.epoch != session.connectionEpoch()
+                                    ? "连接已变更" : "连接已断开");
                             return;
                         }
                         if (ok) {

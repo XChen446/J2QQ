@@ -285,6 +285,11 @@ public class Session implements OneBotWs.Listener {
         return w != null && w.ready() && selfVerified;
     }
 
+    /** 批次操作绑定账户/连接代次,换号或重连后旧批次不能续用新连接 */
+    public int connectionEpoch() {
+        return dataEpoch;
+    }
+
     public boolean isAccountVerified() {
         return selfVerified;
     }
@@ -1099,6 +1104,9 @@ public class Session implements OneBotWs.Listener {
         a.call(action, p, new Api.Result() {
             public void onResult(Object data, boolean ok, String message) {
                 if (epoch != dataEpoch) {
+                    if (cb != null) {
+                        cb.onResult(null, false, "连接已变更");
+                    }
                     return;
                 }
                 if (cb != null) {

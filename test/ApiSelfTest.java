@@ -65,6 +65,30 @@ public class ApiSelfTest {
         testStreamingLarge();
         testSerialQueue();
         testEventRouting();
+        testStopFailsPending();
+    }
+
+    private static void testStopFailsPending() throws Exception {
+        System.out.println("[8] stop 会让在途请求失败");
+        Fake f = new Fake();
+        Api api = new Api(f);
+        final int[] count = { 0 };
+        final String[] err = { "" };
+        Api.Result cb = new Api.Result() {
+            public void onResult(Object data, boolean ok, String message) {
+                count[0]++;
+                err[0] = message;
+            }
+        };
+        api.getStatus(cb);
+        api.getLoginInfo(cb);
+        api.stop();
+        check("stop 回调当前与排队请求", count[0] == 2);
+        check("stop 错误文案", "连接已关闭".equals(err[0]));
+        int before = f.count();
+        api.getStatus(cb);
+        check("stop 后不再发送", f.count() == before);
+        check("stop 后调用也立即失败", count[0] == 3);
     }
 
     private static void check(String name, boolean cond) {

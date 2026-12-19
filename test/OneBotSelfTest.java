@@ -453,6 +453,15 @@ public class OneBotSelfTest {
                 + "\"message\":" + sb.toString() + "}";
         Message bm = EventParser.parse(parse(big), 10001L).message;
         check("超过上限不保留 rawSegments", bm.rawSegments == null && bm.rawSegmentsTruncated);
+        Vector longSegs = new Vector();
+        for (int i = 0; i < 33; i++) {
+            longSegs.addElement("s" + i);
+        }
+        Hashtable getMsgData = new Hashtable();
+        getMsgData.put("message", longSegs);
+        Vector direct = EventParser.rawMessageSegments(getMsgData);
+        check("get_msg 直取 33 段", direct != null && direct.size() == 33);
+        check("get_msg 无 message 返回 null", EventParser.rawMessageSegments(new Hashtable()) == null);
     }
 
     // ---- 10. 好友持久化 ----

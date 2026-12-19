@@ -923,7 +923,6 @@ public class Session implements OneBotWs.Listener {
             }
             return false;
         }
-        touchConversation(key);
         final int epoch = dataEpoch;
         Api.Result guarded = new Api.Result() {
             public void onResult(Object data, boolean ok, String message) {

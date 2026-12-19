@@ -298,6 +298,23 @@ public final class EventParser {
                         break;
                     }
                 }
+                if (card == null) {
+                    for (int k = 0; k < content.size(); k++) {
+                        Hashtable seg = Json.map(content.elementAt(k));
+                        if (seg == null || !"forward".equals(Json.str(seg, "type"))) {
+                            continue;
+                        }
+                        String fid = Json.str(Json.map(seg, "data"), "id");
+                        if (fid.length() > 0) {
+                            ForwardEntry fcard = new ForwardEntry();
+                            fcard.nestedCardId = fid;
+                            fcard.nestedCardTitle = "聊天记录";
+                            fcard.nestedCardSummary = "点击查看";
+                            card = fcard;
+                            break;
+                        }
+                    }
+                }
             }
             String text = Segment.toTextForForward(content, cardIndex);
             Vector nested = null;

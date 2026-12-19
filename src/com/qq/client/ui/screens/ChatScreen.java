@@ -466,6 +466,7 @@ public class ChatScreen extends Screen {
                     } else {
                         old.fillMetaFrom(m);
                     }
+                    recalcTotals();
                     if (ui != null) {
                         ui.repaint();
                     }
@@ -532,6 +533,7 @@ public class ChatScreen extends Screen {
                 totalH = 0;
             }
         }
+        pruneSelection();
         clampScroll();
     }
 
@@ -936,7 +938,10 @@ public class ChatScreen extends Screen {
             return;
         }
         String localId = newLocalId();
-        session.sendMsg(friend, m.text, localId);
+        Vector reuse = (m.rawSegments != null && !m.rawSegmentsTruncated
+                && m.rawSegments.size() > 0) ? m.rawSegments
+                : Segment.textSegments(m.text);
+        session.sendMsgSegments(friend, reuse, localId);
         m.localId = localId;
         m.id = null;
         m.state = Message.ST_SENDING;
@@ -957,6 +962,7 @@ public class ChatScreen extends Screen {
                     return;
                 }
                 m.state = Message.ST_RECALLED;
+                pruneSelection();
                 recalcTotals(); // 气泡变短,滚动范围必须跟着缩
                 if (ui != null) {
                     ui.repaint();
@@ -1089,7 +1095,7 @@ public class ChatScreen extends Screen {
     }
 
     private static boolean hasReply(Message m) {
-        return m != null && m.rawSegments != null && Segment.replyId(m.rawSegments) > 0L;
+        return m != null && m.rawSegments != null && Segment.replyId(m.rawSegments) != 0L;
     }
 
     private static boolean hasForwardCard(Message m) {
@@ -1303,6 +1309,7 @@ public class ChatScreen extends Screen {
         m.time = System.currentTimeMillis() / 1000;
         m.localId = localId;
         m.state = Message.ST_SENDING;
+        m.rawSegments = segs;
         addMessage(m);
         session.sendMsgSegments(friend, segs, localId);
         emojiOpen = false;
@@ -2346,11 +2353,12 @@ public class ChatScreen extends Screen {
         g.setColor(UI.C_ACCENT);
         g.fillRect(0, inputY + 1, w, h - inputY - 1);
         int n = SELECTION_ACTIONS.length;
-        int cw = w / n;
         g.setFont(UI.F_SMALL);
         g.setColor(0xFFFFFF);
         for (int i = 0; i < n; i++) {
-            g.drawString(SELECTION_ACTIONS[i], i * cw + cw / 2,
+            int x0 = i * w / n;
+            int x1 = (i + 1) * w / n;
+            g.drawString(SELECTION_ACTIONS[i], (x0 + x1) / 2,
                     inputY + (h - inputY - UI.F_SMALL.getHeight()) / 2,
                     Graphics.TOP | Graphics.HCENTER);
         }
@@ -2374,6 +2382,15 @@ public class ChatScreen extends Screen {
 
     private static boolean selectable(Message m) {
         return m != null && m.state == Message.ST_NORMAL;
+    }
+
+    private void pruneSelection() {
+        for (int i = selectedMsgs.size() - 1; i >= 0; i--) {
+            Message m = (Message) selectedMsgs.elementAt(i);
+            if (msgs.indexOf(m) < 0 || !selectable(m)) {
+                selectedMsgs.removeElementAt(i);
+            }
+        }
     }
 
     private boolean isSelectedMessage(Message m) {
@@ -2430,10 +2447,11 @@ public class ChatScreen extends Screen {
     }
 
     private Vector selectedInOrder() {
+        pruneSelection();
         Vector out = new Vector();
         for (int i = 0; i < msgs.size(); i++) {
             Message m = (Message) msgs.elementAt(i);
-            if (isSelectedMessage(m)) {
+            if (selectable(m) && isSelectedMessage(m)) {
                 out.addElement(m);
             }
         }
@@ -2541,6 +2559,10 @@ public class ChatScreen extends Screen {
     private void handleForwardSegments(ForwardState st, Vector segs) {
         if (st.mode == FORWARD_MERGE) {
             Message m = (Message) st.items.elementAt(st.index);
+            if (m.anonymousName != null && m.anonymousName.length() > 0) {
+                failForward(st, "匿名消息不支持合并转发");
+                return;
+            }
             st.nodes.addElement(buildForwardNode(m, segs));
             st.index++;
             sendNextForward(st);

@@ -318,6 +318,8 @@ public class OneBotSelfTest {
                 m.rawSegments != null
                         && "999".equals(Json.str(Json.map(m.rawSegments.elementAt(0), "data"), "id")));
         check("replyId 从原始段解析", Segment.replyId(m.rawSegments) == 999L);
+        Vector negReply = Json.vec(Json.parse("[{\"type\":\"reply\",\"data\":{\"id\":-42}}]"));
+        check("replyId 支持负编号", Segment.replyId(negReply) == -42L);
         check("sender 昵称快照", "Tom".equals(m.senderNickname));
         check("sender 群名片快照", "汤姆".equals(m.senderCard));
         check("sender role 快照", "admin".equals(m.senderRole));
@@ -418,6 +420,27 @@ public class OneBotSelfTest {
         check("viewMultiMsg 标题", "群聊的聊天记录".equals(xmlEntry.nestedCardTitle));
         check("viewMultiMsg 无 resid", xmlEntry.nestedCardId == null || xmlEntry.nestedCardId.length() == 0);
         check("viewMultiMsg 不混入 [卡片消息]", xmlEntry.text.length() == 0);
+        Hashtable fwdSeg = new Hashtable();
+        fwdSeg.put("type", "forward");
+        Hashtable fwdData = new Hashtable();
+        fwdData.put("id", "resX");
+        fwdSeg.put("data", fwdData);
+        Vector fwdContent = new Vector();
+        fwdContent.addElement(fwdSeg);
+        Hashtable fwdNodeData = new Hashtable();
+        fwdNodeData.put("nickname", "A");
+        fwdNodeData.put("message", fwdContent);
+        Hashtable fwdNode = new Hashtable();
+        fwdNode.put("type", "node");
+        fwdNode.put("data", fwdNodeData);
+        Vector fwdNodes = new Vector();
+        fwdNodes.addElement(fwdNode);
+        Hashtable fwdRoot = new Hashtable();
+        fwdRoot.put("messages", fwdNodes);
+        Vector idEntries = EventParser.forwardEntries(fwdRoot, 50);
+        check("纯 forward id 成卡片", idEntries.size() == 1
+                && "resX".equals(((ForwardEntry) idEntries.elementAt(0)).nestedCardId));
+        check("纯 forward id 无正文", ((ForwardEntry) idEntries.elementAt(0)).text.length() == 0);
         Vector twoImgs = Json.vec(Json.parse("["
                 + "{\"type\":\"image\",\"data\":{\"url\":\"http://x/1.jpg\"}},"
                 + "{\"type\":\"text\",\"data\":{\"text\":\"中间\"}},"

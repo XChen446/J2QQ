@@ -3,6 +3,12 @@ import java.lang.classfile.ClassModel;
 import java.lang.classfile.ClassTransform;
 import java.lang.classfile.MethodTransform;
 import java.lang.classfile.attribute.MethodParametersAttribute;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.jar.JarEntry;
@@ -48,6 +54,7 @@ public final class ClassFixer {
 
         int fixedCount = 0;
         int loweredCount = 0;
+        int retargetCount = 0;
         try (JarFile jar = new JarFile(in.toFile());
              JarOutputStream jos = new JarOutputStream(Files.newOutputStream(out))) {
             var entries = jar.entries();
@@ -62,6 +69,11 @@ public final class ClassFixer {
                     byte[] fixed = cf.transformClass(cm, strip);
                     if (fixed.length != data.length) {
                         fixedCount++;
+                    }
+                    int beforeRetarget = fixed.length;
+                    fixed = retargetStringBuilder(fixed);
+                    if (fixed.length != beforeRetarget) {
+                        retargetCount++;
                     }
                     int cur = ((fixed[6] & 0xFF) << 8) | (fixed[7] & 0xFF);
                     if (cur > major) {
@@ -79,6 +91,86 @@ public final class ClassFixer {
         }
         System.out.println("rebuilt " + out + ": " + fixedCount
                 + " classes changed by attribute surgery, " + loweredCount
-                + " lowered to v" + major);
+                + " lowered to v" + major + ", " + retargetCount
+                + " classes retargeted StringBuilder->StringBuffer");
+    }
+
+    /**
+     * javac 8+ emits java/lang/StringBuilder for runtime string concatenation.
+     * CLDC 1.1 has no StringBuilder, but StringBuffer has every append/toString
+     * overload javac uses. Rewrite the class name and descriptors in the
+     * constant pool; bytecode offsets are untouched.
+     */
+    private static byte[] retargetStringBuilder(byte[] data) throws IOException {
+        DataInputStream in = new DataInputStream(new ByteArrayInputStream(data));
+        ByteArrayOutputStream out = new ByteArrayOutputStream(data.length);
+        DataOutputStream dout = new DataOutputStream(out);
+        int magic = in.readInt();
+        int minor = in.readUnsignedShort();
+        int major = in.readUnsignedShort();
+        int count = in.readUnsignedShort();
+        dout.writeInt(magic);
+        dout.writeShort(minor);
+        dout.writeShort(major);
+        dout.writeShort(count);
+        for (int i = 1; i < count; i++) {
+            int tag = in.readUnsignedByte();
+            dout.writeByte(tag);
+            switch (tag) {
+                case 1: {
+                    int len = in.readUnsignedShort();
+                    byte[] utf = new byte[len];
+                    in.readFully(utf);
+                    String s = new String(utf, StandardCharsets.UTF_8);
+                    if (s.indexOf("StringBuilder") >= 0) {
+                        s = s.replace("StringBuilder", "StringBuffer");
+                        utf = s.getBytes(StandardCharsets.UTF_8);
+                    }
+                    dout.writeShort(utf.length);
+                    dout.write(utf);
+                    break;
+                }
+                case 3:
+                case 4:
+                    copy(in, dout, 4);
+                    break;
+                case 5:
+                case 6:
+                    copy(in, dout, 8);
+                    i++;
+                    break;
+                case 7:
+                case 8:
+                case 16:
+                case 19:
+                case 20:
+                    copy(in, dout, 2);
+                    break;
+                case 9:
+                case 10:
+                case 11:
+                case 12:
+                case 17:
+                case 18:
+                    copy(in, dout, 4);
+                    break;
+                case 15:
+                    copy(in, dout, 3);
+                    break;
+                default:
+                    throw new IOException("unknown constant-pool tag " + tag);
+            }
+        }
+        byte[] rest = new byte[in.available()];
+        in.readFully(rest);
+        dout.write(rest);
+        dout.flush();
+        return out.toByteArray();
+    }
+
+    private static void copy(DataInputStream in, DataOutputStream out, int n) throws IOException {
+        byte[] b = new byte[n];
+        in.readFully(b);
+        out.write(b);
     }
 }

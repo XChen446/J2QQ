@@ -46,13 +46,15 @@ public class ForwardPickerScreen extends Screen {
                 continue;
             }
             String key = fr.key();
-            list.addItem(UI.cut(session.displayName(key), 14), "好友", -1, 0, key);
+            list.addItem(UI.cut(session.displayName(key), 14),
+                    "好友 " + fr.id, -1, 0, key);
         }
         Vector g = session.groups;
         for (int i = 0; i < g.size(); i++) {
             Group gr = (Group) g.elementAt(i);
             String key = gr.toFriend().key();
-            list.addItem(UI.cut(session.displayName(key), 14), "群", -1, 0, key);
+            list.addItem(UI.cut(session.displayName(key), 14),
+                    "群 " + gr.groupId, -1, 0, key);
         }
         list.onSelect = new Runnable() {
             public void run() {

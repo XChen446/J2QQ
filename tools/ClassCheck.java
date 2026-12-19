@@ -1,5 +1,6 @@
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassModel;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
@@ -18,6 +19,15 @@ import java.util.jar.JarFile;
  * somewhere deep in the UI with an unrelated-looking error.
  */
 public final class ClassCheck {
+
+    private static final String[] FORBIDDEN_REFS = {
+            "java/lang/StringBuilder",
+            "java/lang/CharSequence",
+            "java/lang/Appendable",
+            "java/lang/Iterable",
+            "java/util/HashMap",
+            "java/util/concurrent/"
+    };
 
     public static void main(String[] args) throws Exception {
         Path jarPath = Path.of(args[0]);
@@ -44,6 +54,20 @@ public final class ClassCheck {
                     bad++;
                     continue;
                 }
+                String refs = new String(data, StandardCharsets.ISO_8859_1);
+                String forbidden = null;
+                for (int i = 0; i < FORBIDDEN_REFS.length; i++) {
+                    if (refs.indexOf(FORBIDDEN_REFS[i]) >= 0) {
+                        forbidden = FORBIDDEN_REFS[i];
+                        break;
+                    }
+                }
+                if (forbidden != null) {
+                    System.out.println("  BAD  " + e.getName()
+                            + "  references " + forbidden);
+                    bad++;
+                    continue;
+                }
                 boolean hasParams = cm.methods().stream()
                         .flatMap(m -> m.attributes().stream())
                         .anyMatch(a -> "MethodParameters".equals(a.attributeName().stringValue()));
@@ -58,6 +82,6 @@ public final class ClassCheck {
             System.exit(1);
         }
         System.out.println("      OK: " + n + " classes, all <= v" + maxMajor
-                + ", no MethodParameters");
+                + ", no MethodParameters, no CLDC-forbidden refs");
     }
 }

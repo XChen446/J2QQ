@@ -39,6 +39,7 @@ public class ListView extends Widget {
 
     private int pressY = -1;
     private int pressScroll = 0;
+    private int pressIdx = -1;
     private boolean dragged = false;
 
     public void setRowHeight(int h) {
@@ -187,9 +188,11 @@ public class ListView extends Widget {
         }
         pressY = py;
         pressScroll = scrollPx;
+        pressIdx = -1;
         dragged = false;
         int idx = (py - (y + 2) + scrollPx) / rowHeight;
         if (idx >= 0 && idx < items.size()) {
+            pressIdx = idx;
             sel = idx;
             if (screen != null) {
                 screen.setFocus(this);
@@ -206,17 +209,19 @@ public class ListView extends Widget {
         int d = pressY - py;
         if (d < -4 || d > 4) {
             dragged = true;
+            scrollPx = pressScroll + d;
+            clampScroll();
+            repaint();
         }
-        scrollPx = pressScroll + d;
-        clampScroll();
-        repaint();
     }
 
     public void release() {
-        if (pressY >= 0 && !dragged && sel >= 0 && onSelect != null) {
+        if (pressY >= 0 && !dragged && pressIdx >= 0 && pressIdx == sel
+                && onSelect != null) {
             onSelect.run();
         }
         pressY = -1;
+        pressIdx = -1;
     }
 
     public void keyFired() {

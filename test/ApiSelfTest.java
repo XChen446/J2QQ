@@ -47,9 +47,11 @@ public class ApiSelfTest {
         private final Object gate = new Object();
         private boolean started;
         private boolean released;
+        private int sends;
 
         public void sendText(String t) {
             synchronized (gate) {
+                sends++;
                 started = true;
                 gate.notifyAll();
                 while (!released) {
@@ -62,6 +64,10 @@ public class ApiSelfTest {
                 }
             }
             throw new RuntimeException("fake send failure");
+        }
+
+        int count() {
+            return sends;
         }
 
         boolean awaitStart() throws InterruptedException {
@@ -130,10 +136,11 @@ public class ApiSelfTest {
         });
         t.start();
         check("发送已开始", f.awaitStart());
+        api.getLoginInfo(cb);
         api.stop();
         f.release();
         t.join(3000L);
-        check("同一请求只结算一次", count[0] == 1);
+        check("stop 结算当前与排队请求且不续发", count[0] == 2 && f.count() == 1);
     }
 
     private static void testStopFailsPending() throws Exception {

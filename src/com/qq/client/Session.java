@@ -264,6 +264,7 @@ public class Session implements OneBotWs.Listener {
         for (Enumeration e = chats.elements(); e.hasMoreElements();) {
             ((ChatScreen) e.nextElement()).onConnectionLost();
         }
+        markAllPendingFailed();
         if (ws != null) {
             ws.stop();
             ws = null;

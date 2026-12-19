@@ -38,6 +38,7 @@ public class ListView extends Widget {
     public Runnable onSelect;
 
     private int pressY = -1;
+    private int pressX = -1;
     private int pressScroll = 0;
     private int pressIdx = -1;
     private boolean dragged = false;
@@ -207,6 +208,7 @@ public class ListView extends Widget {
             return false;
         }
         pressY = py;
+        pressX = px;
         pressScroll = scrollPx;
         pressIdx = -1;
         dragged = false;
@@ -222,13 +224,16 @@ public class ListView extends Widget {
         return true;
     }
 
-    public void drag(int py) {
+    public void drag(int px, int py) {
         if (pressY < 0) {
             return;
         }
         int d = pressY - py;
-        if (d < -4 || d > 4) {
+        if (d < -4 || d > 4 || Math.abs(px - pressX) > 4
+                || !pointerHit(px, py)) {
             dragged = true;
+        }
+        if (dragged) {
             scrollPx = pressScroll + d;
             clampScroll();
             repaint();

@@ -72,6 +72,7 @@ abstract class RowList {
     private final Tab owner;
 
     private int pressY = -1;
+    private int pressX = -1;
     private int pressScroll = 0;
     private int pressIdx = -1;
     private boolean dragged = false;
@@ -163,6 +164,7 @@ abstract class RowList {
             return false;
         }
         pressY = py;
+        pressX = px;
         pressScroll = scrollPx;
         pressIdx = rowAt(px, py);
         dragged = false;
@@ -173,13 +175,16 @@ abstract class RowList {
         return true;
     }
 
-    void drag(int py) {
+    void drag(int px, int py) {
         if (pressY < 0) {
             return;
         }
         int d = pressY - py;
-        if (d < -4 || d > 4) {
+        if (d < -4 || d > 4 || Math.abs(px - pressX) > 4
+                || px < x || px >= x + width || py < y || py >= y + height) {
             dragged = true;
+        }
+        if (dragged) {
             scrollPx = pressScroll + d;
             if (scrollPx < 0) {
                 scrollPx = 0;
@@ -389,7 +394,7 @@ class MsgTab extends Tab {
     }
 
     void pointerDragged(int px, int py) {
-        list.drag(py);
+        list.drag(px, py);
     }
 
     void pointerReleased(int px, int py) {
@@ -503,7 +508,7 @@ class FriendsTab extends Tab {
     }
 
     void pointerDragged(int px, int py) {
-        list.drag(py);
+        list.drag(px, py);
     }
 
     void pointerReleased(int px, int py) {
@@ -615,7 +620,7 @@ class GroupsTab extends Tab {
     }
 
     void pointerDragged(int px, int py) {
-        list.drag(py);
+        list.drag(px, py);
     }
 
     void pointerReleased(int px, int py) {

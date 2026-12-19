@@ -1242,6 +1242,33 @@ public class ChatScreen extends Screen {
     }
 
     /** 命中多图气泡中的第几个槽;只按当前列表布局的纵坐标判断。 */
+    private int messageTop(Message target) {
+        int idx = msgs.indexOf(target);
+        if (idx < 0) {
+            return -1;
+        }
+        int y = msgAreaY + msgAreaH - 4 - totalH + scrollPx;
+        for (int i = 0; i < idx; i++) {
+            y += msgHeight((Message) msgs.elementAt(i),
+                    (Vector) msgLines.elementAt(i)) + 8;
+        }
+        return y + senderLineH(target);
+    }
+
+    private boolean hitForwardCard(Message m, int px, int py) {
+        if (m == null || m.state != Message.ST_NORMAL || !hasForwardCard(m)) {
+            return false;
+        }
+        int top = messageTop(m);
+        if (top < 0) {
+            return false;
+        }
+        int bw = Math.min(maxBubbleW(), 180);
+        int bx = m.me ? w - 8 - bw - (selectionMode ? 24 : 0) : 26;
+        int bh = 56 + (hasReply(m) ? replyExtraH() : 0);
+        return px >= bx && px < bx + bw && py >= top && py < top + bh;
+    }
+
     private int mediaPartIndexAt(Message target, int py) {
         int idx = msgs.indexOf(target);
         if (idx < 0) {
@@ -2961,6 +2988,24 @@ public class ChatScreen extends Screen {
         t.start();
     }
 
+    private void saveMessageParts(Message m) {
+        if (saving != null) {
+            ui.alert("正在保存中,请稍候");
+            return;
+        }
+        SaveState st = new SaveState();
+        st.tasks = new Vector();
+        for (int i = 0; i < m.mediaParts.size(); i++) {
+            Message.MediaPart part = (Message.MediaPart) m.mediaParts.elementAt(i);
+            SaveTask task = new SaveTask();
+            task.url = part.url;
+            task.label = "图片 " + (i + 1) + "/" + m.mediaParts.size();
+            st.tasks.addElement(task);
+        }
+        saving = st;
+        nextSave(st);
+    }
+
     private static String saveExtForUrl(String url) {
         String lower = url.toLowerCase();
         if (lower.indexOf(".png") >= 0) {
@@ -3345,7 +3390,7 @@ public class ChatScreen extends Screen {
                     }
                 }
                 if (!longPress && tapAny != null
-                        && messageForwardId(tapAny) != null) {
+                        && hitForwardCard(tapAny, px, py)) {
                     Message fw = tapAny;
                     tapAny = null;
                     tapCandidate = null;
@@ -3487,6 +3532,10 @@ public class ChatScreen extends Screen {
 
     /** 下载原始字节并写入手机存储 */
     private void saveMedia(final Message m) {
+        if (hasMediaParts(m)) {
+            saveMessageParts(m);
+            return;
+        }
         if (m.mediaUrl == null || m.mediaUrl.length() == 0
                 || m.mediaUrl.startsWith("demo") || m.mediaUrl.startsWith("local")) {
             ui.alert("该内容无法保存(本地/演示数据)");

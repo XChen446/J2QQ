@@ -301,7 +301,7 @@ public abstract class Screen {
 
     public void pointerDragged(int px, int py) {
         if (dragList != null) {
-            dragList.drag(py);
+            dragList.drag(px, py);
         }
     }
 

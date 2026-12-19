@@ -141,7 +141,7 @@ public class PickerScreen extends Screen {
     }
 
     public void pointerDragged(int px, int py) {
-        list.drag(py);
+        list.drag(px, py);
     }
 
     public void pointerReleased(int px, int py) {

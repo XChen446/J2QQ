@@ -46,7 +46,7 @@
 需要 JDK（8 以上均可，本仓库在 JDK 25 上验证）。
 
 ```bat
-check.bat     :: 语法检查 + 全部离线自测（340 项断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP）
+check.bat     :: 语法检查 + 全部离线自测（352 项断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP）
 build.bat     :: 编译 + 打包 + 校验 + 生成 jad
 ```
 

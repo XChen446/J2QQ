@@ -45,7 +45,7 @@ J2ME 手机 ←OneBot 11 over WebSocket→ 协议端
 ### 2.2 构建
 
 ```bat
-check.bat    :: 语法检查 + 340 项离线断言
+check.bat    :: 语法检查 + 352 项离线断言
 build.bat    :: stubs -> 编译 -> jar -> 类文件后处理 -> 校验 -> jad
 ```
 
@@ -259,7 +259,7 @@ j2qq/
 ## 8. 怎么验证
 
 ```bat
-check.bat     :: 语法 + 340 项断言（0-RTT 用例需要环境里有 openssl,没有则 SKIP）,应当几秒内退出 0
+check.bat     :: 语法 + 352 项断言（0-RTT 用例需要环境里有 openssl,没有则 SKIP）,应当几秒内退出 0
 build.bat     :: 产物 bin\J2QQ.jar + bin\J2QQ.jad（已含 ClassFixer）
 ```
 
@@ -588,7 +588,16 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 
 - `ForwardEntry` 增加 `nested` / `nestedTitle`；EventParser 递归扫描 node content 里的 `node`/`forward` 子段，最多展开 3 层。
 - 正文用 `Segment.toTextForForward` 跳过嵌套卡片段，避免把 `[聊天记录]` 混进外层文字。
-- `ForwardViewScreen` 在每条记录下画嵌套卡片（标题 + 条数），点击继续 push 新页；node/forward 直接展开，`json` 的 `com.tencent.multimsg` 卡片提取 `meta.detail.resid` 后再请求 `get_forward_msg`；XML `viewMultiMsg` 卡片解析 title/summary，m_resid 为空时明确提示协议端未提供可展开内容。4+4+4 项断言，OneBot 134、总 340。
+- `ForwardViewScreen` 在每条记录下画嵌套卡片（标题 + 条数），点击继续 push 新页；node/forward 直接展开，`json` 的 `com.tencent.multimsg` 卡片提取 `meta.detail.resid` 后再请求 `get_forward_msg`；XML `viewMultiMsg` 卡片解析 title/summary，m_resid 为空时明确提示协议端未提供可展开内容。4+4+4 项断言；当前 OneBot 142、总 352（详见 8.27）。
+
+## 8.27 独立评审修复（本轮）
+
+- Blocker：javac 8 的 `StringBuilder` 常量池引用在 49 个 class 中出现，`ClassFixer` 统一重写为 `StringBuffer`，`ClassCheck` 拒绝 `StringBuilder/CharSequence/Appendable/Iterable/HashMap/concurrent`；KEmulator 可启动列表。
+- High：`ListView` 只有按下/松手同一有效行且未拖动才触发，空白处不再激活旧选项；转发选择页显示好友/群号。
+- High：`Api.stop()` 明确失败在途回调；转发/批量收藏绑定 `connectionEpoch`，断线/换号中止并结算；`get_msg` 长消息直接取 `message` 数组，绕过 32 段展示上限。
+- Medium：转发记录页卡片按实际矩形命中、迟到响应先校验当前页；引用支持负编号、回显后重算高度、重发保留 reply/at；多选集随裁剪/撤回清理；转发不标记目标已读；多图按槽打开/保存，写盘移出 UI 线程；同条记录内联子树与资源卡片并列显示；混合正文与多图共存；合并转发最多 50 条。
+- 测试：OneBot 142、Api 42、总数 352；`check.bat`/`build.bat` 通过，jar 约 351KB。
+- 已知边界：`get_forward_msg` 仍先物化完整响应再限 50 条；`rawSegments` 只限顶层 32 段，未限制整棵消息树字节数；多图每条约 4 个缩放图槽；`HttpApiSelfTest` 仍以 exchange 直测，两个包装方法未单独直测。
 
 ## 9. 合规
 

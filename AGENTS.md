@@ -28,7 +28,7 @@
   3. `src/` 下不存在对 `Protocol` / `NetThread` / `Session.login` 的引用。
 - 当前仓库只有 `src/` 是活代码；旧的客户端/桥/私服/部署脚本留在 `legacy/`，**已 gitignore，不在构建和运行路径中，也绝不作为参考实现**。
 - 已实现功能：私聊/群聊文本、图片、收藏表情、JSR-135 语音发送；历史回填和向上分页；撤回；群通知/戳一戳；会话列表 RMS 缓存和冷启动近似未读；好友分组、群列表；群头像和群聊发言人；全屏看图；自带 TLS 1.0–1.3（含会话恢复和 0-RTT）；断线重连；后台保活设置；离线演示模式。
-- 唯一门禁是 `check.bat`（当前 340 项断言）；产物只通过 `build.bat` 生成：
+- 唯一门禁是 `check.bat`（当前 352 项断言）；产物只通过 `build.bat` 生成：
   - `bin/J2QQ.jar`：最终 jar；
   - `bin/J2QQ.jad`：含五条权限。
 - 仍然受限或未做的事项见 §12；不要因为“顺手”去补兜底逻辑。
@@ -55,7 +55,7 @@
 - **class 文件版本必须 ≤ 48**，并且**不能带 `MethodParameters` 属性**：
   - KEmulator 的 `CustomClassAdapter` 拒绝 ≥ 49 的版本；
   - javac 25 会给匿名内部类构造函数写 `MethodParameters`，KEmulator 的 ASM 没实现 `visitParameter`，会以很远的 `NoClassDefFoundError` 爆出来；
-  - `tools/ClassFixer.java` 负责降版本并去掉该属性，`tools/ClassCheck.java` 负责验证。
+  - `tools/ClassFixer.java` 负责降版本、去掉该属性，并把 javac 8 生成的 `StringBuilder` 常量池引用重写成 CLDC 1.1 的 `StringBuffer`；`tools/ClassCheck.java` 负责验证版本、MethodParameters 和 CLDC 禁用类引用。
 - 没有 `preverify`（需要 WTK）：KEmulator 和 J2ME Loader 能吃未 preverify 的 jar；真机需要另外补 `preverify` 和签名。
 - `.bat` 必须 **CRLF + 纯 ASCII**；不要用 LF 保存，也不要在里面写中文注释。修改脚本后注意检查编码。
 - 产物在 `bin/`（gitignore）。构建日志、测试证书、临时 jar 都不入库。
@@ -168,8 +168,8 @@ j2qq/
 │        └─ ForwardViewScreen.java 转发的聊天记录只读页
 ├─ test/                  可在桌面 JDK 直接跑的离线自测
 ├─ tools/stubs/           MIDP 桩库（仅编译用，不打包）
-├─ tools/ClassFixer.java  降 class 版本并去掉 MethodParameters
-├─ tools/ClassCheck.java  校验 jar 里的 class
+├─ tools/ClassFixer.java  降版本/去 MethodParameters/重写 StringBuilder
+├─ tools/ClassCheck.java  校验版本/属性/CLDC 引用
 ├─ tools/make-jad.ps1     生成 jad
 ├─ META-INF/MANIFEST.MF   MIDlet 清单
 ├─ docs/                  历史协议与研究稿（见 §13）
@@ -228,7 +228,7 @@ j2qq/
 补充规则：
 
 - 模型中的“空”与“缺失”：字段多为 `String` 或 `long`，没有统一的 Optional；`Message.id == null` 表示没有 message_id，`seq == 0` 表示协议端未给；`Message.time <= 0` 时 `EventParser` 用客户端当前时间补上。
-- `Message.sender` / `senderId` 只在**群聊且非自己**的消息里由 `EventParser` 填充；自己发的群消息预览会回退到 `Session.user`（`ChatScreen.getLastPreview`）。sender 快照字段（`senderNickname` 等）对所有消息尽力保留，私聊也有。
+- `Message.sender` 只在**群聊且非自己**的消息里由 `EventParser` 填充；`senderId` 对所有消息尽力保留（群聊匿名消息清零），自己发的群消息预览会回退到 `Session.user`。sender 快照字段（`senderNickname` 等）对所有消息尽力保留，私聊也有。
 - `Message.rawSegments` 直接引用解析出的 message 段数组（不存整个事件）；单条超过 32 段不保留并置 `rawSegmentsTruncated=true`，留待 `get_msg` 兜底。
 - 群聊会话预览格式为 `发送者: 内容`（QQ 习惯）；私聊预览就是文本；撤回/系统行不参与预览。
 - `Message.countable()` 排除 `ST_SYSTEM` / `ST_RECALLED` 和空文本。
@@ -363,12 +363,12 @@ j2qq/
 ### 9.1 命令
 
 ```bat
-check.bat    :: 语法检查 + 340 项离线断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP
+check.bat    :: 语法检查 + 352 项离线断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP
 build.bat    :: stubs -> 编译 -> jar -> ClassFixer -> 校验 -> jad
 ```
 
-- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 8 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言 340：
-  - Json 45、WsFrame 39、OneBot 134、Api 38、HttpApi 34、Conversation 10、Voice 8、GifSupport 4、TLS 28。
+- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 8 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言 352：
+  - Json 45、WsFrame 39、OneBot 142、Api 42、HttpApi 34、Conversation 10、Voice 8、GifSupport 4、TLS 28。
 - `build.bat` 七步：stubs → compile client → resources → ClassFixer/ClassCheck → jar + class fix → verify（无 `javax/microedition` + ClassCheck） → jad。
 - 成功标准：`check.bat` 退出 0；`build.bat` 退出 0；生成 `bin/J2QQ.jar` 和 `bin/J2QQ.jad`。
 - 手动复核：
@@ -470,13 +470,14 @@ type bin\J2QQ.jad                       :: 应含 MIDlet-Permissions(socket/http
 - `get_recent_contact` 在部分协议端是占位实现；冷启动未读只能近似。
 - 无证书链校验；无客户端证书/ALPN/HTTP2；TLS 1.2/1.3 会话恢复与 0-RTT 只按现有自测范围验证。
 - 消息正文不持久化；没有本地消息搜索；未读只在本次运行准确。
+- 转发记录/长消息的内存边界：`get_forward_msg` 仍先物化完整响应再按 50 条显示；`rawSegments` 只限顶层 32 段，未限制整棵消息树字节数；多图消息每条约保留 4 个缩放图槽。
 - `legacy/` 里是旧部署材料（含历史凭据），不能作为发布内容。
 
 ## 13. 文档索引
 
 - [README.md](README.md)：安装、部署前提、构建、功能、限制、模拟器说明。
 - [HANDOVER.md](HANDOVER.md)：项目历史、决策依据、验收记录、详细 TLS/协议/缓存/历史/语音说明。
-- [docs/message-capabilities.md](docs/message-capabilities.md)：消息帧能力、消息操作矩阵、模型改动候选（部分实现，进度见 §9）。
+- [docs/message-capabilities.md](docs/message-capabilities.md)：消息帧能力、消息操作矩阵、当前实现与已知边界。
 - [docs/protocol-j2qq-legacy.md](docs/protocol-j2qq-legacy.md)：旧的私有行协议 v1 存档；**已废弃，仅作历史参考**。
 - 旧的 `docs/frp-tunnel.md`（旧网关端口 5934 时代的穿透说明）已移除；现在客户端直连协议端的 `ws://`/`wss://`，不再需要这条网关链路。
 - 如果新增文档：放在 `docs/`，并在 README 与本文的文档索引里各加一条链接。

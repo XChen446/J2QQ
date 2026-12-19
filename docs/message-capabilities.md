@@ -1,6 +1,6 @@
 # 消息帧能力与消息操作调研
 
-> 状态：**已实现**。M1–M5、A1–A2、I1–I10、R1–R5、B1–B2、V1–V3 全部落地；这是功能取舍和模型演进的底稿，不是用户手册。
+> 状态：**已实现，边界已核对**。27 项均落地；内存/协议端证据分级见 §7 与 §9。这是功能取舍和模型演进的底稿，不是用户手册。
 >
 > 依据：
 > - OneBot 11 标准：`api/public.md`、`message/segment.md`、`event/message.md`
@@ -169,17 +169,19 @@ id / seq / time / me / text / media / mediaUrl / sender / senderId / gif
 - 优点：不增聊天内存。
 - 风险：多一次 HTTP 请求；老消息/协议端可能取不回；需要协议端实现标准 `get_msg`。
 
-已选方向：**活跃消息保留 rawSegments 为主，`get_msg` 兜底**（尚未实现）。这样回复引用、表情 id、多段媒体、群头衔等都有原始依据；不保存整个事件，只保存消息段数组和必要的 sender 字段。
+已选方向：**活跃消息保留 rawSegments 为主，`get_msg` 兜底**（已实现；长消息从 get_msg 响应直接取 message 数组）。这样回复引用、表情 id、多段媒体、群头衔等都有原始依据；不保存整个事件，只保存消息段数组和必要的 sender 字段。
 
-## 7. 当前实现缺口（供下一步排期）
+## 7. 当前实现与已知边界
 
-1. `Message` 原始段、sender 快照和事件级元数据已补（M1–M5）。
-2. A1 已补 `HttpApi.getMsg` 包装（A2 同时补 `getForwardMsg`）；尚未接入转发/展示调用点。
-3. `EVT_SYS` 已接 UI `alert`，撤回失败会显示协议端错误（I5）。
-4. 长按菜单已改为任意消息通用菜单（I1）；撤回仍**不做本地时间/权限判断**，只依赖服务端回执。
-5. 目标会话选择页已补（I6，ForwardPickerScreen）；逐条转发的发送链路已接（I7，rawSegments 优先/get_msg 兜底）。
-6. JSR-75 `FileConnection` 保存文件需要核对 jad 是否补 `javax.microedition.io.Connector.file` 权限。
-7. 多选模式与选择集已实现（I2）；选择态底栏已接「逐条转发」「合并转发」「保存到手机」「退出」；收藏（B1）待补。
+1. M1–M5：`rawSegments`、sender 快照、事件级元数据、回显合并均已接；单条只保留最多 32 个顶层段，每会话 500 条消息、最多 24 个 ChatScreen。**没有整棵消息树/HTTP 响应字节预算**。
+2. A1/A2：`get_msg`/`get_forward_msg` 包装已接入转发展开；长消息转发直接从响应取 `message` 数组，绕过 32 段展示上限；`node/forward` 内联、`com.tencent.multimsg` JSON、`viewMultiMsg` XML 都有路径，XML 无 `m_resid` 时只展示并提示不可展开。
+3. I5：撤回失败走 `EVT_SYS` 到 UI `alert`，客户端不做本地时间/权限判断。
+4. I1：长按菜单只对可操作状态（非系统/已撤回）开放，撤回仍只依赖服务端回执。
+5. I6/I7：目标选择页带好友/群号，按下/松手命中同一行才选定；逐条转发按原段优先、`get_msg` 兜底。
+6. JSR-75 `Connector.file` 权限已在 jad 的第 5 条补齐；保存写盘在下载工作线程，UI 只收结果。
+7. I2/I3/I9/I10：多选、选择底栏、按媒体槽保存与文件级进度/失败汇总均已接；收藏/精华作为扩展动作尽力而为。
+8. 已知内存边界：`get_forward_msg` 仍先物化完整响应，再按 50 条显示（标题会标“前 N/共 M 条”）；合并转发发送上限 50 条；多图消息最多保留 4 个缩放图槽。未做整棵消息树字节数、响应总字节和全局缩略图预算，列为后续优化。
+9. 协议端证据：A2 的扩展 action 只证明当前测试协议端接受；不保证所有 OneBot 11 实现。
 
 ## 8. 已定 / 待定
 
@@ -188,11 +190,11 @@ id / seq / time / me / text / media / mediaUrl / sender / senderId / gif
 - 已澄清："保存到手机"是本地保存，不是多设备传输。
 - 尽力而为（收藏、设为精华）：客户端只管发对应扩展 action；不做能力探测/开关/权限预判，报错让客户端认得并显示。
 - 不混淆：`face.id` 是消息正文里的 QQ 内置表情段（`type=face`），**不是**“表情回应”；表情回应是 `set_msg_emoji_like` 的消息外状态，标准消息事件里也没有回应列表，本轮不做。
-- 待验证：协议端是否接受 `send_group_msg` 消息数组里的自定义 `node`；`get_msg` 的可取回范围；JSR-75 文件权限。
+- 已验证：授权群和私聊都接受带 node 的 `send_group_msg`/`send_private_msg`；`get_msg`/`get_forward_msg` 可取回；JSR-75 文件权限已补。证据范围仅限测试协议端。
 
 ## 9. 可执行待办（由本文拉出）
 
-> 按"可独立验收"为一条粗切：共 **27 条** = 主线 25 + 收藏/精华尽力而为 2。全部未开始，优先级为初排。
+> 按"可独立验收"为一条粗切：共 **27 条** = 主线 25 + 收藏/精华尽力而为 2。均已落地；证据等级和已知边界见前文。
 > 已否决的本地删除、表情回应、系统剪贴板复制不列入；纯 UI 细节不单列。
 
 ### 9.1 模型与解析（P0，阻塞后面）
@@ -201,16 +203,16 @@ id / seq / time / me / text / media / mediaUrl / sender / senderId / gif
 - [x] **M2** sender 快照：`nickname`、`card`、`role`、`level`、`title`（私聊发送者信息也要能补）。
 - [x] **M3** 事件级元数据：按需保留 `sub_type`、`anonymous`、`message_type`、`raw_message`、`font`、`message_format`。
 - [x] **M4** 去重/合并路径保留原始段：`addMessage`、`mergeEcho`、`markSent`。
-- [x] **M5** `rawSegments` 内存预算：只存消息段数组和必要 sender 字段，不存整个事件；给 500 条/24 页设上限或压缩方案。
+- [x] **M5** `rawSegments` 上限：只存消息段数组和必要 sender 字段，不存整个事件；单条最多 32 个顶层段、每会话 500 条、最多 24 个 ChatScreen。尚未做整棵消息树/响应字节预算。
 
 ### 9.2 标准 API / 协议（P1~P2）
 
 - [x] **A1** `HttpApi.get_msg(message_id)` 包装，作为 rawSegments 缺失时的兜底。
-- [x] **A2** `get_forward_msg`（P2，读取合并转发卡片里的内容；action 包装已加，支持嵌套记录（node/forward；multimsg JSON 卡片可继续拉取，XML viewMultiMsg 卡片只展示并在无资源时明确提示））。
+- [x] **A2** `get_forward_msg`（P2，读取合并转发卡片里的内容；action 包装已加，支持 node/forward 内联记录、multimsg JSON 卡片和 viewMultiMsg XML 卡片；XML 无 m_resid 时只展示并提示不可展开）。
 
 ### 9.3 交互与操作（P1）
 
-- [x] **I1** 任意消息（不只自己）长按菜单；按消息类型和可用性决定菜单项。
+- [x] **I1** 可操作状态消息（非系统/已撤回，不只自己）长按菜单；按消息类型和可用性决定菜单项。
 - [x] **I2** 多选模式：`selectionMode`、选中集、勾选、标题计数、退出。
 - [x] **I3** 多选时输入栏整体替换为底部操作栏（逐条转发/合并转发/保存到手机/收藏/退出）。
 - [x] **I4** 引用/回复输入态：预览条、取消、发送 `reply` 消息段。
@@ -223,11 +225,11 @@ id / seq / time / me / text / media / mediaUrl / sender / senderId / gif
 
 ### 9.4 富渲染（P1~P2）
 
-- [x] **R1** 气泡内引用条（`reply.id`，点击跳转/定位原消息）。
+- [x] **R1** 气泡内引用条（`reply.id`，支持有符号编号；回显合并后重算行高；点击跳转/定位原消息）。
 - [x] **R2** `face.id` 资源映射；没有资源前至少保留原段可原样转发。
-- [x] **R3** 多图/多段媒体布局。
+- [x] **R3** 多图/多段媒体：最多 4 个可取图片槽，混合正文保留；点击按槽打开，保存按槽展开。
 - [x] **R4** 群头衔/等级/角色标签；颜色按 `level`/`role` 客户端映射。
-- [x] **R5** 匿名、分享、音乐、XML/JSON 等特殊段的展示/兜底。
+- [x] **R5** 匿名、分享、音乐、XML/JSON 等特殊段有摘要/兜底；普通 JSON/XML 无 prompt/title 时只显示通用占位，不解析任意卡片内嵌标题。
 
 ### 9.5 尽力而为（P2，NapCat-only；客户端只管发，报错可见）
 
@@ -237,5 +239,5 @@ id / seq / time / me / text / media / mediaUrl / sender / senderId / gif
 ### 9.6 验证与文档（P1）
 
 - [x] **V1** 核对 JSR-75 `Connector.file` 权限（jad 已补第 5 条权限）。
-- [x] **V2** 真机/协议端兼容性实测：私聊与真实群 `send_group_msg` 的 `node` 数组均已实测，`get_msg` / `get_forward_msg` 可取回；群聊只发 1 条测试消息。
-- [x] **V3** 新纯逻辑单测（原段保留、模型合并、node 组装）、AGENTS/HANDOVER 更新。
+- [x] **V2** 真机/协议端兼容性实测：私聊 `send_private_msg` 与授权群 `send_group_msg` 的 node 数组均实测，`get_msg`/`get_forward_msg` 可取回；`ApiSelfTest` 只证明客户端请求形状，不证明所有协议端。
+- [x] **V3** 新纯逻辑单测（原段保留、模型合并、node 组装）、AGENTS/HANDOVER 更新；`HttpApiSelfTest` 仍以 exchange 直测，两个包装方法未单独直测（已知测试缺口）。

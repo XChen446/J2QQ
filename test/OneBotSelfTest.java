@@ -1,6 +1,7 @@
 import com.qq.client.model.ForwardEntry;
 import com.qq.client.model.Friend;
 import com.qq.client.model.Group;
+import com.qq.client.model.GroupMember;
 import com.qq.client.model.Message;
 import com.qq.client.model.Presence;
 import com.qq.client.net.Json;
@@ -37,6 +38,7 @@ public class OneBotSelfTest {
         testMessageMeta();
         testFriendCodec();
         testGroupCodec();
+        testGroupMember();
         testKeys();
 
         System.out.println();
@@ -534,7 +536,27 @@ public class OneBotSelfTest {
                 back != null && back.toFriend().kind == Friend.KIND_GROUP);
     }
 
-    // ---- 12. 会话键 ----
+    // ---- 12. 群成员 ----
+    private static void testGroupMember() {
+        System.out.println("[12] 群成员模型");
+        GroupMember m = GroupMember.fromMap(parse("{\"user_id\":42,"
+                + "\"nickname\":\"昵称\",\"card\":\"群名片\","
+                + "\"role\":\"admin\",\"title\":\"头衔\","
+                + "\"level\":\"100\",\"join_time\":123}"));
+        check("成员 id", m != null && m.userId == 42L);
+        check("群名片优先显示", m != null && "群名片".equals(m.displayName()));
+        check("成员角色映射", m != null && "管理员".equals(m.roleLabel()));
+        check("头衔/等级/入群时间", m != null && "头衔".equals(m.title)
+                && "100".equals(m.level) && m.joinTime == 123L);
+        GroupMember plain = GroupMember.fromMap(parse("{\"user_id\":43,"
+                + "\"nickname\":\"纯昵称\",\"role\":\"member\"}"));
+        check("无名片退回昵称", plain != null
+                && "纯昵称".equals(plain.displayName())
+                && "成员".equals(plain.roleLabel()));
+        check("无 user_id 丢弃", GroupMember.fromMap(parse("{\"nickname\":\"x\"}")) == null);
+    }
+
+    // ---- 13. 会话键 ----
     private static void testKeys() {
         System.out.println("[12] 会话键 u/g");
         check("私聊键", "u123".equals(Friend.key(123L, Friend.KIND_PRIVATE)));

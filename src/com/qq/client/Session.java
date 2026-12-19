@@ -9,6 +9,7 @@ import javax.microedition.lcdui.Display;
 import com.qq.client.model.Conversation;
 import com.qq.client.model.Friend;
 import com.qq.client.model.Group;
+import com.qq.client.model.GroupMember;
 import com.qq.client.model.Message;
 import com.qq.client.model.Presence;
 import com.qq.client.net.Base64;
@@ -83,6 +84,14 @@ public class Session implements OneBotWs.Listener {
     public static final int EVT_FAVORITES = 37;
     /** get_recent_contact 的近似结果,data: Vector(Conversation) */
     public static final int EVT_RECENT = 35;
+    /** 群成员列表,data: Object[]{Long groupId, Vector(GroupMember), String err} */
+    public static final int EVT_GROUP_MEMBERS = 40;
+    /** 群成员详情,data: Object[]{Long groupId, Long userId, Object data, String err} */
+    public static final int EVT_GROUP_MEMBER_INFO = 41;
+    /** 群文件统计,data: Object[]{Long groupId, Object data, String err} */
+    public static final int EVT_GROUP_FILES = 42;
+    /** 名片赞计数,data: Object[]{Long userId, Object data, String err} */
+    public static final int EVT_PROFILE_LIKE = 43;
 
     /** 内部:探测到的好友分组名表(Long -> String) */
     private static final int EVT_CAPABILITY_CATS = 90;
@@ -1191,6 +1200,105 @@ public class Session implements OneBotWs.Listener {
         } else {
             a.getStrangerInfo(id, cb);
         }
+    }
+
+    /**
+     * 请求群成员列表。响应可能很大,只流式取前 15 个用于资料页宫格;
+     * 失败时发 err 非空的同形事件,由 UI 显示不可用,不造占位成员。
+     */
+    public void requestGroupMembers(final long groupId) {
+        HttpApi a = http;
+        if (a == null || groupId <= 0L) {
+            return;
+        }
+        final int epoch = dataEpoch;
+        final Vector acc = new Vector();
+        a.getGroupMemberList(groupId, new Api.Sink() {
+            public void consume(Json.Reader r) throws java.io.IOException {
+                if (r.skipWs() != '[') {
+                    r.parseValue();
+                    return;
+                }
+                r.streamArray(new Json.ArrayVisitor() {
+                    public void onElement(Object v) throws java.io.IOException {
+                        if (acc.size() >= 15) {
+                            return;
+                        }
+                        GroupMember gm = GroupMember.fromMap(v);
+                        if (gm != null) {
+                            acc.addElement(gm);
+                        }
+                    }
+                });
+            }
+
+            public void done(boolean ok, String message) {
+                if (epoch != dataEpoch) {
+                    return;
+                }
+                if (!ok) {
+                    postEvent(EVT_GROUP_MEMBERS, new Object[] { new Long(groupId),
+                            null, message == null ? "" : message });
+                    return;
+                }
+                postEvent(EVT_GROUP_MEMBERS, new Object[] { new Long(groupId), acc, "" });
+            }
+        });
+    }
+
+    /** 请求群成员详情(群名片/头衔/角色/群等级/入群时间)。 */
+    public void requestGroupMemberInfo(final long groupId, final long userId) {
+        HttpApi a = http;
+        if (a == null || groupId <= 0L || userId <= 0L) {
+            return;
+        }
+        final int epoch = dataEpoch;
+        a.getGroupMemberInfo(groupId, userId, new Api.Result() {
+            public void onResult(Object data, boolean ok, String message) {
+                if (epoch != dataEpoch) {
+                    return;
+                }
+                postEvent(EVT_GROUP_MEMBER_INFO, new Object[] { new Long(groupId),
+                        new Long(userId), ok ? data : null,
+                        ok ? "" : (message == null ? "" : message) });
+            }
+        });
+    }
+
+    /** 群文件统计(扩展动作);失败时不显示这一行,不拿 0 冒充成功。 */
+    public void requestGroupFileInfo(final long groupId) {
+        HttpApi a = http;
+        if (a == null || groupId <= 0L) {
+            return;
+        }
+        final int epoch = dataEpoch;
+        a.getGroupFileSystemInfo(groupId, new Api.Result() {
+            public void onResult(Object data, boolean ok, String message) {
+                if (epoch != dataEpoch) {
+                    return;
+                }
+                postEvent(EVT_GROUP_FILES, new Object[] { new Long(groupId),
+                        ok ? data : null, ok ? "" : (message == null ? "" : message) });
+            }
+        });
+    }
+
+    /** 名片赞计数(扩展动作);失败时资料页只是没有这一行,不装成 0。 */
+    public void requestProfileLike(final long userId) {
+        HttpApi a = http;
+        if (a == null || userId <= 0L) {
+            return;
+        }
+        final int epoch = dataEpoch;
+        a.getProfileLike(userId, new Api.Result() {
+            public void onResult(Object data, boolean ok, String message) {
+                if (epoch != dataEpoch) {
+                    return;
+                }
+                postEvent(EVT_PROFILE_LIKE, new Object[] { new Long(userId),
+                        ok ? data : null, ok ? "" : (message == null ? "" : message) });
+            }
+        });
     }
 
     /**

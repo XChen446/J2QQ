@@ -321,6 +321,54 @@ public final class HttpApi {
         return call("get_group_info", p, cb);
     }
 
+    /** 群成员列表:标准只读动作,响应可能很大,必须用 Sink 流式消费。 */
+    public static Hashtable getGroupMemberListParams(long groupId) {
+        Hashtable p = Api.params();
+        Api.putLong(p, "group_id", groupId);
+        return p;
+    }
+
+    public String getGroupMemberList(long groupId, Api.Sink sink) {
+        return call("get_group_member_list", getGroupMemberListParams(groupId), sink);
+    }
+
+    /** 群成员详情:标准 OneBot 11 动作;群名片/头衔/角色/群等级在 data 里。 */
+    public static Hashtable getGroupMemberInfoParams(long groupId, long userId) {
+        Hashtable p = Api.params();
+        Api.putLong(p, "group_id", groupId);
+        Api.putLong(p, "user_id", userId);
+        Api.putBool(p, "no_cache", true);
+        return p;
+    }
+
+    public String getGroupMemberInfo(long groupId, long userId, Api.Result cb) {
+        return call("get_group_member_info",
+                getGroupMemberInfoParams(groupId, userId), cb);
+    }
+
+    /** 群文件统计:扩展动作;失败就当作没有这个数据,不拿假数字顶上。 */
+    public static Hashtable getGroupFileSystemInfoParams(long groupId) {
+        Hashtable p = Api.params();
+        Api.putLong(p, "group_id", groupId);
+        return p;
+    }
+
+    public String getGroupFileSystemInfo(long groupId, Api.Result cb) {
+        return call("get_group_file_system_info",
+                getGroupFileSystemInfoParams(groupId), cb);
+    }
+
+    /** 名片赞:扩展动作;资料页只读展示计数,不尝试点赞。 */
+    public static Hashtable getProfileLikeParams(long userId) {
+        Hashtable p = Api.params();
+        Api.putLong(p, "user_id", userId);
+        return p;
+    }
+
+    public String getProfileLike(long userId, Api.Result cb) {
+        return call("get_profile_like", getProfileLikeParams(userId), cb);
+    }
+
     /** get_msg:标准只读动作;rawSegments 缺失时按 message_id 取完整消息。 */
     public static Hashtable getMsgParams(String messageId) {
         Hashtable p = Api.params();

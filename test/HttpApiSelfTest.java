@@ -26,6 +26,7 @@ public class HttpApiSelfTest {
         testErrors();
         testKeepAliveAndBasePath();
         testRetryPolicy();
+        testProfileActions();
         testMessageLookupActions();
 
         System.out.println();
@@ -338,8 +339,89 @@ public class HttpApiSelfTest {
         check("404 不重试", !HttpApi.isRetryableStatus(404));
     }
 
+    private static void testProfileActions() throws Exception {
+        System.out.println("[6] 群成员 / 群文件 / 名片赞动作");
+        final ServerSocket ss = new ServerSocket(0);
+        final String[] lines = new String[4];
+        final String[] bodies = new String[4];
+        Thread server = new Thread(new Runnable() {
+            public void run() {
+                try (Socket s = ss.accept()) {
+                    InputStream in = s.getInputStream();
+                    OutputStream out = s.getOutputStream();
+                    for (int i = 0; i < 4; i++) {
+                        Hashtable req = readRequest(in);
+                        lines[i] = (String) req.get("request");
+                        bodies[i] = (String) req.get("body");
+                        String data;
+                        if (i == 0) {
+                            data = "{\"status\":\"ok\",\"retcode\":0,\"data\":[]}";
+                        } else if (i == 1) {
+                            data = "{\"status\":\"ok\",\"retcode\":0,"
+                                    + "\"data\":{\"user_id\":42}}";
+                        } else if (i == 2) {
+                            data = "{\"status\":\"ok\",\"retcode\":0,"
+                                    + "\"data\":{\"file_count\":3}}";
+                        } else {
+                            data = "{\"status\":\"ok\",\"retcode\":0,"
+                                    + "\"data\":{\"voteInfo\":{\"total_count\":7}}}";
+                        }
+                        writeFixed(out, 200, data.getBytes("UTF-8"));
+                    }
+                } catch (Throwable t) {
+                    t.printStackTrace();
+                }
+            }
+        });
+        server.start();
+        Socket sock = new Socket("127.0.0.1", ss.getLocalPort());
+        final boolean[] ok = new boolean[4];
+        final String[] actions = { "get_group_member_list", "get_group_member_info",
+                "get_group_file_system_info", "get_profile_like" };
+        Hashtable[] params = new Hashtable[4];
+        params[0] = HttpApi.getGroupMemberListParams(300000001L);
+        params[1] = HttpApi.getGroupMemberInfoParams(300000001L, 42L);
+        params[2] = HttpApi.getGroupFileSystemInfoParams(300000001L);
+        params[3] = HttpApi.getProfileLikeParams(42L);
+        for (int i = 0; i < 4; i++) {
+            final int index = i;
+            HttpApi.exchange(sock.getInputStream(), sock.getOutputStream(),
+                    "localhost", ss.getLocalPort(), "", actions[i],
+                    Json.stringify(params[i]), "", new Api.Sink() {
+                        public void consume(Json.Reader r) throws IOException {
+                            r.parseValue();
+                        }
+
+                        public void done(boolean good, String why) {
+                            ok[index] = good;
+                        }
+                    });
+        }
+        sock.close();
+        ss.close();
+        server.join(2000);
+        check("get_group_member_list 请求行",
+                "POST /get_group_member_list HTTP/1.1".equals(lines[0]));
+        check("成员列表带 group_id",
+                bodies[0] != null && bodies[0].indexOf("\"group_id\":300000001") >= 0);
+        check("get_group_member_info 请求行",
+                "POST /get_group_member_info HTTP/1.1".equals(lines[1]));
+        check("成员详情带 group_id/user_id",
+                bodies[1] != null && bodies[1].indexOf("\"group_id\":300000001") >= 0
+                        && bodies[1].indexOf("\"user_id\":42") >= 0);
+        check("get_group_file_system_info 请求行",
+                "POST /get_group_file_system_info HTTP/1.1".equals(lines[2]));
+        check("群文件统计带 group_id",
+                bodies[2] != null && bodies[2].indexOf("\"group_id\":300000001") >= 0);
+        check("get_profile_like 请求行",
+                "POST /get_profile_like HTTP/1.1".equals(lines[3]));
+        check("名片赞带 user_id",
+                bodies[3] != null && bodies[3].indexOf("\"user_id\":42") >= 0);
+        check("四个扩展动作都成功", ok[0] && ok[1] && ok[2] && ok[3]);
+    }
+
     private static void testMessageLookupActions() throws Exception {
-        System.out.println("[6] get_msg / get_forward_msg 动作");
+        System.out.println("[7] get_msg / get_forward_msg 动作");
         final ServerSocket ss = new ServerSocket(0);
         final String[] lines = new String[2];
         final String[] bodies = new String[2];

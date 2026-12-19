@@ -45,7 +45,7 @@ J2ME 手机 ←OneBot 11 over WebSocket→ 协议端
 ### 2.2 构建
 
 ```bat
-check.bat    :: 语法检查 + 355 项离线断言
+check.bat    :: 语法检查 + 370 项离线断言
 build.bat    :: stubs -> 编译 -> jar -> 类文件后处理 -> 校验 -> jad
 ```
 
@@ -608,6 +608,22 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - 标题按对象显示「个人资料 / 群资料 / 我的资料」；长昵称按实际字宽截断，避免压到胶囊；错误信息用可折行状态卡显示。
 - 从「我的」页用自己的 key 打开资料页也识别为 self（原先只认 `key == null`），因此标题正确且隐藏发消息按钮。
 - KEmulator 360×640 与 480×800 实测自己的资料、好友资料、群资料三页；`check.bat` 355 项与 `build.bat` 通过（jar 398125 bytes）。
+
+## 8.29 资料页扩展：群成员宫格与真实字段（本轮）
+
+- 新增 `GroupMember` 只读模型(`get_group_member_list` / `get_group_member_info` 的 user_id/nickname/card/role/title/level/join_time；群名片优先显示；角色映射群主/管理员/成员)，并在 `OneBotSelfTest` 加 6 项解析断言。
+- `HttpApi` 增加 `get_group_member_list`(Sink 流式，资料页只留前 15 个)、`get_group_member_info`、`get_group_file_system_info`、`get_profile_like`；`HttpApiSelfTest` 增加 9 项请求行/参数/成功断言。
+- `Session` 增加 `EVT_GROUP_MEMBERS` / `EVT_GROUP_MEMBER_INFO` / `EVT_GROUP_FILES` / `EVT_PROFILE_LIKE`，都带 dataEpoch 检查；所有扩展动作失败只发失败事件或直接忽略对应行，不拿 0/占位数据冒充成功。
+- `ProfileScreen` 改为可滚动页面(标题栏与操作按钮固定，触摸拖动/上下键；内容超出时显示细滚动条)：
+  - 群资料顺序改为「身份卡 → 群成员头像宫格 → 群资料字段」，宫格 5 列、最多 15 人，点成员继续打开带群上下文的成员资料；360×640 下第三行昵称与按钮之间留出可读空间。
+  - 群字段：群号 / 群成员进度 / 群备注 / 群公告(`group_memo`) / 群简介(仅非空) / 建群时间 / 群等级(>0) / 全员禁言 / 群文件统计；group_info 扩展字段缺失时不生成行。
+  - 个人字段：QQ 号 / QID / 名片赞 / 性别 / 年龄 / 等级 / 会员(仅在协议端报告 VIP 时) / 个性签名 / 状态 / 注册时间；从群聊打开成员时再追加群角色 / 群名片 / 群头衔 / 群等级 / 入群时间。
+  - 标题按来源显示「群资料 / 个人资料 / 群成员资料 / 我的资料」；从「我的」页用自己 key 打开也识别为 self，并隐藏「发消息」。
+  - 从成员资料返回时保留已加载数据和滚动位置(再次打开页面/刷新才重置；左软键「刷新」重新拉取)。
+  - 隐私：只读取上述展示字段，不读取/展示 phone_num、email、地区等；所有长文本按实际字宽截断，错误用可折行状态卡显示。
+- SnowLuma 2.4.2-node 只读探测结果(本轮，不写回协议端)：`get_group_info` 已返回 group_remark/group_memo/group_create_time/group_level/group_description/group_all_shut；`get_group_member_list` 48 人群返回 card/role/title/level/join_time；`get_group_file_system_info` 返回 file_count/limit_count；`get_profile_like` 的 voteInfo.total_count 作为「名片赞」。`_get_group_notice` 与 `get_essence_msg_list` 当前上游返回 TLS protocol alert，未接公告列表/精华区；`get_group_album_media_list` 缺 album_id，未接相册。
+- 测试：OneBot 149、HttpApi 43、总 370；`check.bat` 与 `build.bat` 通过；jar 412437 bytes，220 个 class 全为 v48，无 MethodParameters/CLDC 禁用引用。
+- KEmulator nnmod 2.22.1 + SnowLuma 2.4.2-node 实测：360×640 与 480×800 的群资料、群成员资料、好友资料、自己的资料；群成员宫格点击、上下键滚动、封面/按钮固定布局均走通。
 
 ## 9. 合规
 

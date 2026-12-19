@@ -3241,7 +3241,8 @@ public class ChatScreen extends Screen {
             if (px < 30) {
                 ui.back();
             } else {
-                ui.push(new ProfileScreen(friend));
+                ui.push(new ProfileScreen(friend,
+                        session.isGroup(friend) ? friend : null));
             }
             return;
         }

@@ -28,7 +28,7 @@
   3. `src/` 下不存在对 `Protocol` / `NetThread` / `Session.login` 的引用。
 - 当前仓库只有 `src/` 是活代码；旧的客户端/桥/私服/部署脚本留在 `legacy/`，**已 gitignore，不在构建和运行路径中，也绝不作为参考实现**。
 - 已实现功能：私聊/群聊文本、图片、收藏表情、JSR-135 语音发送；历史回填和向上分页；撤回；群通知/戳一戳；会话列表 RMS 缓存和冷启动近似未读；好友分组、群列表；群头像和群聊发言人；全屏看图；自带 TLS 1.0–1.3（含会话恢复和 0-RTT）；断线重连；后台保活设置；离线演示模式。
-- 唯一门禁是 `check.bat`（当前 355 项断言）；产物只通过 `build.bat` 生成：
+- 唯一门禁是 `check.bat`（当前 370 项断言）；产物只通过 `build.bat` 生成：
   - `bin/J2QQ.jar`：最终 jar；
   - `bin/J2QQ.jad`：含五条权限。
 - 仍然受限或未做的事项见 §12；不要因为“顺手”去补兜底逻辑。
@@ -124,6 +124,7 @@ j2qq/
 │  │  ├─ Group.java        get_group_list 的群列表项；toFriend()
 │  │  ├─ Message.java      聊天气泡模型；ST_* / MEDIA_*；图片/语音字段
 │  │  ├─ ForwardEntry.java get_forward_msg 的单条转发记录
+│  │  ├─ GroupMember.java  群成员只读模型(宫格/群内名片)；群名片优先
 │  │  ├─ Conversation.java 会话列表缓存：key/time/unread/lastSeen/preview/hasNew
 │  │  └─ Presence.java     在线状态常量与自身状态推导
 │  ├─ net/
@@ -277,7 +278,7 @@ j2qq/
 ### 6.1 用到的标准动作和事件
 
 - WS 动作（发送/撤回）：`send_private_msg`、`send_group_msg`、`delete_msg`。
-- HTTP 动作（只读）：`get_login_info`、`get_status`、`get_version_info`、`get_friend_list`、`get_group_list`、`get_friends_with_category`、`get_group_info`、`get_stranger_info`、`get_group_msg_history`、`get_friend_msg_history`、`get_msg`、`get_forward_msg`。
+- HTTP 动作（只读）：`get_login_info`、`get_status`、`get_version_info`、`get_friend_list`、`get_group_list`、`get_friends_with_category`、`get_group_info`、`get_stranger_info`、`get_group_member_list`、`get_group_member_info`、`get_group_msg_history`、`get_friend_msg_history`、`get_msg`、`get_forward_msg`；资料页还会尽力调用扩展动作 `get_group_file_system_info`（群文件统计）与 `get_profile_like`（名片赞）。
 - 事件：`message`、`message_sent`、`notice`、`request`、`meta_event`（含 heartbeat/lifecycle）。`message` 和 `message_sent` 都归一为 `KIND_MESSAGE`；`message_sent` 的私聊对方在 `target_id`；群消息忽略 `target_id`。
 - `get_friend_list` 只有 `user_id` / `nickname` / `remark`：没有分组、没有在线状态。
 - 历史接口返回的条目没有 `post_type`，但字段形状和 message 一样；`EventParser` 也接受这种条目（必须走同一套解析，否则会是两套消息模型）。
@@ -311,6 +312,7 @@ j2qq/
 - `get_friends_with_category` / `get_group_msg_history` / `get_friend_msg_history` 是 README 声明的前提条件。代码里没有降级分支；失败时只是没有分组/历史；不要加“猜协议端”或“退回 WS”的代码。
 - `fetch_custom_face`（可选）：数据是图片 URL 字符串数组；客户端自己下载（自带 TLS 取 qpic），以 `base64://` 放进 image 段发送。URL 直发不可靠。不支持时面板为空。
 - `get_recent_contact`（可选）：冷启动与 `lastSeen` 比较得到 `hasNew` 近似；协议端可能只有占位实现（返回空数组），不能据此判断真实未读。
+- 资料页扩展（可选）：`get_group_member_list` / `get_group_member_info` 是标准 OneBot 11 动作，分别用于群成员宫格和群内名片/头衔/角色/等级；`get_group_file_system_info` / `get_profile_like` 以及 `get_group_info` 的 `group_remark` / `group_memo` / `group_create_time` / `group_level` / `group_description` / `group_all_shut` 属于 SnowLuma/NapCat 扩展。字段缺失或动作失败时对应行/卡片直接不显示，绝不填 0 或假值；手机号、邮箱、地区等隐私字段不读取、不展示。
 - 旧私有协议、私服登录、好友请求、动态/空间等已经退役；没有“兼容开关”。
 
 ## 7. TLS / wss
@@ -336,6 +338,7 @@ j2qq/
 ## 8. UI 与交互（自绘 Canvas）
 
 - 全屏 `Canvas`（`UIManager`）；目标 360×640 触屏优先。主界面四标签：**消息 / 好友 / 群 / 我的**；另有连接页、资料页、设置页、相册/文件选择页。
+- `ProfileScreen`：浅蓝渐变封面 + 身份卡（96/80px 头像、昵称、QQ/群号胶囊）。内容在标题栏与底部按钮之间滚动（触摸拖动/上下键）；个人资料显示 QQ 号 / QID / 名片赞 / 性别 / 年龄 / 等级 / 会员 / 个性签名 / 状态 / 注册时间；群资料显示群号 / 成员进度 / 群备注 / 群公告(`group_memo`) / 群简介 / 建群时间 / 群等级 / 全员禁言 / 群文件统计，以及最多 15 个成员头像宫格。从群聊进入成员资料会补群角色 / 群名片 / 群头衔 / 群等级 / 入群时间；点宫格里的成员可继续打开其资料。缺失字段不生成假行。
 - `ChatScreen` 的主要行为：
   - 左右气泡 + 头像；群聊气泡显示发言人，群聊头像圆形，私聊/好友/用户头像方形（回退首字同样分圆/方）。
   - 长按任意消息弹通用菜单（多选/引用/保存/撤回/重发，按类型与可用性）；多选模式在消息右侧打勾、标题显示「已选 N 项」、输入栏换为选择态底栏，己方气泡左移 24px 让出勾选列，底栏「逐条转发」进入目标选择页后按原段或 get_msg 逐条重发；「合并转发」拼 node 段后发送；「保存到手机」逐条 loadRaw→FileUtil 落盘并显示进度/失败汇总；「收藏」调 create_collection；底部/返回可退出。长按菜单还含「设为精华」的尽力而为入口。长按别人头像把 `@昵称 ` 插入输入框，发送时由 `Segment.textWithMentions` 组装成 `at` 段（群聊用 `senderId`，私聊用对方 id；id 无效退化为普通文本）。引用回复在输入栏上方显示预览条，发送时首段为 `reply` 段；`EVT_SYS` 的失败提示由 UI `alert` 显示。
@@ -364,12 +367,12 @@ j2qq/
 ### 9.1 命令
 
 ```bat
-check.bat    :: 语法检查 + 355 项离线断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP
+check.bat    :: 语法检查 + 370 项离线断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP
 build.bat    :: stubs -> 编译 -> jar -> ClassFixer -> 校验 -> jad
 ```
 
-- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 8 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言 355：
-  - Json 45、WsFrame 39、OneBot 143、Api 44、HttpApi 34、Conversation 10、Voice 8、GifSupport 4、TLS 28。
+- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 8 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言 370：
+  - Json 45、WsFrame 39、OneBot 149、Api 44、HttpApi 43、Conversation 10、Voice 8、GifSupport 4、TLS 28。
 - `build.bat` 七步：stubs → compile client → resources → ClassFixer/ClassCheck → jar + class fix → verify（无 `javax/microedition` + ClassCheck） → jad。
 - 成功标准：`check.bat` 退出 0；`build.bat` 退出 0；生成 `bin/J2QQ.jar` 和 `bin/J2QQ.jad`。
 - 手动复核：
@@ -469,6 +472,7 @@ type bin\J2QQ.jad                       :: 应含 MIDlet-Permissions(socket/http
 - 接收到的 `at` 段仍只显示 `@QQ号`，没有解析群成员昵称；发送端长按头像已可组装真正的 `at` 段（输入框里显示 `@昵称 `）。
 - GIF 不支持聊天列表自动播放。全屏看图会尝试设备 MMAPI 的 `image/gif` 原生播放（源码 `NativeGifPlayer`）；设备不支持时只显示首帧并提示。KEmulator 的 MMAPI 不支持 `image/gif`。
 - `get_recent_contact` 在部分协议端是占位实现；冷启动未读只能近似。
+- 资料页的群成员宫格最多展示前 15 人；`get_group_member_list` 仍受 HTTP 1MB 响应上限约束，超大群会显示成员读取失败而不是截成假列表。群文件统计/名片赞/群备注/群公告/建群时间等属于协议端扩展，缺失就不显示。SnowLuma 2.4.2 的 `_get_group_notice` 与 `get_essence_msg_list` 当前上游报 TLS 协议告警，所以没有单独的群公告列表/精华消息区；公告文本来自 `get_group_info.group_memo`。群相册需要 album_id，客户端未接入相册列表，不做相册区。
 - 无证书链校验；无客户端证书/ALPN/HTTP2；TLS 1.2/1.3 会话恢复与 0-RTT 只按现有自测范围验证。
 - 消息正文不持久化；没有本地消息搜索；未读只在本次运行准确。
 - **BigInteger 实现**：`com.qq.client.tls.BigInteger` 来自 Bouncy Castle Java ME 源（MIT 风格，第三方声明见 `THIRD_PARTY_NOTICES.md`）；不再依赖 `java.math`。真机仍需验证 WSS 握手和证书路径。

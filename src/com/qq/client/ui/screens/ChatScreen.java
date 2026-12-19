@@ -1632,9 +1632,11 @@ public class ChatScreen extends Screen {
             }
             for (int i = 0; i < m.mediaParts.size(); i++) {
                 Message.MediaPart part = (Message.MediaPart) m.mediaParts.elementAt(i);
-                loadMediaPart(m, i);
                 int pw = mediaPartW(part);
                 int ph = mediaPartH(part);
+                if (py + ph >= msgAreaY - 20 && py <= msgAreaY + msgAreaH + 20) {
+                    loadMediaPart(m, i);
+                }
                 if (part.state == 2 && part.image != null) {
                     g.drawImage((Image) part.image, bx + 6, py, Graphics.TOP | Graphics.LEFT);
                     if (part.gif) {

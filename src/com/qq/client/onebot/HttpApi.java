@@ -37,6 +37,9 @@ public final class HttpApi {
 
     private static final String USER_AGENT = "J2QQ/2.0 (J2ME; CLDC-1.1)";
 
+    /** 单个 HTTP 响应体的硬上限，避免异常大的 data 把 J2ME 堆打穿 */
+    private static final int MAX_RESPONSE_BYTES = 1024 * 1024;
+
     /** 第 retry 次重试前要等多久;-1 表示不再重试 */
     public static int retryDelayMs(int retry) {
         if (retry < 0 || retry >= RETRY_DELAYS.length) {
@@ -687,6 +690,10 @@ public final class HttpApi {
         } else {
             bodyIn = in;
         }
+        if (contentLength > MAX_RESPONSE_BYTES) {
+            throw new HttpException(code, "HTTP 响应体超过 " + MAX_RESPONSE_BYTES + " 字节", false);
+        }
+        bodyIn = new LimitedInput(bodyIn, MAX_RESPONSE_BYTES);
 
         if (code != 200) {
             String snippet = readSnippet(bodyIn, 256);
@@ -803,6 +810,45 @@ public final class HttpApi {
     }
 
     // ---------------- 定长 / chunked 响应体 ----------------
+
+    private static final class LimitedInput extends InputStream {
+
+        private final InputStream in;
+        private int left;
+
+        LimitedInput(InputStream in, int max) {
+            this.in = in;
+            this.left = max;
+        }
+
+        public int read() throws IOException {
+            if (left <= 0) {
+                if (in.read() < 0) {
+                    return -1;
+                }
+                throw new IOException("HTTP 响应体超过 " + MAX_RESPONSE_BYTES + " 字节");
+            }
+            int b = in.read();
+            if (b >= 0) {
+                left--;
+            }
+            return b;
+        }
+
+        public int read(byte[] b, int off, int len) throws IOException {
+            if (left <= 0) {
+                if (in.read() < 0) {
+                    return -1;
+                }
+                throw new IOException("HTTP 响应体超过 " + MAX_RESPONSE_BYTES + " 字节");
+            }
+            int n = in.read(b, off, Math.min(len, left));
+            if (n > 0) {
+                left -= n;
+            }
+            return n;
+        }
+    }
 
     private static final class FixedInput extends InputStream {
 

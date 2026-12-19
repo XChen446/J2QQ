@@ -1,7 +1,6 @@
 package com.qq.client.tls;
 
 import java.io.IOException;
-import java.math.BigInteger;
 
 /**
  * ECDSA over P-256 验签(RFC 6979 不是必需,这里直接算 u1*G + u2*Q)。

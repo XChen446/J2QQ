@@ -1,7 +1,6 @@
 package com.qq.client.tls;
 
 import java.io.IOException;
-import java.math.BigInteger;
 
 /**
  * 从 X.509 证书里取出 RSA 公钥。

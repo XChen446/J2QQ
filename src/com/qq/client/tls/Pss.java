@@ -23,11 +23,11 @@ public final class Pss {
             System.arraycopy(s, 0, t, k - s.length, s.length);
             s = t;
         }
-        java.math.BigInteger si = new java.math.BigInteger(1, s);
+        BigInteger si = new BigInteger(1, s);
         if (si.compareTo(key.n) >= 0) {
             return false;
         }
-        java.math.BigInteger m = si.modPow(key.e, key.n);
+        BigInteger m = si.modPow(key.e, key.n);
         byte[] em = toFixed(m, k);
         return verifyEm(key, em, msg);
     }
@@ -111,7 +111,7 @@ public final class Pss {
         return out;
     }
 
-    private static byte[] toFixed(java.math.BigInteger v, int len) {
+    private static byte[] toFixed(BigInteger v, int len) {
         byte[] raw = v.toByteArray();
         byte[] out = new byte[len];
         if (raw.length >= len) {

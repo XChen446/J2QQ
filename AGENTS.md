@@ -324,7 +324,7 @@ j2qq/
 - 0-RTT：有 `max_early_data_size` 时 `HttpFetch` 把 GET 作为 early data 发出；服务端不接受时握手完成后重发；`TlsConnection.setEarlyData()` 是入口。
 - `ImageLoader` 的 `https://` 走自带 TLS（`HttpsJob` → `HttpFetch`），`http://` 走平台 `HttpConnection`；**旧的 https→http 降级已删**，不要加回来。
 - **限制**：只验证书有效期（notBefore/notAfter），不校验证书链（J2ME 没有根证书库）；`TlsConnection.setPinSha256()` 预留指纹 pin 入口但未接 UI；不支持客户端证书、ALPN/HTTP/2。
-- **标准 CLDC 1.1 阻断**：TLS 使用 `java.math.BigInteger`，但 CLDC 1.1 API 列表没有 `java.math` 包；KEmulator/JDK 验证不代表标准真机。`ws` 不走 TLS；`wss`/HTTPS 需要自研大整数或平台额外提供。`ClassCheck` 对这项依赖打印 WARN，尚未做完整类/方法链接校验。
+- **BigInteger 来源**：TLS 使用同包的 `com.qq.client.tls.BigInteger`，vendored 自 Bouncy Castle Java ME BigInteger（MIT 风格，见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）；不依赖 `java.math`。已移除其 `SecureRandom` 分支和 `toString` 中对 CLDC 1.1 缺失的 `Integer/Long` 重载的引用；TLS 自测直接运行该实现。
 - Cloudflare 命名隧道若开了托管质询，请求必须带 `User-Agent`；`OneBotWs` / `HttpApi` 固定发 `J2QQ/2.0 (J2ME; CLDC-1.1)`。
 - 改 TLS 必须跑 `check.bat` 的第 5 步：JDK `SSLServerSocket` 的版本/套件矩阵 + OpenSSL `s_server` 0-RTT（约 28 项）。
 - **KEmulator 启动**需要至少：
@@ -471,7 +471,7 @@ type bin\J2QQ.jad                       :: 应含 MIDlet-Permissions(socket/http
 - `get_recent_contact` 在部分协议端是占位实现；冷启动未读只能近似。
 - 无证书链校验；无客户端证书/ALPN/HTTP2；TLS 1.2/1.3 会话恢复与 0-RTT 只按现有自测范围验证。
 - 消息正文不持久化；没有本地消息搜索；未读只在本次运行准确。
-- **标准 CLDC 1.1 的 wss/HTTPS 兼容性未解决**：TLS 依赖 `java.math.BigInteger`（非标准 CLDC 1.1）；`ws://` 不受影响，真机 wss 需自研大整数或平台提供。ClassCheck 只打印 WARN，不做完整链接检查。
+- **BigInteger 实现**：`com.qq.client.tls.BigInteger` 来自 Bouncy Castle Java ME 源（MIT 风格，第三方声明见 `THIRD_PARTY_NOTICES.md`）；不再依赖 `java.math`。真机仍需验证 WSS 握手和证书路径。
 - 转发记录/长消息的内存边界：`get_forward_msg` 有 1MB HTTP 响应体硬上限，解析后仍先物化再按 50 条显示；`rawSegments` 限顶层 32 段且整树约 32K 字符；多图消息每条约保留 4 个缩放图槽，只加载视口附近的槽，离开聊天页释放缩略图。
 - `legacy/` 里是旧部署材料（含历史凭据），不能作为发布内容。
 

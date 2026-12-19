@@ -109,6 +109,7 @@ src/com/qq/client/tls/
   让 worker 干别的；连接/TLS/响应头阶段仍阻塞，不做应用层超时（尽力而为）
 
 **限制**：不校验证书链，只校验证书有效期（notBefore/notAfter）——J2ME 没有根证书库。
+TLS 的 `BigInteger` 来自 vendored Bouncy Castle Java ME 源，第三方许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 `TlsConnection.setPinSha256()` 提供了指纹 pin 的入口（按需接 UI）。
 不支持客户端证书、ALPN / HTTP/2。
 
@@ -185,7 +186,7 @@ OneBot 的端口同时提供 HTTP API 与 WS，客户端按动作性质拆分：
 | 项 | 原因 |
 |---|---|
 | 证书链校验 | J2ME 没有根证书库。TLS 只保证加密，不验证服务器身份（可用指纹 pin 加固） |
-| 标准 CLDC 1.1 的 wss/HTTPS | TLS 依赖 `java.math.BigInteger`；标准 CLDC 1.1 没有 `java.math`。`ws://` 不受影响，`wss` 需自研大整数或平台提供。 |
+| 标准 CLDC 1.1 的 wss/HTTPS | TLS 使用自带的 vendored `BigInteger`，不依赖 `java.math`；仍需在目标真机上做最终握手验证。 |
 | 好友在线状态 | `get_friend_list` 只返回 `user_id/nickname/remark`，没有状态字段 |
 | 内置登录（账号密码 / 扫码） | QQ 登录发生在协议端；客户端只连 OneBot |
 | 主动 logout | OneBot 11 没有这个动作，断开连接就是全部 |

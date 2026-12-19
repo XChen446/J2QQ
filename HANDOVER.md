@@ -45,7 +45,7 @@ J2ME 手机 ←OneBot 11 over WebSocket→ 协议端
 ### 2.2 构建
 
 ```bat
-check.bat    :: 语法检查 + 353 项离线断言
+check.bat    :: 语法检查 + 355 项离线断言
 build.bat    :: stubs -> 编译 -> jar -> 类文件后处理 -> 校验 -> jad
 ```
 
@@ -302,7 +302,7 @@ src/com/qq/client/tls/
   TlsConnection.java   TLS 1.0–1.3 握手 + 记录层（CBC/HMAC、GCM、HKDF、0-RTT）
   TlsSession.java      可恢复会话
   TlsSessionCache.java 按主机的进程内缓存
-  P256.java            NIST P-256 ECDHE（雅可比坐标，CLDC 的 BigInteger）
+  P256.java            NIST P-256 ECDHE（雅可比坐标，java.math.BigInteger）
   Ecdsa.java / Pss.java / TlsCert.java   证书公钥、验签、有效期
   Aes.java / AesGcm.java                 AES-128 分组与 GCM
   Sha256/Sha1/Md5/Hmac/Hkdf/TlsPrf.java
@@ -588,15 +588,16 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 
 - `ForwardEntry` 增加 `nested` / `nestedTitle`；EventParser 递归扫描 node content 里的 `node`/`forward` 子段，最多展开 3 层。
 - 正文用 `Segment.toTextForForward` 跳过嵌套卡片段，避免把 `[聊天记录]` 混进外层文字。
-- `ForwardViewScreen` 在每条记录下画嵌套卡片（标题 + 条数），点击继续 push 新页；node/forward 直接展开，`json` 的 `com.tencent.multimsg` 卡片提取 `meta.detail.resid` 后再请求 `get_forward_msg`；XML `viewMultiMsg` 卡片解析 title/summary，m_resid 为空时明确提示协议端未提供可展开内容。4+4+4 项断言；当前 OneBot 143、总 353（详见 8.27）。
+- `ForwardViewScreen` 在每条记录下画嵌套卡片（标题 + 条数），点击继续 push 新页；node/forward 直接展开，`json` 的 `com.tencent.multimsg` 卡片提取 `meta.detail.resid` 后再请求 `get_forward_msg`；XML `viewMultiMsg` 卡片解析 title/summary，m_resid 为空时明确提示协议端未提供可展开内容。4+4+4 项断言；当前 OneBot 143、总 355（详见 8.27）。
 
 ## 8.27 独立评审修复（本轮）
 
 - Blocker：javac 8 的 `StringBuilder` 常量池引用在 49 个 class 中出现，`ClassFixer` 统一重写为 `StringBuffer`，`ClassCheck` 拒绝 `StringBuilder/CharSequence/Appendable/Iterable/HashMap/concurrent`；KEmulator 可启动列表。
-- High：`ListView` 只有按下/松手同一有效行且未拖动才触发，空白处不再激活旧选项；转发选择页显示好友/群号。
-- High：`Api.stop()` 明确失败在途回调；转发/批量收藏绑定 `connectionEpoch`，断线/换号中止并结算；`get_msg` 长消息直接取 `message` 数组，绕过 32 段展示上限。
-- Medium：转发记录页卡片按实际矩形命中、迟到响应先校验当前页；引用支持负编号、回显后重算高度、重发保留 reply/at；多选集随裁剪/撤回清理；转发不标记目标已读；多图按槽打开/保存，写盘移出 UI 线程；同条记录内联子树与资源卡片并列显示；混合正文与多图共存；合并转发最多 50 条。
-- 测试：OneBot 143、Api 42、总数 353；`check.bat`/`build.bat` 通过，jar 约 352KB。
+- High：`ListView` 现在把松手坐标传进 `release`，按下和松手共用行命中（排除边框/列表外），跨行、横移、空白都不触发；转发选择页显示好友/群号。
+- High：`Api.call` 的运行检查与入队同锁，`Pending.settled` 保证只有第一个结算者能回调，stop/发送异常/超时/响应竞态不重复结算；转发选择页打开时记录 epoch，确认和发送前复查 epoch、消息仍在窗口且 `ST_NORMAL`，合并转发遇到失效项中止；`get_msg` 长消息直接取 `message` 数组。
+- Medium：转发记录页卡片按实际矩形命中、迟到响应先校验当前页；引用支持负编号、回显后重算高度、重发保留 reply/at；多选集随裁剪/撤回清理；转发不标记目标已读；多图按槽打开/保存，命中缓存也走后台写盘，离页使在途缩略图失效并释放；同条记录内联子树与资源卡片并列显示；混合正文与多图共存；合并转发在选择页前和确认时都做 50 条预检；选择底栏绘制/命中共用 ceil 边界；未知长度响应 drain 失败不再 done(true)；rawSegments 被字符预算裁掉时 reply/forward/多图说明仍保留。
+- 测试：OneBot 143、Api 44、总数 355；`check.bat`/`build.bat` 通过，jar 约 357KB。
+- 真机阻断（未解决）：TLS 使用 `java.math.BigInteger`，但标准 CLDC 1.1 API 列表没有 `java.math`；`ws://` 不受影响，`wss://`/HTTPS 需自研大整数或平台额外提供。ClassCheck 对这项依赖打印 WARN，不做完整类/方法链接校验。
 - 已知边界：`get_forward_msg` 有 1MB HTTP 响应体硬上限，解析后仍先物化再限 50 条；`rawSegments` 限顶层 32 段且整树约 32K 字符；多图每条约 4 个缩放图槽且按视口加载、离开聊天页释放；`HttpApiSelfTest` 的参数由正式 `getMsgParams`/`getForwardMsgParams` 生成，传输仍走 exchange 直测。
 
 ## 9. 合规

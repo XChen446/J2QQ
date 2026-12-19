@@ -42,6 +42,50 @@ public class ApiSelfTest {
         }
     }
 
+    /** sendText 阻塞到测试放行，然后抛异常，用来复现 stop/发送失败交错 */
+    static final class BlockingFake implements Sender {
+        private final Object gate = new Object();
+        private boolean started;
+        private boolean released;
+
+        public void sendText(String t) {
+            synchronized (gate) {
+                started = true;
+                gate.notifyAll();
+                while (!released) {
+                    try {
+                        gate.wait();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+            }
+            throw new RuntimeException("fake send failure");
+        }
+
+        boolean awaitStart() throws InterruptedException {
+            synchronized (gate) {
+                long end = System.currentTimeMillis() + 2000L;
+                while (!started) {
+                    long left = end - System.currentTimeMillis();
+                    if (left <= 0) {
+                        return false;
+                    }
+                    gate.wait(left);
+                }
+                return true;
+            }
+        }
+
+        void release() {
+            synchronized (gate) {
+                released = true;
+                gate.notifyAll();
+            }
+        }
+    }
+
     public static void main(String[] args) {
         try {
             runAll();
@@ -66,6 +110,30 @@ public class ApiSelfTest {
         testSerialQueue();
         testEventRouting();
         testStopFailsPending();
+        testStopDuringSend();
+    }
+
+    private static void testStopDuringSend() throws Exception {
+        System.out.println("[9] stop 与发送异常不重复结算");
+        BlockingFake f = new BlockingFake();
+        final Api api = new Api(f);
+        final int[] count = { 0 };
+        Api.Result cb = new Api.Result() {
+            public void onResult(Object data, boolean ok, String message) {
+                count[0]++;
+            }
+        };
+        Thread t = new Thread(new Runnable() {
+            public void run() {
+                api.getStatus(cb);
+            }
+        });
+        t.start();
+        check("发送已开始", f.awaitStart());
+        api.stop();
+        f.release();
+        t.join(3000L);
+        check("同一请求只结算一次", count[0] == 1);
     }
 
     private static void testStopFailsPending() throws Exception {

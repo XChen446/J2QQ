@@ -43,10 +43,10 @@
 
 ## 2. 构建
 
-需要 JDK（8 以上均可，本仓库在 JDK 25 上验证）。
+需要 JDK 24+ 构建工具（`ClassFixer`/`ClassCheck` 使用 `java.lang.classfile`；本仓库在 JDK 25.0.3 验证）。客户端源码仍以 `-source 8 -target 8` 编译；JDK 8/17/21 不能直接跑完整 `build.bat`。
 
 ```bat
-check.bat     :: 语法检查 + 全部离线自测（352 项断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP）
+check.bat     :: 语法检查 + 全部离线自测（355 项断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP）
 build.bat     :: 编译 + 打包 + 校验 + 生成 jad
 ```
 
@@ -185,6 +185,7 @@ OneBot 的端口同时提供 HTTP API 与 WS，客户端按动作性质拆分：
 | 项 | 原因 |
 |---|---|
 | 证书链校验 | J2ME 没有根证书库。TLS 只保证加密，不验证服务器身份（可用指纹 pin 加固） |
+| 标准 CLDC 1.1 的 wss/HTTPS | TLS 依赖 `java.math.BigInteger`；标准 CLDC 1.1 没有 `java.math`。`ws://` 不受影响，`wss` 需自研大整数或平台提供。 |
 | 好友在线状态 | `get_friend_list` 只返回 `user_id/nickname/remark`，没有状态字段 |
 | 内置登录（账号密码 / 扫码） | QQ 登录发生在协议端；客户端只连 OneBot |
 | 主动 logout | OneBot 11 没有这个动作，断开连接就是全部 |
@@ -205,7 +206,7 @@ OneBot 的端口同时提供 HTTP API 与 WS，客户端按动作性质拆分：
 
 | 项 | 获取方式 | 用途 / 说明 |
 |---|---|---|
-| JDK 8+（推荐 17/21/25） | [Eclipse Temurin](https://adoptium.net/temurin/releases/) | 编译、`check.bat`、`build.bat`；`java -version` 和 `javac -version` 能运行即可。仓库不含 WTK，构建用 `tools/stubs` 桩库。 |
+| JDK 24+（本仓库用 25.0.3） | [Eclipse Temurin](https://adoptium.net/temurin/releases/) | 编译、`check.bat`、`build.bat`；`ClassFixer`/`ClassCheck` 依赖 `java.lang.classfile`。仓库不含 WTK，构建用 `tools/stubs` 桩库。 |
 | Git for Windows（可选） | [git-scm.com](https://git-scm.com/download/win) | 自带 `openssl`，供 `check.bat` 的 0-RTT 用例；没有 OpenSSL 时该组用例会 SKIP，其余自测仍会跑。 |
 | KEmulator nnmod | [GitHub](https://github.com/shinovon/kemulator) / [下载页](https://nnproject.cc/kem/) | 日常 UI/逻辑验证；下载 Windows x64 包，解压后得到 `KEmulator.jar`。 |
 | J2ME Loader | [GitHub releases](https://github.com/nikita36078/J2ME-Loader/releases) | Android 真机近似；安装 APK，把 `bin/J2QQ.jar` 拷到手机后用 J2ME Loader 打开。 |

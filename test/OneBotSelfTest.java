@@ -486,10 +486,14 @@ public class OneBotSelfTest {
         }
         String charEv = "{\"post_type\":\"message\",\"message_type\":\"private\","
                 + "\"self_id\":10001,\"message_id\":1301,\"user_id\":20002,"
-                + "\"message\":[{\"type\":\"text\",\"data\":{\"text\":\""
+                + "\"message\":[{\"type\":\"reply\",\"data\":{\"id\":-1}},"
+                + "{\"type\":\"forward\",\"data\":{\"id\":\"resBudget\"}},"
+                + "{\"type\":\"text\",\"data\":{\"text\":\""
                 + longText.toString() + "\"}}]}";
         Message cm = EventParser.parse(parse(charEv), 10001L).message;
-        check("rawSegments 字符预算", cm.rawSegments == null && cm.rawSegmentsTruncated);
+        check("rawSegments 字符预算保留元数据", cm.rawSegments == null
+                && cm.rawSegmentsTruncated && cm.replyId == -1L
+                && "resBudget".equals(cm.forwardId));
         Vector longSegs = new Vector();
         for (int i = 0; i < 33; i++) {
             longSegs.addElement("s" + i);

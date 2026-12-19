@@ -66,6 +66,7 @@ public final class Api {
         Hashtable params;
         Sink sink;
         String echo;
+        boolean settled;
     }
 
     public Api(Sender out) {
@@ -144,28 +145,46 @@ public final class Api {
      * Api 不替 Sink 做这个决定,否则就会出现"物化了却没人接"的空洞。
      */
     public String call(String action, Hashtable params, Sink sink) {
-        if (!running) {
-            if (sink != null) {
-                sink.done(false, "连接已关闭");
-            }
-            return "";
-        }
         Pending p = new Pending();
         p.action = action;
         p.params = params;
         p.sink = sink;
+        boolean accepted = false;
         synchronized (lock) {
-            seq++;
-            if (seq < 0) {
-                seq = 1;
+            if (running) {
+                seq++;
+                if (seq < 0) {
+                    seq = 1;
+                }
+                p.echo = Integer.toString(seq);
+                synchronized (queue) {
+                    queue.addElement(p);
+                }
+                accepted = true;
             }
-            p.echo = Integer.toString(seq);
         }
-        synchronized (queue) {
-            queue.addElement(p);
+        if (!accepted) {
+            settle(p, false, "连接已关闭");
+            return "";
         }
         pump();
         return p.echo;
+    }
+
+    /** 只有第一个取得结算权的线程能回调；回调在锁外执行。 */
+    private void settle(Pending p, boolean ok, String why) {
+        if (p == null) {
+            return;
+        }
+        synchronized (lock) {
+            if (p.settled) {
+                return;
+            }
+            p.settled = true;
+        }
+        if (p.sink != null) {
+            p.sink.done(ok, why);
+        }
     }
 
     /** 发下一条(如果有空位) */
@@ -173,7 +192,7 @@ public final class Api {
         Pending p;
         Hashtable req;
         synchronized (lock) {
-            if (current != null) {
+            if (!running || current != null) {
                 return;
             }
             synchronized (queue) {
@@ -187,6 +206,15 @@ public final class Api {
             currentSince = System.currentTimeMillis();
             req = request(p.action, p.params, p.echo);
         }
+        if (!running) {
+            synchronized (lock) {
+                if (current == p) {
+                    current = null;
+                }
+            }
+            settle(p, false, "连接已关闭");
+            return;
+        }
         try {
             out.sendText(Json.stringify(req));
         } catch (Throwable t) {
@@ -196,10 +224,10 @@ public final class Api {
                     current = null;
                 }
             }
-            if (p.sink != null) {
-                p.sink.done(false, "发送失败: " + lastError);
+            settle(p, false, "发送失败: " + lastError);
+            if (running) {
+                pump();
             }
-            pump();
         }
     }
 
@@ -310,11 +338,7 @@ public final class Api {
                     why = "响应数据解析失败: " + describe(t);
                 }
             }
-            if (ok) {
-                p.sink.done(true, "");
-            } else {
-                p.sink.done(false, why);
-            }
+            settle(p, ok, why);
         }
         pump();
     }
@@ -329,30 +353,27 @@ public final class Api {
         synchronized (lock) {
             cur = current;
             current = null;
-        }
-        synchronized (queue) {
-            for (int i = 0; i < queue.size(); i++) {
-                rest.addElement(queue.elementAt(i));
+            synchronized (queue) {
+                for (int i = 0; i < queue.size(); i++) {
+                    rest.addElement(queue.elementAt(i));
+                }
+                queue.removeAllElements();
             }
-            queue.removeAllElements();
         }
-        if (cur != null && cur.sink != null) {
-            cur.sink.done(false, why);
-        }
+        settle(cur, false, why);
         for (int i = 0; i < rest.size(); i++) {
-            Pending p = (Pending) rest.elementAt(i);
-            if (p.sink != null) {
-                p.sink.done(false, why);
-            }
+            settle((Pending) rest.elementAt(i), false, why);
         }
     }
 
     /** 停止看门狗与队列,并把在途请求明确判失败 */
     public void stop() {
-        if (!running) {
-            return;
+        synchronized (lock) {
+            if (!running) {
+                return;
+            }
+            running = false;
         }
-        running = false;
         reset("连接已关闭");
     }
 
@@ -377,10 +398,10 @@ public final class Api {
                     }
                     if (timedOut != null) {
                         lastError = "响应超时: " + timedOut.action;
-                        if (timedOut.sink != null) {
-                            timedOut.sink.done(false, "响应超时");
+                        settle(timedOut, false, "响应超时");
+                        if (running) {
+                            pump();
                         }
-                        pump();
                     }
                 }
             }

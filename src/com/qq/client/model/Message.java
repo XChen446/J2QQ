@@ -61,6 +61,10 @@ public class Message {
     public Vector rawSegments;
     /** 原始段超过单条上限,故意不保留;需要时按 message_id 走 get_msg */
     public boolean rawSegmentsTruncated;
+    /** 原始段被预算裁掉时仍保留的可展示元数据 */
+    public long replyId;
+    public String forwardId;
+    public String mediaCaption = "";
     /** 单条消息最多保留 32 段:按 500 条/24 页的内存预算守住上限 */
     public static final int MAX_RAW_SEGMENTS = 32;
     /** 单条消息原始段树最多保留约 32K 字符,防止超长文本/嵌套子树占住内存 */
@@ -116,6 +120,15 @@ public class Message {
             rawSegmentsTruncated = false;
         } else if (rawSegments == null && src.rawSegmentsTruncated) {
             rawSegmentsTruncated = true;
+        }
+        if (replyId == 0L && src.replyId != 0L) {
+            replyId = src.replyId;
+        }
+        if (blank(forwardId) && !blank(src.forwardId)) {
+            forwardId = src.forwardId;
+        }
+        if (blank(mediaCaption) && !blank(src.mediaCaption)) {
+            mediaCaption = src.mediaCaption;
         }
         if (blank(senderNickname) && !blank(src.senderNickname)) {
             senderNickname = src.senderNickname;

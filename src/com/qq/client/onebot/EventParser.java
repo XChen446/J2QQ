@@ -203,6 +203,8 @@ public final class EventParser {
             }
         }
         if (segs != null) {
+            m.replyId = Segment.replyId(segs);
+            m.forwardId = Segment.forwardId(segs);
             if (segs.size() <= Message.MAX_RAW_SEGMENTS
                     && segmentChars(segs) <= Message.MAX_RAW_SEGMENT_CHARS) {
                 m.rawSegments = segs;
@@ -217,6 +219,7 @@ public final class EventParser {
                     part.url = (String) urls.elementAt(i);
                     m.mediaParts.addElement(part);
                 }
+                m.mediaCaption = Segment.textWithoutImages(segs);
             }
         }
         if (p.key != null && Friend.kindOf(p.key) == Friend.KIND_GROUP && !p.self) {

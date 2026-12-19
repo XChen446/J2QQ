@@ -29,12 +29,18 @@ public final class ClassCheck {
             "java/util/concurrent/"
     };
 
+    /** 非标准 CLDC 1.1 但在 KEmulator/JDK 可用;先警告,不阻断构建。 */
+    private static final String[] WARN_REFS = {
+            "java/math/BigInteger"
+    };
+
     public static void main(String[] args) throws Exception {
         Path jarPath = Path.of(args[0]);
         int maxMajor = args.length > 1 ? Integer.parseInt(args[1]) : 48;
         ClassFile cf = ClassFile.of();
         int n = 0;
         int bad = 0;
+        int warned = 0;
         try (JarFile jar = new JarFile(jarPath.toFile())) {
             var entries = jar.entries();
             while (entries.hasMoreElements()) {
@@ -68,6 +74,12 @@ public final class ClassCheck {
                     bad++;
                     continue;
                 }
+                for (int i = 0; i < WARN_REFS.length; i++) {
+                    if (refs.indexOf(WARN_REFS[i]) >= 0) {
+                        warned++;
+                        break;
+                    }
+                }
                 boolean hasParams = cm.methods().stream()
                         .flatMap(m -> m.attributes().stream())
                         .anyMatch(a -> "MethodParameters".equals(a.attributeName().stringValue()));
@@ -80,6 +92,10 @@ public final class ClassCheck {
         if (bad > 0) {
             System.out.println("  " + bad + " of " + n + " classes are not device-compatible");
             System.exit(1);
+        }
+        if (warned > 0) {
+            System.out.println("      WARN: " + warned + " class(es) reference java/math/BigInteger"
+                    + " (not in standard CLDC 1.1; TLS/wss path)");
         }
         System.out.println("      OK: " + n + " classes, all <= v" + maxMajor
                 + ", no MethodParameters, no CLDC-forbidden refs");

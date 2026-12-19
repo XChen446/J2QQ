@@ -145,7 +145,7 @@ public class PickerScreen extends Screen {
     }
 
     public void pointerReleased(int px, int py) {
-        list.release();
+        list.release(px, py);
     }
 
     public void keyPressed(int keyCode) {

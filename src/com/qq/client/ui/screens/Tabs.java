@@ -73,6 +73,7 @@ abstract class RowList {
 
     private int pressY = -1;
     private int pressScroll = 0;
+    private int pressIdx = -1;
     private boolean dragged = false;
 
     RowList(Tab owner) {
@@ -138,16 +139,35 @@ abstract class RowList {
         }
     }
 
+    private int rowAt(int px, int py) {
+        if (px < x || px >= x + width || py < y || py >= y + height) {
+            return -1;
+        }
+        int rel = py - y + scrollPx;
+        if (rel < 0) {
+            return -1;
+        }
+        int idx = rel / rowH;
+        if (idx < 0 || idx >= rows.size()) {
+            return -1;
+        }
+        int rowTop = y - scrollPx + idx * rowH;
+        if (py < rowTop || py >= rowTop + rowH) {
+            return -1;
+        }
+        return idx;
+    }
+
     boolean pointerPressed(int px, int py) {
-        if (px < x || px > x + width || py < y || py > y + height) {
+        if (px < x || px >= x + width || py < y || py >= y + height) {
             return false;
         }
         pressY = py;
         pressScroll = scrollPx;
+        pressIdx = rowAt(px, py);
         dragged = false;
-        int idx = (py - y + scrollPx) / rowH;
-        if (idx >= 0 && idx < rows.size()) {
-            sel = idx;
+        if (pressIdx >= 0) {
+            sel = pressIdx;
         }
         owner.repaint();
         return true;
@@ -160,22 +180,24 @@ abstract class RowList {
         int d = pressY - py;
         if (d < -4 || d > 4) {
             dragged = true;
+            scrollPx = pressScroll + d;
+            if (scrollPx < 0) {
+                scrollPx = 0;
+            }
+            if (scrollPx > maxScroll()) {
+                scrollPx = maxScroll();
+            }
+            owner.repaint();
         }
-        scrollPx = pressScroll + d;
-        if (scrollPx < 0) {
-            scrollPx = 0;
-        }
-        if (scrollPx > maxScroll()) {
-            scrollPx = maxScroll();
-        }
-        owner.repaint();
     }
 
-    void release() {
-        if (pressY >= 0 && !dragged && sel >= 0 && sel < rows.size()) {
-            tapRow(rows.elementAt(sel));
+    void release(int px, int py) {
+        if (pressY >= 0 && !dragged && pressIdx >= 0 && pressIdx < rows.size()
+                && rowAt(px, py) == pressIdx) {
+            tapRow(rows.elementAt(pressIdx));
         }
         pressY = -1;
+        pressIdx = -1;
     }
 }
 
@@ -371,7 +393,7 @@ class MsgTab extends Tab {
     }
 
     void pointerReleased(int px, int py) {
-        list.release();
+        list.release(px, py);
     }
 
     void onSoftKey() {
@@ -485,7 +507,7 @@ class FriendsTab extends Tab {
     }
 
     void pointerReleased(int px, int py) {
-        list.release();
+        list.release(px, py);
     }
 
     void onSoftKey() {
@@ -597,7 +619,7 @@ class GroupsTab extends Tab {
     }
 
     void pointerReleased(int px, int py) {
-        list.release();
+        list.release(px, py);
     }
 
     void onSoftKey() {

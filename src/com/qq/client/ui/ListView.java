@@ -182,6 +182,26 @@ public class ListView extends Widget {
 
     // ---------------- 触屏 ----------------
 
+    /** 当前坐标命中的有效行；边框、列表外和末行下方都返回 -1。 */
+    private int rowAt(int px, int py) {
+        if (!pointerHit(px, py)) {
+            return -1;
+        }
+        int rel = py - (y + 2) + scrollPx;
+        if (rel < 0) {
+            return -1;
+        }
+        int idx = rel / rowHeight;
+        if (idx < 0 || idx >= items.size()) {
+            return -1;
+        }
+        int rowTop = y + 2 - scrollPx + idx * rowHeight;
+        if (py < rowTop || py >= rowTop + rowHeight) {
+            return -1;
+        }
+        return idx;
+    }
+
     public boolean handlePointer(int px, int py) {
         if (!pointerHit(px, py)) {
             return false;
@@ -190,8 +210,8 @@ public class ListView extends Widget {
         pressScroll = scrollPx;
         pressIdx = -1;
         dragged = false;
-        int idx = (py - (y + 2) + scrollPx) / rowHeight;
-        if (idx >= 0 && idx < items.size()) {
+        int idx = rowAt(px, py);
+        if (idx >= 0) {
             pressIdx = idx;
             sel = idx;
             if (screen != null) {
@@ -215,9 +235,9 @@ public class ListView extends Widget {
         }
     }
 
-    public void release() {
+    public void release(int px, int py) {
         if (pressY >= 0 && !dragged && pressIdx >= 0 && pressIdx == sel
-                && onSelect != null) {
+                && rowAt(px, py) == pressIdx && onSelect != null) {
             onSelect.run();
         }
         pressY = -1;

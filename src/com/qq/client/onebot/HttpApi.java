@@ -729,6 +729,9 @@ public final class HttpApi {
         }
 
         boolean drained = drain(bodyIn);
+        if (!drained) {
+            throw new HttpException(200, "HTTP 响应体读取失败或超过上限", false);
+        }
 
         String status = Json.str(fields, "status");
         int retcode = Json.integer(fields, "retcode", 0);

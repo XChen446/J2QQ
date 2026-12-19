@@ -307,7 +307,7 @@ public abstract class Screen {
 
     public void pointerReleased(int px, int py) {
         if (dragList != null) {
-            dragList.release();
+            dragList.release(px, py);
             dragList = null;
         }
     }

@@ -28,7 +28,7 @@
   3. `src/` 下不存在对 `Protocol` / `NetThread` / `Session.login` 的引用。
 - 当前仓库只有 `src/` 是活代码；旧的客户端/桥/私服/部署脚本留在 `legacy/`，**已 gitignore，不在构建和运行路径中，也绝不作为参考实现**。
 - 已实现功能：私聊/群聊文本、图片、收藏表情、JSR-135 语音发送；历史回填和向上分页；撤回；群通知/戳一戳；会话列表 RMS 缓存和冷启动近似未读；好友分组、群列表；群头像和群聊发言人；全屏看图；自带 TLS 1.0–1.3（含会话恢复和 0-RTT）；断线重连；后台保活设置；离线演示模式。
-- 唯一门禁是 `check.bat`（当前 353 项断言）；产物只通过 `build.bat` 生成：
+- 唯一门禁是 `check.bat`（当前 355 项断言）；产物只通过 `build.bat` 生成：
   - `bin/J2QQ.jar`：最终 jar；
   - `bin/J2QQ.jad`：含五条权限。
 - 仍然受限或未做的事项见 §12；不要因为“顺手”去补兜底逻辑。
@@ -324,6 +324,7 @@ j2qq/
 - 0-RTT：有 `max_early_data_size` 时 `HttpFetch` 把 GET 作为 early data 发出；服务端不接受时握手完成后重发；`TlsConnection.setEarlyData()` 是入口。
 - `ImageLoader` 的 `https://` 走自带 TLS（`HttpsJob` → `HttpFetch`），`http://` 走平台 `HttpConnection`；**旧的 https→http 降级已删**，不要加回来。
 - **限制**：只验证书有效期（notBefore/notAfter），不校验证书链（J2ME 没有根证书库）；`TlsConnection.setPinSha256()` 预留指纹 pin 入口但未接 UI；不支持客户端证书、ALPN/HTTP/2。
+- **标准 CLDC 1.1 阻断**：TLS 使用 `java.math.BigInteger`，但 CLDC 1.1 API 列表没有 `java.math` 包；KEmulator/JDK 验证不代表标准真机。`ws` 不走 TLS；`wss`/HTTPS 需要自研大整数或平台额外提供。`ClassCheck` 对这项依赖打印 WARN，尚未做完整类/方法链接校验。
 - Cloudflare 命名隧道若开了托管质询，请求必须带 `User-Agent`；`OneBotWs` / `HttpApi` 固定发 `J2QQ/2.0 (J2ME; CLDC-1.1)`。
 - 改 TLS 必须跑 `check.bat` 的第 5 步：JDK `SSLServerSocket` 的版本/套件矩阵 + OpenSSL `s_server` 0-RTT（约 28 项）。
 - **KEmulator 启动**需要至少：
@@ -363,12 +364,12 @@ j2qq/
 ### 9.1 命令
 
 ```bat
-check.bat    :: 语法检查 + 353 项离线断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP
+check.bat    :: 语法检查 + 355 项离线断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP
 build.bat    :: stubs -> 编译 -> jar -> ClassFixer -> 校验 -> jad
 ```
 
-- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 8 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言 353：
-  - Json 45、WsFrame 39、OneBot 143、Api 42、HttpApi 34、Conversation 10、Voice 8、GifSupport 4、TLS 28。
+- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 8 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言 355：
+  - Json 45、WsFrame 39、OneBot 143、Api 44、HttpApi 34、Conversation 10、Voice 8、GifSupport 4、TLS 28。
 - `build.bat` 七步：stubs → compile client → resources → ClassFixer/ClassCheck → jar + class fix → verify（无 `javax/microedition` + ClassCheck） → jad。
 - 成功标准：`check.bat` 退出 0；`build.bat` 退出 0；生成 `bin/J2QQ.jar` 和 `bin/J2QQ.jad`。
 - 手动复核：
@@ -382,7 +383,7 @@ type bin\J2QQ.jad                       :: 应含 MIDlet-Permissions(socket/http
 
 本仓库不附带模拟器、协议端或真机，需要从外部获取：
 
-- **JDK**：8+ 可构建（推荐 JDK 17/21/25；本仓库在 JDK 25 验证）。下载：[Eclipse Temurin](https://adoptium.net/temurin/releases/)。
+- **JDK**：**JDK 24+** 构建工具（`ClassFixer`/`ClassCheck` 使用 `java.lang.classfile`；本仓库在 JDK 25.0.3 验证）；客户端源码仍以 `-source 8 -target 8` 编译。JDK 8/17/21 不能直接跑完整 `build.bat`。下载：[Eclipse Temurin](https://adoptium.net/temurin/releases/)。
 - **OpenSSL（可选）**：`check.bat` 的 0-RTT 用例需要；Windows 可装 [Git for Windows](https://git-scm.com/download/win)（自带 `openssl`），没有时该组 SKIP，其余自测照跑。
 - **KEmulator nnmod**：日常 UI/逻辑迭代。下载 [GitHub](https://github.com/shinovon/kemulator) / [下载页](https://nnproject.cc/kem/) 的 Windows x64 包，解压后得到 `KEmulator.jar`；分辨率设 360×640，开触屏/指针；JDK 17+ 必带 `--add-opens`（见 §7）。
 - **J2ME Loader（Android）**：端到端连协议端。下载 [GitHub releases](https://github.com/nikita36078/J2ME-Loader/releases)，安装 APK，把 `bin/J2QQ.jar` 拷到手机；设 360×640。
@@ -470,6 +471,7 @@ type bin\J2QQ.jad                       :: 应含 MIDlet-Permissions(socket/http
 - `get_recent_contact` 在部分协议端是占位实现；冷启动未读只能近似。
 - 无证书链校验；无客户端证书/ALPN/HTTP2；TLS 1.2/1.3 会话恢复与 0-RTT 只按现有自测范围验证。
 - 消息正文不持久化；没有本地消息搜索；未读只在本次运行准确。
+- **标准 CLDC 1.1 的 wss/HTTPS 兼容性未解决**：TLS 依赖 `java.math.BigInteger`（非标准 CLDC 1.1）；`ws://` 不受影响，真机 wss 需自研大整数或平台提供。ClassCheck 只打印 WARN，不做完整链接检查。
 - 转发记录/长消息的内存边界：`get_forward_msg` 有 1MB HTTP 响应体硬上限，解析后仍先物化再按 50 条显示；`rawSegments` 限顶层 32 段且整树约 32K 字符；多图消息每条约保留 4 个缩放图槽，只加载视口附近的槽，离开聊天页释放缩略图。
 - `legacy/` 里是旧部署材料（含历史凭据），不能作为发布内容。
 

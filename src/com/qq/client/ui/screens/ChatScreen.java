@@ -90,6 +90,7 @@ public class ChatScreen extends Screen {
     private boolean selectionMode;
     private final Vector selectedMsgs = new Vector();
     private boolean openingForward;
+    private int mediaGeneration;
 
     private static final String[] SELECTION_ACTIONS = { "逐条转发", "合并转发", "保存到手机", "收藏", "退出" };
     private static final int FORWARD_SEQ = 1;
@@ -105,6 +106,9 @@ public class ChatScreen extends Screen {
         final Vector errors = new Vector();
     }
     private ForwardState forwarding;
+    private interface FileSaveDone {
+        void saved(String path);
+    }
     private static final class SaveTask {
         String url;
         String label;
@@ -394,6 +398,7 @@ public class ChatScreen extends Screen {
     public void onHide() {
         cancelVoice(); // 离开聊天页时把还没说完的录音丢掉
         stopNativeGif();
+        mediaGeneration++;
         releaseMediaThumbs();
         if (!initialHistoryLoaded) {
             initialHistoryPending = false; // 回填没回来就离开:下次打开再试
@@ -1102,12 +1107,32 @@ public class ChatScreen extends Screen {
         return h + senderLineH(m);
     }
 
+    private static long messageReplyId(Message m) {
+        if (m == null) {
+            return 0L;
+        }
+        if (m.replyId != 0L) {
+            return m.replyId;
+        }
+        return m.rawSegments == null ? 0L : Segment.replyId(m.rawSegments);
+    }
+
+    private static String messageForwardId(Message m) {
+        if (m == null) {
+            return null;
+        }
+        if (m.forwardId != null && m.forwardId.length() > 0) {
+            return m.forwardId;
+        }
+        return Segment.forwardId(m.rawSegments);
+    }
+
     private static boolean hasReply(Message m) {
-        return m != null && m.rawSegments != null && Segment.replyId(m.rawSegments) != 0L;
+        return messageReplyId(m) != 0L;
     }
 
     private static boolean hasForwardCard(Message m) {
-        return m != null && Segment.forwardId(m.rawSegments) != null;
+        return messageForwardId(m) != null;
     }
 
     private static int replyExtraH() {
@@ -1129,7 +1154,7 @@ public class ChatScreen extends Screen {
         if (!hasReply(m)) {
             return null;
         }
-        return findMessageById(Segment.replyId(m.rawSegments));
+        return findMessageById(messageReplyId(m));
     }
 
     private String replyText(Message m) {
@@ -1249,7 +1274,10 @@ public class ChatScreen extends Screen {
         if (!hasMediaParts(m) || m.rawSegments == null) {
             return out;
         }
-        String cap = Segment.textWithoutImages(m.rawSegments);
+        String cap = m.mediaCaption;
+        if (cap == null || cap.length() == 0) {
+            cap = Segment.textWithoutImages(m.rawSegments);
+        }
         if (cap == null || cap.trim().length() == 0) {
             return out;
         }
@@ -1269,7 +1297,7 @@ public class ChatScreen extends Screen {
             }
             for (int j = 0; j < m.mediaParts.size(); j++) {
                 Message.MediaPart part = (Message.MediaPart) m.mediaParts.elementAt(j);
-                if (part.state == 2) {
+                if (part.state == 1 || part.state == 2) {
                     part.image = null;
                     part.state = 0;
                 }
@@ -1283,6 +1311,7 @@ public class ChatScreen extends Screen {
             return;
         }
         part.state = 1;
+        final int gen = mediaGeneration;
         ImageLoader.load(part.url, new ImageLoader.Listener() {
             public void imageLoaded(String url, Image img) {
                 final Image scaled;
@@ -1297,6 +1326,9 @@ public class ChatScreen extends Screen {
                 }
                 postToUi(new Runnable() {
                     public void run() {
+                        if (gen != mediaGeneration) {
+                            return;
+                        }
                         if (scaled == null) {
                             part.state = 3;
                         } else {
@@ -2447,8 +2479,8 @@ public class ChatScreen extends Screen {
         g.setFont(UI.F_SMALL);
         g.setColor(0xFFFFFF);
         for (int i = 0; i < n; i++) {
-            int x0 = i * w / n;
-            int x1 = (i + 1) * w / n;
+            int x0 = (i * w + n - 1) / n;
+            int x1 = ((i + 1) * w + n - 1) / n;
             g.drawString(SELECTION_ACTIONS[i], (x0 + x1) / 2,
                     inputY + (h - inputY - UI.F_SMALL.getHeight()) / 2,
                     Graphics.TOP | Graphics.HCENTER);
@@ -2559,22 +2591,51 @@ public class ChatScreen extends Screen {
             ui.alert("请先选择消息");
             return;
         }
+        if (mode == FORWARD_MERGE && items.size() > 50) {
+            ui.alert("合并转发最多 50 条");
+            return;
+        }
+        final int epoch = session.connectionEpoch();
         ui.push(new ForwardPickerScreen(new ForwardPickerScreen.Listener() {
             public void onPick(String key) {
-                beginForward(items, key, mode);
+                if (epoch != session.connectionEpoch() || !allForwardItemsUsable(items)) {
+                    ui.alert("消息已撤回、已不在窗口或连接已变更，转发已取消");
+                    return;
+                }
+                beginForward(items, key, mode, epoch);
             }
         }));
     }
 
-    private void beginForward(Vector items, String key, int mode) {
+    private boolean forwardItemUsable(Message m) {
+        return m != null && msgs.indexOf(m) >= 0 && m.state == Message.ST_NORMAL;
+    }
+
+    private boolean allForwardItemsUsable(Vector items) {
         if (items == null || items.size() == 0) {
+            return false;
+        }
+        for (int i = 0; i < items.size(); i++) {
+            if (!forwardItemUsable((Message) items.elementAt(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void beginForward(Vector items, String key, int mode, int epoch) {
+        if (items == null || items.size() == 0
+                || epoch != session.connectionEpoch() || !allForwardItemsUsable(items)
+                || (mode == FORWARD_MERGE && items.size() > 50)) {
+            ui.alert(mode == FORWARD_MERGE && items != null && items.size() > 50
+                    ? "合并转发最多 50 条" : "消息已失效，转发已取消");
             return;
         }
         ForwardState st = new ForwardState();
         st.mode = mode;
         st.target = key;
         st.items = items;
-        st.epoch = session.connectionEpoch();
+        st.epoch = epoch;
         if (mode == FORWARD_MERGE) {
             st.nodes = new Vector();
         }
@@ -2604,6 +2665,10 @@ public class ChatScreen extends Screen {
             return;
         }
         final Message m = (Message) st.items.elementAt(st.index);
+        if (!forwardItemUsable(m)) {
+            abortForward(st, "消息已撤回或已不在当前窗口");
+            return;
+        }
         Vector segs = m.rawSegments;
         if (segs != null && segs.size() > 0 && !m.rawSegmentsTruncated) {
             handleForwardSegments(st, segs);
@@ -2648,6 +2713,10 @@ public class ChatScreen extends Screen {
 
     /** 逐条:立即发当前消息;合并:先收集 node 内容,最后一次性发。 */
     private void handleForwardSegments(ForwardState st, Vector segs) {
+        if (!forwardItemUsable((Message) st.items.elementAt(st.index))) {
+            abortForward(st, "消息已撤回或已不在当前窗口");
+            return;
+        }
         if (st.mode == FORWARD_MERGE) {
             Message m = (Message) st.items.elementAt(st.index);
             if (m.anonymousName != null && m.anonymousName.length() > 0) {
@@ -2686,6 +2755,10 @@ public class ChatScreen extends Screen {
         }
         if (st.nodes.size() > 50) {
             abortForward(st, "合并转发最多 50 条");
+            return;
+        }
+        if (!allForwardItemsUsable(st.items)) {
+            abortForward(st, "有消息已撤回或已不在当前窗口");
             return;
         }
         session.sendRawSegments(st.target, st.nodes, new Api.Result() {
@@ -2847,13 +2920,12 @@ public class ChatScreen extends Screen {
                     });
                     return;
                 }
-                final String saved = FileUtil.saveImage(data, saveExtForUrl(u));
-                postToUi(new Runnable() {
-                    public void run() {
+                saveBytesAsync(data, saveExtForUrl(u), new FileSaveDone() {
+                    public void saved(String path) {
                         if (saving != st) {
                             return;
                         }
-                        if (saved == null) {
+                        if (path == null) {
                             saveFail(st, "保存失败:没有存储权限或磁盘已满");
                             return;
                         }
@@ -2864,6 +2936,29 @@ public class ChatScreen extends Screen {
                 });
             }
         });
+    }
+
+    private void saveBytesAsync(final byte[] data, final String ext,
+                                final FileSaveDone done) {
+        Thread t = new Thread(new Runnable() {
+            public void run() {
+                String saved;
+                try {
+                    saved = FileUtil.saveImage(data, ext);
+                } catch (Throwable t) {
+                    saved = null;
+                }
+                final String path = saved;
+                postToUi(new Runnable() {
+                    public void run() {
+                        if (done != null) {
+                            done.saved(path);
+                        }
+                    }
+                });
+            }
+        });
+        t.start();
     }
 
     private static String saveExtForUrl(String url) {
@@ -3022,7 +3117,7 @@ public class ChatScreen extends Screen {
         if (openingForward) {
             return;
         }
-        final String id = Segment.forwardId(m.rawSegments);
+        final String id = messageForwardId(m);
         if (id == null || id.length() == 0) {
             ui.alert("没有合并转发 id");
             return;
@@ -3250,7 +3345,7 @@ public class ChatScreen extends Screen {
                     }
                 }
                 if (!longPress && tapAny != null
-                        && Segment.forwardId(tapAny.rawSegments) != null) {
+                        && messageForwardId(tapAny) != null) {
                     Message fw = tapAny;
                     tapAny = null;
                     tapCandidate = null;
@@ -3420,13 +3515,12 @@ public class ChatScreen extends Screen {
                 } else if (lower.indexOf(".3gp") >= 0) {
                     ext = "3gp";
                 }
-                final String saved = FileUtil.saveImage(data, ext);
-                postToUi(new Runnable() {
-                    public void run() {
-                        if (saved == null) {
+                saveBytesAsync(data, ext, new FileSaveDone() {
+                    public void saved(String path) {
+                        if (path == null) {
                             ui.alert("保存失败:没有存储权限或磁盘已满");
                         } else {
-                            ui.alert("已保存:\n" + saved);
+                            ui.alert("已保存:\n" + path);
                         }
                     }
                 });

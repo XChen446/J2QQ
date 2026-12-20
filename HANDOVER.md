@@ -45,7 +45,7 @@ J2ME 手机 ←OneBot 11 over WebSocket→ 协议端
 ### 2.2 构建
 
 ```bat
-check.bat    :: 语法检查 + 370 项离线断言
+check.bat    :: 语法检查 + 375 项离线断言
 build.bat    :: stubs -> 编译 -> jar -> 类文件后处理 -> 校验 -> jad
 ```
 
@@ -624,6 +624,17 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - SnowLuma 2.4.2-node 只读探测结果(本轮，不写回协议端)：`get_group_info` 已返回 group_remark/group_memo/group_create_time/group_level/group_description/group_all_shut；`get_group_member_list` 48 人群返回 card/role/title/level/join_time；`get_group_file_system_info` 返回 file_count/limit_count；`get_profile_like` 的 voteInfo.total_count 作为「名片赞」。`_get_group_notice` 与 `get_essence_msg_list` 当前上游返回 TLS protocol alert，未接公告列表/精华区；`get_group_album_media_list` 缺 album_id，未接相册。
 - 测试：OneBot 149、HttpApi 43、总 370；`check.bat` 与 `build.bat` 通过；jar 412437 bytes，220 个 class 全为 v48，无 MethodParameters/CLDC 禁用引用。
 - KEmulator nnmod 2.22.1 + SnowLuma 2.4.2-node 实测：360×640 与 480×800 的群资料、群成员资料、好友资料、自己的资料；群成员宫格点击、上下键滚动、封面/按钮固定布局均走通。
+
+## 8.30 消息置顶与免打扰（本轮）
+
+- `Conversation` 增加 `pinned` / `muted`，随会话 RMS 行保存为可选的第 7/8 列；`fromLine` 兼容旧 5/6 列行并默认 false。
+- `Session` 增加 `isPinned` / `isMuted` / `setPinned` / `setMuted`，切换后调用 `saveChatsLater()`；落盘上限 300 时置顶会话优先保留，其余仍按时间倒序。
+- 消息列表长按会话行 500ms 弹出菜单：「置顶聊天/取消置顶」「消息免打扰/取消免打扰」「取消」。长按只对消息列表开启，好友/群列表仍保持原行为。
+- 置顶：`MsgTab` 排序键先比较 `pinned`，置顶组内仍按最新时间倒序；行底色使用 `UI.C_PIN_BG` 轻微加深。置顶切换后列表回到顶部，让用户看到结果。
+- 免打扰：未读仍累加但 `Conversation.unreadContribution()` 返回 0，`Session.totalUnread()` 据此排除；行内原本的红色数字角标/红点改为单个灰点。取消免打扰后未读和 tab 总数恢复。
+- 测试：`ConversationSelfTest` 增加 pinned/muted 往返、旧 6 列兼容、免打扰计数恢复共 5 项；Conversation 15、总数 375；`check.bat` / `build.bat` 通过；jar 414036 bytes。
+- 置顶/免打扰是本地会话设置，不调用 OneBot（没有对应标准动作），也不跨设备同步。
+- KEmulator nnmod 2.22.1 实测：长按打开菜单、置顶后跳到列表顶部并显示加深底色、免打扰后红色角标变灰点且底部总数排除该会话、重启后置顶/免打扰状态从 RMS 恢复。
 
 ## 9. 合规
 

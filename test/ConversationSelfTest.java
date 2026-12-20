@@ -12,6 +12,8 @@ public class ConversationSelfTest {
         c.unread = 2;
         c.lastSeen = 100;
         c.hasNew = true;
+        c.pinned = true;
+        c.muted = true;
         c.setPreview("hi\tthere\nx");
         Conversation d = Conversation.fromLine(c.toLine());
         check("key 保留", d != null && "u123".equals(d.key));
@@ -20,6 +22,15 @@ public class ConversationSelfTest {
         check("lastSeen 保留", d != null && d.lastSeen == 100);
         check("预览压成单行", d != null && "hi there x".equals(d.preview));
         check("hasNew 往返", d != null && d.hasNew);
+        check("pinned 往返", d != null && d.pinned);
+        check("muted 往返", d != null && d.muted);
+        check("免打扰不计入总数", d != null && d.unreadContribution() == 0);
+        d.muted = false;
+        check("取消免打扰恢复计数", d.unreadContribution() == 2);
+
+        Conversation legacy = Conversation.fromLine("u777\t1\t2\t3\told\t1");
+        check("旧 6 列行默认不置顶不免打扰", legacy != null
+                && !legacy.pinned && !legacy.muted);
 
         Conversation e = new Conversation("g1");
         Conversation f = Conversation.fromLine(e.toLine());

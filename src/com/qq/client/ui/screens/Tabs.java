@@ -71,6 +71,10 @@ abstract class RowList {
     final Vector rows = new Vector();
     private final Tab owner;
 
+    /** 仅需要长按菜单的列表(消息列表)打开;其他列表保持长按等于点按的旧行为。 */
+    boolean longPressEnabled = false;
+    private static final long LONG_PRESS_MS = 500;
+    private long pressMs;
     private int pressY = -1;
     private int pressX = -1;
     private int pressScroll = 0;
@@ -84,6 +88,10 @@ abstract class RowList {
     abstract void paintRow(Graphics g, Object row, int idx, int ry, boolean selected);
 
     abstract void tapRow(Object row);
+
+    /** 长按同一行;只有 longPressEnabled 的列表会调用。 */
+    void longPressRow(Object row) {
+    }
 
     int size() {
         return rows.size();
@@ -167,6 +175,7 @@ abstract class RowList {
         pressX = px;
         pressScroll = scrollPx;
         pressIdx = rowAt(px, py);
+        pressMs = System.currentTimeMillis();
         dragged = false;
         if (pressIdx >= 0) {
             sel = pressIdx;
@@ -199,7 +208,12 @@ abstract class RowList {
     void release(int px, int py) {
         if (pressY >= 0 && !dragged && pressIdx >= 0 && pressIdx < rows.size()
                 && rowAt(px, py) == pressIdx) {
-            tapRow(rows.elementAt(pressIdx));
+            if (longPressEnabled
+                    && System.currentTimeMillis() - pressMs >= LONG_PRESS_MS) {
+                longPressRow(rows.elementAt(pressIdx));
+            } else {
+                tapRow(rows.elementAt(pressIdx));
+            }
         }
         pressY = -1;
         pressIdx = -1;
@@ -216,6 +230,8 @@ class MsgRow {
     long time;
     int unread;
     boolean hasNew;
+    boolean pinned;
+    boolean muted;
 }
 
 class MsgTab extends Tab {
@@ -236,8 +252,20 @@ class MsgTab extends Tab {
                 home.push(session.getChat(r.key));
                 rebuild();
             }
+
+            void longPressRow(Object row) {
+                MsgRow r = (MsgRow) row;
+                home.showConversationMenu(r.key, r.pinned, r.muted);
+            }
         };
         list.rowH = 60;
+        list.longPressEnabled = true;
+    }
+
+    /** 置顶状态变化后回到列表顶部,让用户立刻看到被置顶的条目。 */
+    void onPinChanged() {
+        list.scrollPx = 0;
+        rebuild();
     }
 
     void setBounds(int x, int y, int w, int h) {
@@ -279,6 +307,8 @@ class MsgTab extends Tab {
             r.preview = session.getPreview(key);
             r.time = session.getLastTime(key);
             r.hasNew = session.hasNew(key);
+            r.pinned = session.isPinned(key);
+            r.muted = session.isMuted(key);
             data.addElement(r);
         }
         sortRows();
@@ -291,10 +321,14 @@ class MsgTab extends Tab {
     }
 
     private static long sortKey(MsgRow r) {
+        long time;
         if (r.time > 0) {
-            return r.time;
+            time = r.time;
+        } else {
+            time = r.unread > 0 ? 1 : 0;
         }
-        return r.unread > 0 ? 1 : 0;
+        // 置顶始终排在最前;置顶组内部仍按最后时间倒序
+        return (r.pinned ? 0x4000000000000000L : 0L) + time;
     }
 
     /** 按时间倒序的稳定归并排序:CLDC 没有 Arrays.sort/Collections.sort。 */
@@ -347,6 +381,10 @@ class MsgTab extends Tab {
 
     private void paintMsgRow(Graphics g, Object rowObj, int ry, boolean selected) {
         MsgRow r = (MsgRow) rowObj;
+        if (r.pinned) {
+            g.setColor(UI.C_PIN_BG);
+            g.fillRoundRect(x + 4, ry + 3, width - 8, list.rowH - 6, 10, 10);
+        }
         if (selected) {
             g.setColor(UI.C_SEL_BG);
             g.fillRoundRect(x + 4, ry + 3, width - 8, list.rowH - 6, 10, 10);
@@ -374,7 +412,13 @@ class MsgTab extends Tab {
             g.drawString(UI.timeShort(r.time), x + width - 12, ry + 10,
                     Graphics.TOP | Graphics.RIGHT);
         }
-        if (r.unread > 0) {
+        if (r.muted) {
+            // 免打扰:红点/数字都降为灰点;未读仍保留,只是不计入 tab 总数
+            if (r.unread > 0 || r.hasNew) {
+                g.setColor(UI.C_DIM);
+                g.fillArc(x + width - 17, ry + 31, 7, 7, 0, 360);
+            }
+        } else if (r.unread > 0) {
             UI.drawBadge(g, x + width - 12, ry + 28, r.unread);
         } else if (r.hasNew) {
             // 冷启动只能知道"有新消息",没有准确数字:画个点,不冒充未读数

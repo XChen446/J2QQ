@@ -813,6 +813,36 @@ public class Session implements OneBotWs.Listener {
         return v == null ? 0 : v.unread;
     }
 
+    public boolean isPinned(String key) {
+        Conversation v = (Conversation) conversations.get(key);
+        return v != null && v.pinned;
+    }
+
+    public boolean isMuted(String key) {
+        Conversation v = (Conversation) conversations.get(key);
+        return v != null && v.muted;
+    }
+
+    /** 置顶切换;持久化随会话缓存一起保存。 */
+    public void setPinned(String key, boolean pinned) {
+        Conversation v = (Conversation) conversations.get(key);
+        if (v == null || v.pinned == pinned) {
+            return;
+        }
+        v.pinned = pinned;
+        saveChatsLater();
+    }
+
+    /** 免打扰切换;未读保留但不再计入 tab 总数,取消免打扰后恢复显示。 */
+    public void setMuted(String key, boolean muted) {
+        Conversation v = (Conversation) conversations.get(key);
+        if (v == null || v.muted == muted) {
+            return;
+        }
+        v.muted = muted;
+        saveChatsLater();
+    }
+
     public void clearUnread(String key) {
         Conversation v = (Conversation) conversations.get(key);
         if (v == null) {
@@ -828,7 +858,7 @@ public class Session implements OneBotWs.Listener {
     public int totalUnread() {
         int n = 0;
         for (Enumeration e = conversations.elements(); e.hasMoreElements();) {
-            n += ((Conversation) e.nextElement()).unread;
+            n += ((Conversation) e.nextElement()).unreadContribution();
         }
         return n;
     }
@@ -1933,17 +1963,25 @@ public class Session implements OneBotWs.Listener {
         }
     }
 
+    /** 落盘上限 300 时的保留顺序:置顶优先,同状态内按最后时间倒序。 */
+    private static boolean shouldComeBefore(Conversation a, Conversation b) {
+        if (a.pinned != b.pinned) {
+            return a.pinned;
+        }
+        return a.time > b.time;
+    }
+
     private Vector snapshotChatLines() {
         Vector conversationsCopy = new Vector();
         for (Enumeration e = conversations.elements(); e.hasMoreElements();) {
             conversationsCopy.addElement(e.nextElement());
         }
-        // 最近的会话先保留:save 上限 300,不能按 Hashtable 枚举顺序随便截断。
+        // 置顶优先、其余最近的先保留:save 上限 300,不能按 Hashtable 枚举顺序随便截断。
         for (int i = 1; i < conversationsCopy.size(); i++) {
             Conversation cur = (Conversation) conversationsCopy.elementAt(i);
-            long key = cur.time;
             int j = i - 1;
-            while (j >= 0 && ((Conversation) conversationsCopy.elementAt(j)).time < key) {
+            while (j >= 0 && shouldComeBefore(cur,
+                    (Conversation) conversationsCopy.elementAt(j))) {
                 conversationsCopy.setElementAt(conversationsCopy.elementAt(j), j + 1);
                 j--;
             }

@@ -50,7 +50,7 @@
 需要 JDK 24+ 构建工具（`ClassFixer`/`ClassCheck` 使用 `java.lang.classfile`；本仓库在 JDK 25.0.3 验证）。客户端源码仍以 `-source 8 -target 8` 编译；JDK 8/17/21 不能直接跑完整 `build.bat`。
 
 ```bat
-check.bat     :: 语法检查 + 全部离线自测（370 项断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP）
+check.bat     :: 语法检查 + 全部离线自测（375 项断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP）
 build.bat     :: 编译 + 打包 + 校验 + 生成 jad
 ```
 
@@ -166,6 +166,8 @@ OneBot 的端口同时提供 HTTP API 与 WS，客户端按动作性质拆分：
   **长按麦克风按钮开相册**；按住语音条录音，松手发送，上滑取消，最长 60 秒。
   走 JSR-135 的 `capture://audio` + `RecordControl`，录到的字节以 `record` 段 + `base64://` 发送
   （协议端转 SILK）。KEmulator 的 MMAPI 没有 `capture://audio`，只有带 JSR-135 录音实现的真机能用
+- 消息列表长按会话行(500ms)：可置顶/取消置顶、消息免打扰/取消免打扰。置顶会话固定排在列表最前并带略深底色；
+  免打扰会话的红点/数字降为灰点，未读仍保留但不计入底部 tab 总未读，取消免打扰后恢复；两项都是本地设置（不调用 OneBot，也不跨设备同步），随会话缓存写 RMS。
 - 会话列表（未读数、最后一条预览、时间；群聊预览带发送者前缀「昵称: 内容」，
   重启且 `get_login_info` 确认 self_id 与上次一致后从 RMS 恢复；冷启动用
   `get_recent_contact` 对照 lastSeen 标“有新消息”红点；确认前不显示旧缓存、不允许发送；

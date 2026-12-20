@@ -35,6 +35,8 @@ public final class UI {
     public static final int C_QQ       = 0x8E6FE8;
     public static final int C_NAV      = 0xFFFFFF;
     public static final int C_SEL_BG   = 0xE8F6FE;
+    /** 置顶会话行的轻微加深底色 */
+    public static final int C_PIN_BG   = 0xEDF2F7;
 
     // 兼容旧引用
     public static final int C_TITLE1   = 0x1FB6F0;

@@ -27,8 +27,8 @@
   2. KEmulator nnmod 2.22.1 + 真实协议端验证过 `get_login_info`、私聊/群聊收发；
   3. `src/` 下不存在对 `Protocol` / `NetThread` / `Session.login` 的引用。
 - 当前仓库只有 `src/` 是活代码；旧的客户端/桥/私服/部署脚本留在 `legacy/`，**已 gitignore，不在构建和运行路径中，也绝不作为参考实现**。
-- 已实现功能：私聊/群聊文本、图片、收藏表情、JSR-135 语音发送；历史回填和向上分页；撤回；群通知/戳一戳；会话列表 RMS 缓存和冷启动近似未读；好友分组、群列表；群头像和群聊发言人；全屏看图；自带 TLS 1.0–1.3（含会话恢复和 0-RTT）；断线重连；后台保活设置；离线演示模式。
-- 唯一门禁是 `check.bat`（当前 370 项断言）；产物只通过 `build.bat` 生成：
+- 已实现功能：私聊/群聊文本、图片、收藏表情、JSR-135 语音发送；历史回填和向上分页；撤回；群通知/戳一戳；会话列表 RMS 缓存、消息置顶/免打扰和冷启动近似未读；好友分组、群列表；群头像和群聊发言人；全屏看图；自带 TLS 1.0–1.3（含会话恢复和 0-RTT）；断线重连；后台保活设置；离线演示模式。
+- 唯一门禁是 `check.bat`（当前 375 项断言）；产物只通过 `build.bat` 生成：
   - `bin/J2QQ.jar`：最终 jar；
   - `bin/J2QQ.jad`：含五条权限。
 - 仍然受限或未做的事项见 §12；不要因为“顺手”去补兜底逻辑。
@@ -125,7 +125,7 @@ j2qq/
 │  │  ├─ Message.java      聊天气泡模型；ST_* / MEDIA_*；图片/语音字段
 │  │  ├─ ForwardEntry.java get_forward_msg 的单条转发记录
 │  │  ├─ GroupMember.java  群成员只读模型(宫格/群内名片)；群名片优先
-│  │  ├─ Conversation.java 会话列表缓存：key/time/unread/lastSeen/preview/hasNew
+│  │  ├─ Conversation.java 会话列表缓存：key/time/unread/lastSeen/preview/hasNew/pinned/muted
 │  │  └─ Presence.java     在线状态常量与自身状态推导
 │  ├─ net/
 │  │  ├─ OneBotWs.java     WS 连接线程：握手、事件、发送队列、重连
@@ -223,7 +223,7 @@ j2qq/
 | `Friend` | `long id`、`int kind`（0 私聊/1 群）、`name`、`remark`、`unread`、`status`、`category` | 会话主体，同时表示好友和群；`key()` 返回 `u<id>` / `g<id>`，**会话唯一标识是 key，不是昵称**；`idOf/kindOf/placeholderName` | `toLine/fromLine`：id、kind、name、remark、category；保留转义（反斜杠 / 制表符 / 换行） |
 | `Group` | `long groupId`、`String groupName`、`int memberCount` | 仅表示群列表项；生命周期与会话不同（登录时全量拉取 vs 消息触发创建）；`toFriend()` 转成群会话 | `toLine` = groupId、memberCount、Friend.toLine |
 | `Message` | `text`、`me`、`time`（秒）、`localId`（本地乐观气泡标识）、`id`（协议 message_id，可 null）、`seq`（long）、`state`、`media`、`mediaUrl`、`imgState`、`imgW`、`imgH`、`img`、`gif`、`failWhy`、`sender`、`senderId`、`rawSegments`（≤32 段/约32K字符）、`rawSegmentsTruncated`、sender 快照（`senderNickname/senderCard/senderRole/senderLevel/senderTitle`）、事件元数据（`subType/messageType/rawMessage/font/messageFormat`、匿名三字段） | 一条聊天气泡；`state` 为 `ST_NORMAL/RECALLED/SYSTEM/SENDING/FAILED`；`media` 为 `MEDIA_TEXT/IMAGE/FILE/VOICE`；`countable()` 排除系统行/撤回行和空文本；`localId` 与 `id` 分离，回显/回执只更新协议字段 | 不持久化；只活在 ChatScreen 的消息列表里 |
-| `Conversation` | `key`、`preview`、`time`、`unread`、`lastSeen`、`hasNew` | 会话列表轻量缓存；`unread` 只有本次运行内准确；`hasNew` 是跨重启保留的近似未读标志 | `toLine/fromLine`：key、time、unread、lastSeen、preview、hasNew（第 6 列可选，旧 5 列行仍可读）；preview 压成单行 |
+| `Conversation` | `key`、`preview`、`time`、`unread`、`lastSeen`、`hasNew`、`pinned`、`muted` | 会话列表轻量缓存；`unread` 只有本次运行内准确；`hasNew` 是跨重启保留的近似未读标志；`pinned`/`muted` 为本地会话设置 | `toLine/fromLine`：前 6 列同旧格式，后两列 pinned/muted 可选；旧 5/6 列行仍可读且默认 false；preview 压成单行 |
 | `Presence` | 常量 `OFFLINE/ONLINE/BUSY/AWAY/UNKNOWN` | 好友列表没有在线状态，好友一律 `UNKNOWN`；自身状态由 `get_status` 的 online/good 推导 | 不持久化（`Friend.status` 也只是内存字段） |
 
 补充规则：
@@ -269,7 +269,7 @@ j2qq/
 
 - 身份：`Friend.key()` 的 `u/g` 前缀是唯一键；某些地方直接 `Long.parseLong(key.substring(1))`，非法 key 会得到 0；协议端 id 是 int64。
 - 模型与 UI：`Message` 同时携带协议字段（id/seq/mediaUrl/senderId）和 UI 状态（img/imgState/failWhy/state）；图片解码对象用 `Object` 存。要在“可测试”和“职责清晰”之间取舍。
-- 语义：`unread` 仅本次运行准确，`hasNew` 是近似并随 `Conversation` 行持久化；冷启动显示“有新消息”而不是准确数字。
+- 语义：`unread` 仅本次运行准确，`hasNew` 是近似并随 `Conversation` 行持久化；冷启动显示“有新消息”而不是准确数字。`pinned` 只影响消息列表排序与行底色；`muted` 保留 `unread` 但只显示灰点、`unreadContribution()` 返回 0（不计入 tab 总数），取消免打扰后恢复计数。
 - 持久化：没有 schema 版本；`writeAll` 先清空重写，靠首条计数头检测半份快照并丢弃；RMS 里 token 明文。
 - 规模：每会话最多 500 条消息（满窗停止继续翻页）、ChatScreen 缓存目标 24 个（界面栈中/待发的不逐出，极端可超）；图片解码缓存约 2MB、原始字节约 2MB、失败项 30s 过期；会话列表 300、收藏 200、联系人 4000 是落盘上限。
 
@@ -338,6 +338,7 @@ j2qq/
 ## 8. UI 与交互（自绘 Canvas）
 
 - 全屏 `Canvas`（`UIManager`）；目标 360×640 触屏优先。主界面四标签：**消息 / 好友 / 群 / 我的**；另有连接页、资料页、设置页、相册/文件选择页。
+- 消息列表：长按会话行(500ms)弹「置顶聊天/消息免打扰」菜单。置顶会话排在最前、行背景略深；免打扰会话保留 `unread`，但行内红点/数字降为灰点且不计入底部 tab 总未读，取消免打扰后恢复。两者都是本地会话设置（无 OneBot 动作、不跨设备同步），随 `Conversation` 写 RMS。
 - `ProfileScreen`：浅蓝渐变封面 + 身份卡（96/80px 头像、昵称、QQ/群号胶囊）。内容在标题栏与底部按钮之间滚动（触摸拖动/上下键）；个人资料显示 QQ 号 / QID / 名片赞 / 性别 / 年龄 / 等级 / 会员 / 个性签名 / 状态 / 注册时间；群资料显示群号 / 成员进度 / 群备注 / 群公告(`group_memo`) / 群简介 / 建群时间 / 群等级 / 全员禁言 / 群文件统计，以及最多 15 个成员头像宫格。从群聊进入成员资料会补群角色 / 群名片 / 群头衔 / 群等级 / 入群时间；点宫格里的成员可继续打开其资料。缺失字段不生成假行。
 - `ChatScreen` 的主要行为：
   - 左右气泡 + 头像；群聊气泡显示发言人，群聊头像圆形，私聊/好友/用户头像方形（回退首字同样分圆/方）。
@@ -367,12 +368,12 @@ j2qq/
 ### 9.1 命令
 
 ```bat
-check.bat    :: 语法检查 + 370 项离线断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP
+check.bat    :: 语法检查 + 375 项离线断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP
 build.bat    :: stubs -> 编译 -> jar -> ClassFixer -> 校验 -> jad
 ```
 
-- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 8 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言 370：
-  - Json 45、WsFrame 39、OneBot 149、Api 44、HttpApi 43、Conversation 10、Voice 8、GifSupport 4、TLS 28。
+- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 8 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言 375：
+  - Json 45、WsFrame 39、OneBot 149、Api 44、HttpApi 43、Conversation 15、Voice 8、GifSupport 4、TLS 28。
 - `build.bat` 七步：stubs → compile client → resources → ClassFixer/ClassCheck → jar + class fix → verify（无 `javax/microedition` + ClassCheck） → jad。
 - 成功标准：`check.bat` 退出 0；`build.bat` 退出 0；生成 `bin/J2QQ.jar` 和 `bin/J2QQ.jad`。
 - 手动复核：
@@ -436,7 +437,7 @@ type bin\J2QQ.jad                       :: 应含 MIDlet-Permissions(socket/http
 25. `ImageLoader` 的已缓存图/原始字节按容量和估算像素字节淘汰（各 2MB 上限），失败项 30s 后可重试；相同 URL 的等待者共享结果且全程受锁保护，改图片池时不要改坏这次语义；解码统一走 `decodeImage` 的像素上限。
 26. RMS 写由单写线程排队并先写条数头；半份快照会被读端丢弃。`Rms.LOCK` 仍不能绕，线程不能直接写可变对象。
 27. `Conversation.toLine` 的 preview 没有转义，而是压成单行；不要把未清洗的换行写进记录。
-28. 会话正文不落盘；`unread` 只在本次运行准确；冷启动 `hasNew` 是近似，不是未读数。`Conversation.toLine` 现在把 `hasNew` 写第 6 列，`fromLine` 兼容 5 列旧行。
+28. 会话正文不落盘；`unread` 只在本次运行准确；冷启动 `hasNew` 是近似，不是未读数。`Conversation.toLine` 现在写 8 列(第 6 列 hasNew、第 7 pinned、第 8 muted)，`fromLine` 兼容 5/6 列旧行并默认不置顶/不免打扰。
 29. `Api` 的 WS 响应先完整读信封再校验 echo；不能为了“省内存”恢复读取 data 时立刻喂 Sink 的写法，错 echo 会污染当前请求。
 30. 聊天页不能按占位文案认领发送回显；回显先到只能作为独立消息，等 localId+message_id 回执再合并。未确认账号(`!selfVerified`)时任何 send 入口都拒绝。
 31. 清库前无标记、或先删 self 后删 chats，都会有掉电窗口：会丢旧 self 后无法识别残留聊天。当前顺序 + `j2qq_invalid` 标记不要改回去。

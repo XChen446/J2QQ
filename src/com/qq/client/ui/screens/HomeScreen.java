@@ -22,6 +22,8 @@ public class HomeScreen extends Screen {
 
     private final Tab[] tabs = new Tab[4];
     private int tabIndex = 0;
+    /** 非 null 时表示当前弹出的是会话长按菜单,值为会话 key */
+    private String convMenuKey;
 
     public HomeScreen() {
         title = "消息";
@@ -86,8 +88,24 @@ public class HomeScreen extends Screen {
         ui.alert(text);
     }
 
+    /** 消息列表长按:置顶 / 免打扰菜单。 */
+    void showConversationMenu(String key, boolean pinned, boolean muted) {
+        convMenuKey = key;
+        openMenu(new String[] {
+                pinned ? "取消置顶" : "置顶聊天",
+                muted ? "取消免打扰" : "消息免打扰",
+                "取消"
+        });
+    }
+
     public void showLogoutConfirm() {
+        convMenuKey = null;
         openMenu(new String[] { "断开并回到设置页", "取消" });
+    }
+
+    protected void closePopup() {
+        convMenuKey = null;
+        super.closePopup();
     }
 
     // ---------------- 绘制 ----------------
@@ -221,6 +239,19 @@ public class HomeScreen extends Screen {
     }
 
     protected void menuSelected(int index, String label) {
+        if (convMenuKey != null) {
+            String key = convMenuKey;
+            convMenuKey = null;
+            if (index == 0) {
+                session.setPinned(key, !session.isPinned(key));
+                ((MsgTab) tabs[0]).onPinChanged();
+            } else if (index == 1) {
+                session.setMuted(key, !session.isMuted(key));
+                tabs[0].onShow();
+            }
+            repaint();
+            return;
+        }
         if (index == 0) {
             session.disconnect();
             ui.reset(new ConnectScreen());

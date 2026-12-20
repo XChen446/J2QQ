@@ -8,7 +8,8 @@ import java.util.Vector;
  * 它不持有消息正文,只够「消息」标签页在冷启动时先画出一行;
  * 点进会话仍然走 ChatScreen + 历史接口。hasNew 表示"可能有新消息",
  * 冷启动时用 get_recent_contact 的远端时间与 lastSeen 对比更新,
- * 并随行缓存;不冒充准确未读数。
+ * 并随行缓存;不冒充准确未读数。pinned/muted 是会话级本地设置,
+ * 随同一行持久化;免打扰保留 unread,但不计入 tab 总数。
  */
 public class Conversation {
 
@@ -24,6 +25,10 @@ public class Conversation {
     public long lastSeen;
     /** 冷启动近似:远端最后消息时间晚于 lastSeen */
     public boolean hasNew;
+    /** 置顶:会话列表按置顶优先,其次按时间倒序 */
+    public boolean pinned;
+    /** 消息免打扰:行内只显示灰点,未读不计入 tab 总数 */
+    public boolean muted;
 
     public Conversation(String key) {
         this.key = key == null ? "" : key;
@@ -38,7 +43,7 @@ public class Conversation {
 
     // ---------------- 持久化 ----------------
 
-    /** key \t time \t unread \t lastSeen \t preview \t hasNew(可选) */
+    /** key \t time \t unread \t lastSeen \t preview \t hasNew \t pinned \t muted(后两列旧版可缺省) */
     public String toLine() {
         StringBuffer b = new StringBuffer(64);
         b.append(key).append('\t');
@@ -46,7 +51,9 @@ public class Conversation {
         b.append(unread).append('\t');
         b.append(lastSeen).append('\t');
         b.append(preview).append('\t');
-        b.append(hasNew ? '1' : '0');
+        b.append(hasNew ? '1' : '0').append('\t');
+        b.append(pinned ? '1' : '0').append('\t');
+        b.append(muted ? '1' : '0');
         return b.toString();
     }
 
@@ -71,10 +78,21 @@ public class Conversation {
             if (p.size() >= 6) {
                 c.hasNew = "1".equals(p.elementAt(5));
             }
+            if (p.size() >= 7) {
+                c.pinned = "1".equals(p.elementAt(6));
+            }
+            if (p.size() >= 8) {
+                c.muted = "1".equals(p.elementAt(7));
+            }
             return c;
         } catch (Throwable t) {
             return null;
         }
+    }
+
+    /** tab 未读角标应计入的数;免打扰会话仍保留 unread 以便取消免打扰后恢复,但不计入总数。 */
+    public int unreadContribution() {
+        return muted ? 0 : unread;
     }
 
     private static Vector splitTabs(String s) {

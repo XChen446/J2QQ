@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" width="1200" height="340" role="img" aria-label="J2QQ — 把 OneBot 11 塞回 J2ME 手机">
+  <title>J2QQ</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#050a14"/>
+      <stop offset="0.5" stop-color="#0a1424"/>
+      <stop offset="1" stop-color="#111e35"/>
+    </linearGradient>
+    <linearGradient id="title" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.42" stop-color="#7ee7ff"/>
+      <stop offset="0.72" stop-color="#5b9dff"/>
+      <stop offset="1" stop-color="#b98cff"/>
+    </linearGradient>
+    <linearGradient id="cue" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#36d1ff"/>
+      <stop offset="1" stop-color="#0a7cff"/>
+    </linearGradient>
+    <linearGradient id="bubble" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1f6dff" stop-opacity="0.95"/>
+      <stop offset="1" stop-color="#0b3ea8" stop-opacity="0.95"/>
+    </linearGradient>
+    <linearGradient id="bubble2" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2b3a55"/>
+      <stop offset="1" stop-color="#1a2436"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#2bb5ff" stop-opacity="0.42"/>
+      <stop offset="1" stop-color="#2bb5ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="phoneBody" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2c3b55"/>
+      <stop offset="1" stop-color="#111a29"/>
+    </linearGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0H0V40" fill="none" stroke="#8fd0ff" stroke-opacity="0.06" stroke-width="1"/>
+    </pattern>
+  </defs>
+
+  <rect width="1200" height="340" fill="url(#bg)"/>
+  <rect width="1200" height="340" fill="url(#grid)"/>
+  <ellipse cx="880" cy="150" rx="380" ry="280" fill="url(#glow)"/>
+  <ellipse cx="120" cy="320" rx="320" ry="180" fill="url(#glow)" opacity="0.5"/>
+
+  <path d="M0 0h1200" stroke="#7ee7ff" stroke-opacity="0.35" stroke-width="2"/>
+  <rect x="0" y="0" width="1200" height="4" fill="url(#cue)" opacity="0.9"/>
+
+  <g font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif">
+    <text x="72" y="126" font-size="26" letter-spacing="8" fill="#7ee7ff" fill-opacity="0.85" font-weight="600">J2ME · ONEBOT 11 · CLDC 1.1</text>
+
+    <text x="66" y="216" font-size="86" font-weight="800" letter-spacing="2" fill="url(#title)">J2QQ</text>
+
+    <text x="72" y="262" font-size="27" fill="#dbe8ff" font-weight="500">把一台 2007 年的手机，接进 2025 年的 QQ 群。</text>
+    <text x="72" y="300" font-size="18" fill="#8fa6c8">一条 WebSocket 直连协议端 · 没有桥 · 没有中转服务器 · 没有私有协议</text>
+  </g>
+
+  <g transform="translate(884 44)">
+    <rect x="0" y="0" width="188" height="252" rx="24" fill="url(#phoneBody)" stroke="#4f7bd6" stroke-opacity="0.55" stroke-width="2"/>
+    <rect x="8" y="10" width="172" height="232" rx="18" fill="#08101d"/>
+    <rect x="72" y="18" width="44" height="6" rx="3" fill="#3a5580"/>
+
+    <rect x="18" y="38" width="152" height="26" rx="6" fill="#0e1a2c" stroke="#20406e" stroke-width="1"/>
+    <circle cx="34" cy="51" r="7" fill="#2f6cff" opacity="0.85"/>
+    <rect x="48" y="46" width="52" height="6" rx="3" fill="#7fa6dd" opacity="0.9"/>
+    <rect x="48" y="56" width="34" height="4" rx="2" fill="#4d6c99"/>
+
+    <rect x="26" y="76" width="96" height="34" rx="10" fill="url(#bubble2)"/>
+    <rect x="36" y="86" width="64" height="6" rx="3" fill="#9db8dd" opacity="0.85"/>
+    <rect x="36" y="97" width="42" height="5" rx="2.5" fill="#6d88ad" opacity="0.8"/>
+
+    <rect x="76" y="122" width="94" height="42" rx="10" fill="url(#bubble)"/>
+    <rect x="86" y="133" width="56" height="6" rx="3" fill="#e7f2ff" opacity="0.95"/>
+    <rect x="86" y="145" width="70" height="5" rx="2.5" fill="#bfd8ff" opacity="0.85"/>
+    <circle cx="152" cy="156" r="4" fill="#7ee7ff" opacity="0.9"/>
+
+    <rect x="26" y="176" width="84" height="30" rx="10" fill="url(#bubble2)"/>
+    <rect x="36" y="185" width="52" height="6" rx="3" fill="#9db8dd" opacity="0.8"/>
+    <rect x="36" y="196" width="30" height="4" rx="2" fill="#6d88ad" opacity="0.75"/>
+
+    <rect x="16" y="216" width="122" height="18" rx="9" fill="#101d31" stroke="#2a4a7a" stroke-width="1"/>
+    <rect x="26" y="223" width="60" height="4" rx="2" fill="#4d6c99"/>
+    <circle cx="158" cy="225" r="12" fill="#1a4fd0"/>
+    <circle cx="158" cy="225" r="5" fill="#9fe6ff"/>
+  </g>
+
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" fill="#6f8db8">
+    <text x="72" y="330">ws://your-onbot-host:3001</text>
+    <text x="884" y="330">360×640 · touch</text>
+  </g>
+</svg>

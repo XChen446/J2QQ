@@ -198,6 +198,7 @@ java --add-opens java.base/java.net=ALL-UNNAMED --add-opens java.base/java.io=AL
 | KEmulator 里录音 | 它的 MMAPI 只有 `capture://image` / `video`，没有 `capture://audio` |
 | 语音播放格式 | 优先用协议端 `get_record` 转成 AMR/WAV/MP3；不支持该扩展时只能直接播放 AMR/WAV/MP3 直链，SILK 需协议端先转码；真机解码器由厂商 MMAPI 决定 |
 | 系统铃声音量 / 静音检测 | 提示音只控制自己的 `playTone` 音量，改不了系统铃声设置，也不能可靠判断手机是否静音 |
+| KEmulator 里选图片 | KEmulator 的 JSR-75 文件系统没有真机相册目录，输入栏 `+` 打开的选择页可能为空；真机/正确挂载的存储才能选到图片 |
 
 ### 前提接口（不做兜底）
 

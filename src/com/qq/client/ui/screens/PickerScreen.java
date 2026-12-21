@@ -10,7 +10,7 @@ import com.qq.client.ui.Screen;
 import com.qq.client.ui.UI;
 import com.qq.client.ui.UIManager;
 
-/** 从手机存储选择图片/视频并回传字节 */
+/** 从手机存储选择图片并回传字节(相册/文件目录浏览) */
 public class PickerScreen extends Screen {
 
     public interface Callback {
@@ -25,7 +25,7 @@ public class PickerScreen extends Screen {
 
     public PickerScreen(Callback cb) {
         this.cb = cb;
-        title = "选择文件";
+        title = "选择图片";
     }
 
     public void init(UIManager u) {
@@ -65,7 +65,7 @@ public class PickerScreen extends Screen {
         Vector v = FileUtil.list(url);
         list.clear();
         list.addItem(".. 上级目录", null, UI.C_DIM, 0, "UP");
-        list.emptyText = "此目录没有图片/视频";
+        list.emptyText = "此目录没有图片";
         for (int i = 0; i < v.size(); i++) {
             String[] e = (String[]) v.elementAt(i);
             boolean dir = e[2].equals("1");

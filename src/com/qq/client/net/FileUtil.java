@@ -84,7 +84,8 @@ public final class FileUtil {
                 } finally {
                     close(sub);
                 }
-                if (dir || isImage(name) || isVideo(name)) {
+                // 目前只做图片发送;视频没有发送链路,不列出来避免选了之后失败。
+                if (dir || isImage(name)) {
                     out.addElement(new String[] { name, url, dir ? "1" : "0" });
                 }
             }

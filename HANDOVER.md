@@ -657,6 +657,13 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - 新增 `NotifyTone.clampVolume` 并补 2 个边界断言；Voice 18、总 391；`check.bat` / `build.bat` 通过；jar 427854 bytes，234 个 class，均 ≤48，无 MethodParameters/CLDC 禁用引用/内置 javax/microedition。
 - KEmulator nnmod 2.22.1 实测：旧 RMS 首次打开设置显示提示音「关」、音量 60%；拖动滑条到 22% 后显示「22%」；点击提示音变「开」并弹确认；重启 MIDlet 后设置页仍显示「开 / 22%」，确认第 4/5 列持久化；随后恢复为「关」。KEmulator 日志出现 `Get class com.qq.client.net.NotifyTone`，说明收到的实时消息触发了提示音路径；实际声音大小取决于模拟器/设备，未用仪器测量。
 
+## 8.33 输入栏 + 与图片选择入口
+
+- 用户反馈输入栏缺少明显的相册入口；检查后确认图片发送链路本来就有，但入口藏在长按麦克风，且 `PickerScreen` 叫「选择文件」并列出视频（视频没有发送链路）。
+- `ChatScreen` 在发送按钮右边新增 `+` 按钮（28×34，发送按钮收窄为 46，输入框宽度相应减少）；`+` 与长按麦克风都打开同一个图片选择页。`voiceMode` 下 `+` 与输入框/发送一起隐藏，选择模式不绘制输入栏。
+- `PickerScreen` 改标题「选择图片」并只列图片；`FileUtil.list` 不再列视频，避免选到视频后发送失败。`FileUtil.isVideo` 暂留但当前无调用。
+- 验证：`check.bat` 391 项全过；`build.bat` 通过，jar 428662 bytes、235 个 class；KEmulator 中打开聊天页确认 `+` 与发送并排显示，点击 `+` 进入「选择图片」页。KEmulator 的 JSR-75 文件系统没有相机/相册目录（显示“没有找到可用的图片目录”），所以图片实际选择仍需真机或挂载了相册目录的 J2ME 环境；相机拍照发送尚未实现。
+
 ## 9. 合规
 
 桥接版用第三方协议登录 QQ 有封号风险（链路已退役，但风险说明仍适用于协议端一侧），

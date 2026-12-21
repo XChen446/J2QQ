@@ -48,6 +48,8 @@ public class ChatScreen extends Screen {
     private final Button btnSend = new Button("发送");
     private final Button btnEmoji = new Button("收藏");
     private final Button btnAttach = new Button("+");
+    /** 输入栏最右的 +:打开图片/相册选择(长按麦克风的入口保留) */
+    private final Button btnPlus = new Button("+");
 
     private boolean emojiOpen = false;
     /** 收藏表情缩略图 URL -> Image(UI 线程读写) */
@@ -256,8 +258,10 @@ public class ChatScreen extends Screen {
         btnAttach.x = 46; btnAttach.y = inputY + 3; btnAttach.width = 32; btnAttach.height = 34;
         btnAttach.primary = false;
         btnAttach.label = ""; // 图标由 paintMicIcon 画,避免字体没有麦克风字形
-        input.x = 82; input.y = inputY + 3; input.width = w - 82 - 58; input.height = 34;
-        btnSend.x = w - 54; btnSend.y = inputY + 3; btnSend.width = 50; btnSend.height = 34;
+        input.x = 82; input.y = inputY + 3; input.width = w - 166; input.height = 34;
+        btnSend.x = w - 82; btnSend.y = inputY + 3; btnSend.width = 46; btnSend.height = 34;
+        btnPlus.x = w - 32; btnPlus.y = inputY + 3; btnPlus.width = 28; btnPlus.height = 34;
+        btnPlus.primary = false;
         btnEmoji.action = new Runnable() {
             public void run() {
                 if (voiceMode) {
@@ -281,10 +285,16 @@ public class ChatScreen extends Screen {
                 openPicker();
             }
         };
+        btnPlus.action = new Runnable() {
+            public void run() {
+                openPicker();
+            }
+        };
         add(btnEmoji);
         add(btnAttach);
         add(input);
         add(btnSend);
+        add(btnPlus);
         setFocus(input);
     }
 
@@ -1549,6 +1559,7 @@ public class ChatScreen extends Screen {
             paintMicIcon(g);
             input.paint(g);
             btnSend.paint(g);
+            btnPlus.paint(g);
             if (emojiOpen) {
                 paintFavorites(g);
             }
@@ -1852,6 +1863,7 @@ public class ChatScreen extends Screen {
             input.visible = false;
             btnAttach.visible = false;
             btnSend.visible = false;
+            btnPlus.visible = false;
             btnEmoji.label = "键盘";
             setFocus(btnEmoji);
         } else {
@@ -1859,6 +1871,7 @@ public class ChatScreen extends Screen {
             input.visible = true;
             btnAttach.visible = true;
             btnSend.visible = true;
+            btnPlus.visible = true;
             btnEmoji.label = "收藏";
             setFocus(input);
         }

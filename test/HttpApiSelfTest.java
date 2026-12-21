@@ -479,6 +479,9 @@ public class HttpApiSelfTest {
         check("get_forward_msg 请求行", "POST /get_forward_msg HTTP/1.1".equals(lines[1]));
         check("get_forward_msg 带 id", bodies[1] != null && bodies[1].indexOf("\"id\":\"abc\"") >= 0);
         check("两个动作都成功", ok[0] && ok[1]);
+        Hashtable rec = HttpApi.getRecordParams("rec-1", "amr");
+        check("get_record 带 file", "rec-1".equals(rec.get("file")));
+        check("get_record 带 out_format", "amr".equals(rec.get("out_format")));
     }
 
     private static void check(String name, boolean cond) {

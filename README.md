@@ -9,7 +9,7 @@
 <img src="https://img.shields.io/badge/java-CLDC%201.1-f89820?style=flat-square" alt="java">
 <img src="https://img.shields.io/badge/protocol-OneBot%2011-7ee7ff?style=flat-square" alt="protocol">
 <img src="https://img.shields.io/badge/TLS-1.0%E2%80%931.3%20%2B%200--RTT-37e0a0?style=flat-square" alt="TLS">
-<img src="https://img.shields.io/badge/%E7%A6%BB%E7%BA%BF%E6%96%AD%E8%A8%80-375%20passed-success?style=flat-square" alt="375 assertions">
+<img src="https://img.shields.io/badge/%E7%A6%BB%E7%BA%BF%E6%96%AD%E8%A8%80-389%20passed-success?style=flat-square" alt="389 assertions">
 
 <a href="https://github.com/XChen446/J2QQ/stargazers"><img src="https://img.shields.io/github/stars/XChen446/J2QQ?style=flat-square&color=ffd166" alt="stars"></a>
 <a href="https://github.com/XChen446/J2QQ/commits/master"><img src="https://img.shields.io/github/last-commit/XChen446/J2QQ?style=flat-square&color=8fa6c8" alt="last commit"></a>
@@ -57,7 +57,7 @@ J2QQ 把中间那台机器删掉了。
 
 |  |  |
 |---|---|
-| 💬 **聊得动** | 私聊 / 群聊文本、图片、收藏表情、语音发送；发送中气泡、失败重试、撤回 |
+| 💬 **聊得动** | 私聊 / 群聊文本、图片、收藏表情、语音发送与播放；发送中气泡、失败重试、撤回 |
 | 🖼 **看得清** | 点图全屏看原图，黑底等比缩放；GIF 标角标并尝试 MMAPI 原生播放 |
 | 📜 **翻得到底** | 进聊天回填 20 条，到顶继续向上翻页，一次 50 条，双游标 |
 | 👥 **认得出人** | 好友分组、群列表、群成员宫格、群名片 / 头衔 / 角色 / 等级 |
@@ -126,7 +126,7 @@ HTTP 侧还带 keep-alive 单连接、Bearer token、Content-Length / chunked、
 要 **JDK 24+**（`ClassFixer` / `ClassCheck` 用了 `java.lang.classfile`；本仓库在 25.0.3 验证过）。客户端源码仍按 `-source 8 -target 8` 编译——老 JDK 跑不完 `build.bat`。
 
 ```bat
-check.bat     :: 语法检查 + 375 项离线断言（0-RTT 那组需要 openssl，没有则 SKIP）
+check.bat     :: 语法检查 + 389 项离线断言（0-RTT 那组需要 openssl，没有则 SKIP）
 build.bat     :: 编译 → 打包 → ClassFixer → 校验 → 生成 jad
 ```
 
@@ -195,6 +195,7 @@ java --add-opens java.base/java.net=ALL-UNNAMED --add-opens java.base/java.io=AL
 | 本地聊天记录 | 只缓存预览 / 未读 / 时间，正文重启后靠历史接口回填 |
 | 超过 500 条的上下文 | 每会话内存窗口 500 条，到顶就停止继续上翻 |
 | KEmulator 里录音 | 它的 MMAPI 只有 `capture://image` / `video`，没有 `capture://audio` |
+| 语音播放格式 | 优先用协议端 `get_record` 转成 AMR/WAV/MP3；不支持该扩展时只能直接播放 AMR/WAV/MP3 直链，SILK 需协议端先转码；真机解码器由厂商 MMAPI 决定 |
 
 ### 前提接口（不做兜底）
 
@@ -204,7 +205,7 @@ java --add-opens java.base/java.net=ALL-UNNAMED --add-opens java.base/java.io=AL
 
 主流协议端（NapCat / Lagrange / go-cqhttp）都实现了，实测 NapCat 三个都通。**客户端没有降级分支**：拿不到就只是没有分组名、没有历史消息——不猜协议端、不切模式、不造假数据。
 
-> 可选扩展：`fetch_custom_face`（收藏表情）、`get_recent_contact`（近似未读）、`get_group_file_system_info` / `get_profile_like`（资料页统计行）。
+> 可选扩展：`fetch_custom_face`（收藏表情）、`get_recent_contact`（近似未读）、`get_group_file_system_info` / `get_profile_like`（资料页统计行）、`get_record`（语音转码；不支持时退回语音直链）。
 > 缺失就对应区域不显示，**绝不填 0**。手机号、邮箱、地区等隐私字段不读取也不展示。
 
 ---
@@ -216,7 +217,7 @@ src/com/qq/client/
   QQMidlet.java    入口：Demo / 直连 / 连接页
   Session.java     会话中枢：连接、联系人、会话、事件分发
   model/           Friend / Group / Message / Conversation / Presence
-  net/             OneBotWs / WsFrame / Json / Base64 / StepPool / HttpFetch / VoiceRecorder
+  net/             OneBotWs / WsFrame / Json / Base64 / StepPool / HttpFetch / VoiceRecorder / VoicePlayer
   onebot/          Api(WS 动作) / HttpApi(HTTP 读取) / EventParser / Segment
   tls/             自带 TLS 1.0–1.3：握手、记录层、会话恢复、0-RTT
   store/Rms.java   RMS 持久化
@@ -230,7 +231,7 @@ src/com/qq/client/
 
 <br>
 
-- 唯一门禁是 `check.bat`（375 项断言，退出码必须是 0）；产物只通过 `build.bat` 生成。
+- 唯一门禁是 `check.bat`（389 项断言，退出码必须是 0）；产物只通过 `build.bat` 生成。
 - 最终 jar 里**不能有** `javax/microedition` 的 class，class 文件版本必须 ≤ 48 且不能带 `MethodParameters`——`tools/ClassFixer.java` 负责修，`ClassCheck` 负责验。
 - 只用 CLDC 1.1 存在的 API：没有泛型、没有 `StringBuilder`、没有 `HashMap`、没有 `java.util.regex`。
 - `.bat` 必须 CRLF + 纯 ASCII。

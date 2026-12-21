@@ -200,6 +200,9 @@ public final class EventParser {
                     m.media = Message.MEDIA_FILE;
                 }
                 m.mediaUrl = media.url;
+                if ("record".equals(media.type)) {
+                    m.recordRef = Segment.recordRef(segs);
+                }
             }
         }
         if (segs != null) {

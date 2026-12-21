@@ -11,6 +11,8 @@ public interface Player extends Controllable {
 
     void realize() throws MediaException;
 
+    void prefetch() throws MediaException;
+
     void start() throws MediaException;
 
     void stop() throws MediaException;
@@ -24,4 +26,8 @@ public interface Player extends Controllable {
     String getContentType();
 
     int getState();
+
+    void addPlayerListener(PlayerListener listener);
+
+    void removePlayerListener(PlayerListener listener);
 }

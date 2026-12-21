@@ -45,7 +45,7 @@ J2ME 手机 ←OneBot 11 over WebSocket→ 协议端
 ### 2.2 构建
 
 ```bat
-check.bat    :: 语法检查 + 375 项离线断言
+check.bat    :: 语法检查 + 389 项离线断言
 build.bat    :: stubs -> 编译 -> jar -> 类文件后处理 -> 校验 -> jad
 ```
 
@@ -635,6 +635,19 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - 测试：`ConversationSelfTest` 增加 pinned/muted 往返、旧 6 列兼容、免打扰计数恢复共 5 项；Conversation 15、总数 375；`check.bat` / `build.bat` 通过；jar 414036 bytes。
 - 置顶/免打扰是本地会话设置，不调用 OneBot（没有对应标准动作），也不跨设备同步。
 - KEmulator nnmod 2.22.1 实测：长按打开菜单、置顶后跳到列表顶部并显示加深底色、免打扰后红色角标变灰点且底部总数排除该会话、重启后置顶/免打扰状态从 RMS 恢复。
+
+## 8.31 语音播放（本轮）
+
+- 修正此前“语音只发送/占位”的记录：J2ME 的 JSR-135 MMAPI 支持 `Manager.createPlayer(InputStream, contentType)`；KEmulator nnmod 的 PlayerImpl 有 `audio/amr`、`audio/x-amr`、`audio/wav`、`audio/x-wav`、`audio/mpeg` 分支。之前是功能未实现，不是平台没有路径。
+- `Message` 新增 `recordRef`（`Segment.recordRef()`，取 record 段的 file，退 file_id）；`EventParser` 填充，`fillMetaFrom` 在同编号回显时补齐。
+- `Base64.decode` 新增（RFC 4648 标准字母表，支持换行/空白与 padding）。
+- `HttpApi.getRecordParams/getRecord` 新增 `get_record` 扩展请求；`Session.requestVoiceAudio` 通过 HTTP 线程拿 base64，解码后 `postEvent(EVT_VOICE_AUDIO)` 回 UI。`out_format` 由 `VoicePlayer.chooseOutFormat()` 按 `Manager.getSupportedContentTypes(null)` 选择 `amr` → `wav` → `mp3`，无查询结果默认 amr。
+- `VoicePlayer` 在独立线程创建播放器：`Manager.createPlayer(new ByteArrayInputStream(data), contentType)` → `realize()` → `prefetch()` → `start()`；用 `PlayerListener` 接收 END_OF_MEDIA/STOPPED/ERROR。`stop()` 与代次递增用于取消，迟到回调丢弃。`ChatScreen.onHide()` 与 `onConnectionLost()` 停止播放。
+- 失败回退：`get_record` 失败时用 record 段的 `url` 直链，`ImageLoader.loadRaw` 取字节后按魔数识别 AMR/WAV/MP3；SILK 或未知格式弹「语音播放失败」并说明可能是未转码 SILK，不把坏数据交给播放器。
+- UI：`MEDIA_VOICE` 画成固定 112px 语音条（播放三角/停止方块 + 四根波形 +「语音/加载中/播放中」），放在原气泡内；点按开始，播放中再点停止。`paintVoiceBar` 负责状态，`voicePlaySeq` 丢弃切歌/离页后的迟到结果。
+- 测试：`JsonSelfTest` 增加 Base64 decode 2 项（Json 47）；`HttpApiSelfTest` 增加 `get_record` 参数 2 项（HttpApi 45）；`VoiceSelfTest` 增加格式识别/优先级 8 项（Voice 16）；`OneBotSelfTest` 增加 recordRef 2 项（OneBot 151）。总断言 389，`check.bat` / `build.bat` 通过；jar 424999 bytes，232 个 class 全为 v48，无 MethodParameters/CLDC 禁用引用/内置 javax/microedition。
+- KEmulator nnmod 2.22.1 + SnowLuma 2.4.2 实测：发送 1 秒测试语音后，聊天页显示语音条；点击后显示「加载中」→ 日志出现 `[MEDIA] createPlayer ... audio/amr` → 播放结束自动回到「语音」，无异常；SnowLuma 日志确认 `get_record` 请求 `out_format=amr`。KEmulator 的 MMAPI 录音仍不可用（无 `capture://audio`），真机录音待验。
+- 真机注意：JSR-135 是可选包，音频解码器由厂商提供；不同设备可能只支持 AMR/WAV/MP3 的一个子集，`chooseOutFormat` 会按设备报的 supported content types 选择。
 
 ## 9. 合规
 

@@ -15,6 +15,7 @@ import com.qq.client.net.FileUtil;
 import com.qq.client.net.ImageLoader;
 import com.qq.client.net.Json;
 import com.qq.client.net.NativeGifPlayer;
+import com.qq.client.net.VoicePlayer;
 import com.qq.client.net.VoiceRecorder;
 import com.qq.client.onebot.Api;
 import com.qq.client.onebot.EventParser;
@@ -166,6 +167,14 @@ public class ChatScreen extends Screen {
     private int voicePressY;
     private VoiceRecorder voiceRecorder;
     private int voiceSeq;
+
+    /** 收到的语音:0 空闲 / 1 加载中 / 2 播放中;voicePlayMsg 为 UI 当前标出的那条 */
+    private VoicePlayer voicePlayer;
+    private Message voicePlayMsg;
+    private int voicePlayState;
+    private int voicePlaySeq;
+    private boolean voiceDirectTried;
+    private String voiceExpectedType;
 
     /** 麦克风按钮:短按切语音,长按开相册 */
     private boolean attachPressed;
@@ -397,6 +406,7 @@ public class ChatScreen extends Screen {
 
     public void onHide() {
         cancelVoice(); // 离开聊天页时把还没说完的录音丢掉
+        stopVoicePlayback();
         stopNativeGif();
         mediaGeneration++;
         releaseMediaThumbs();
@@ -419,6 +429,7 @@ public class ChatScreen extends Screen {
         loadingOlder = false;
         initialHistoryPending = false;
         olderTicket = -1;
+        stopVoicePlayback();
         if (forwarding != null) {
             abortForward(forwarding, "连接已断开");
         }
@@ -1637,6 +1648,9 @@ public class ChatScreen extends Screen {
             }
             bw = Math.min(maxLineW + 16, maxBubbleW());
             bh = wl.size() * lh + 8 + rh;
+            if (m.media == Message.MEDIA_VOICE) {
+                bw = Math.min(maxBubbleW(), 112); // 图标 + 波形 + 短标签的固定语音条
+            }
         }
         if (rh > 0) {
             int qw = UI.F_SMALL.stringWidth(UI.cut(quoteText, 22)) + 24;
@@ -1748,7 +1762,9 @@ public class ChatScreen extends Screen {
                 g.drawString(t, bx + bw / 2, contentTop + (bh - rh) / 2 - UI.F_SMALL.getHeight() / 2,
                         Graphics.TOP | Graphics.HCENTER);
             }
-        } else if (m.media == Message.MEDIA_FILE || m.media == Message.MEDIA_VOICE) {
+        } else if (m.media == Message.MEDIA_VOICE) {
+            paintVoiceBar(g, m, bx, contentTop, bw, bh - rh);
+        } else if (m.media == Message.MEDIA_FILE) {
             g.setFont(UI.F_SMALL);
             g.setColor(UI.C_TEXT);
             g.drawString(UI.cut(m.text, 18), bx + bw / 2,
@@ -1998,6 +2014,222 @@ public class ChatScreen extends Screen {
         m.media = Message.MEDIA_VOICE;
         addMessage(m);
         session.touchConversation(friend);
+    }
+
+
+    // ---------------- 收到的语音播放 ----------------
+
+
+    /** 气泡内的语音条:左侧播放/停止图标 + 波形 + 状态短标签。 */
+    private void paintVoiceBar(Graphics g, Message m, int bx, int contentTop, int bw, int contentH) {
+        boolean loading = m == voicePlayMsg && voicePlayState == 1;
+        boolean playing = m == voicePlayMsg && voicePlayState == 2;
+        int cy = contentTop + contentH / 2;
+        int accent = loading ? UI.C_DIM : UI.C_ACCENT;
+        g.setColor(accent);
+        if (playing) {
+            g.fillRect(bx + 13, cy - 4, 8, 8); // 方形停止图标
+        } else {
+            g.fillTriangle(bx + 12, cy - 5, bx + 12, cy + 5, bx + 21, cy);
+        }
+        int[] hs = { 5, 9, 6, 11 };
+        for (int i = 0; i < hs.length; i++) {
+            g.fillRect(bx + 28 + i * 5, cy - hs[i] / 2, 2, hs[i]);
+        }
+        g.setFont(UI.F_SMALL);
+        g.setColor(loading ? UI.C_DIM : UI.C_TEXT);
+        String label = loading ? "加载中" : (playing ? "播放中" : "语音");
+        g.drawString(label, bx + 56, cy - UI.F_SMALL.getHeight() / 2,
+                Graphics.TOP | Graphics.LEFT);
+    }
+
+    /** 点语音气泡:第一次开始加载/播放,播放中再点停止。 */
+    private void onVoiceTap(Message m) {
+        if (m == voicePlayMsg && voicePlayState != 0) {
+            stopVoicePlayback();
+            return;
+        }
+        stopVoicePlayback();
+        voicePlayMsg = m;
+        voicePlayState = 1;
+        voiceDirectTried = false;
+        voiceExpectedType = null;
+        final int token = voicePlaySeq; // stopVoicePlayback 已递增
+        String fmt = "amr";
+        try {
+            fmt = VoicePlayer.chooseOutFormat();
+            voiceExpectedType = VoicePlayer.contentTypeForFormat(fmt);
+        } catch (Throwable t) {
+            // 没有 MMAPI 也先把直链拿回来;真正播放时会给出明确失败
+            voiceExpectedType = null;
+        }
+        repaint();
+        String ref = m.recordRef == null ? "" : m.recordRef;
+        if (!session.demoMode && ref.length() > 0) {
+            try {
+                session.requestVoiceAudio(friend, ref, token, fmt);
+                return;
+            } catch (Throwable t) {
+                // 请求入口异常时继续尝试直链
+            }
+        }
+        if (m.mediaUrl != null && m.mediaUrl.length() > 0) {
+            loadVoiceUrl(m.mediaUrl, token);
+        } else {
+            failVoice(token, "没有可播放的语音来源");
+        }
+    }
+
+    /** Session 转回 UI 线程的 get_record 结果。 */
+    public void onVoiceAudio(int token, byte[] data, String err, String url) {
+        if (token != voicePlaySeq || voicePlayMsg == null) {
+            return;
+        }
+        if (data != null && data.length > 0) {
+            playVoiceBytes(token, data, voiceExpectedType);
+            return;
+        }
+        if (!voiceDirectTried) {
+            voiceDirectTried = true;
+            String fallback = voicePlayMsg.mediaUrl;
+            if ((fallback == null || fallback.length() == 0) && url != null) {
+                fallback = url;
+            }
+            if (fallback != null && fallback.length() > 0) {
+                loadVoiceUrl(fallback, token);
+                return;
+            }
+        }
+        failVoice(token, err == null || err.length() == 0 ? "语音加载失败" : err);
+    }
+
+    private void loadVoiceUrl(final String url, final int token) {
+        try {
+            ImageLoader.loadRaw(url, new ImageLoader.RawListener() {
+                public void bytesLoaded(String u, final byte[] data) {
+                    postVoicePlayUi(token, new Runnable() {
+                        public void run() {
+                            if (voicePlayMsg == null) {
+                                return;
+                            }
+                            if (data == null || data.length == 0) {
+                                failVoice(token, "语音下载失败");
+                            } else {
+                                playVoiceBytes(token, data, null);
+                            }
+                        }
+                    });
+                }
+            });
+        } catch (Throwable t) {
+            failVoice(token, "语音下载失败");
+        }
+    }
+
+    private void playVoiceBytes(final int token, byte[] data, String expectedType) {
+        if (token != voicePlaySeq || voicePlayMsg == null) {
+            return;
+        }
+        String type = null;
+        try {
+            type = VoicePlayer.sniffContentType(data);
+        } catch (Throwable t) {
+            type = null;
+        }
+        if (type == null) {
+            type = expectedType;
+        }
+        if (type == null) {
+            failVoice(token, "语音格式不支持（可能是未转码的 SILK）");
+            return;
+        }
+        try {
+            final VoicePlayer p = new VoicePlayer();
+            voicePlayer = p;
+            p.play(data, type, new VoicePlayer.Listener() {
+                public void onStarted() {
+                    postVoicePlayUi(token, new Runnable() {
+                        public void run() {
+                            if (voicePlayMsg != null) {
+                                voicePlayState = 2;
+                                repaint();
+                            }
+                        }
+                    });
+                }
+
+                public void onFinished() {
+                    postVoicePlayUi(token, new Runnable() {
+                        public void run() {
+                            if (voicePlayMsg == null) {
+                                return;
+                            }
+                            voicePlayer = null;
+                            voicePlayMsg = null;
+                            voicePlayState = 0;
+                            voiceDirectTried = false;
+                            voiceExpectedType = null;
+                            repaint();
+                        }
+                    });
+                }
+
+                public void onFailed(final String why) {
+                    postVoicePlayUi(token, new Runnable() {
+                        public void run() {
+                            failVoice(token, why);
+                        }
+                    });
+                }
+            });
+        } catch (Throwable t) {
+            voicePlayer = null;
+            failVoice(token, "本机 MMAPI 不支持语音播放");
+        }
+    }
+
+    private void postVoicePlayUi(final int token, final Runnable r) {
+        try {
+            ui.getMidlet().getDisplay().callSerially(new Runnable() {
+                public void run() {
+                    if (token != voicePlaySeq) {
+                        return;
+                    }
+                    r.run();
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 停止并作废当前播放/加载;可重复调用。 */
+    private void stopVoicePlayback() {
+        voicePlaySeq++;
+        VoicePlayer p = voicePlayer;
+        voicePlayer = null;
+        if (p != null) {
+            try {
+                p.stop();
+            } catch (Throwable ignored) {
+            }
+        }
+        voicePlayMsg = null;
+        voicePlayState = 0;
+        voiceDirectTried = false;
+        voiceExpectedType = null;
+        repaint();
+    }
+
+    private void failVoice(int token, String why) {
+        if (token != voicePlaySeq || voicePlayMsg == null) {
+            return;
+        }
+        stopVoicePlayback();
+        String msg = why == null || why.length() == 0 ? "语音播放失败" : why;
+        if (msg.length() > 80) {
+            msg = msg.substring(0, 80);
+        }
+        ui.alert("语音播放失败\n" + msg);
     }
 
     private void paintFavorites(Graphics g) {
@@ -3450,6 +3682,14 @@ public class ChatScreen extends Screen {
                     if (tapAny.media == Message.MEDIA_FILE) {
                         openExternal(tapAny.mediaUrl);
                         tapAny = null;
+                        return;
+                    }
+                    if (tapAny.media == Message.MEDIA_VOICE) {
+                        Message vm = tapAny;
+                        tapAny = null;
+                        tapCandidate = null;
+                        tapAvatar = null;
+                        onVoiceTap(vm);
                         return;
                     }
                     if (tapAny.media == Message.MEDIA_IMAGE

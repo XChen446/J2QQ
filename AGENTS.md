@@ -27,8 +27,8 @@
   2. KEmulator nnmod 2.22.1 + 真实协议端验证过 `get_login_info`、私聊/群聊收发；
   3. `src/` 下不存在对 `Protocol` / `NetThread` / `Session.login` 的引用。
 - 当前仓库只有 `src/` 是活代码；旧的客户端/桥/私服/部署脚本留在 `legacy/`，**已 gitignore，不在构建和运行路径中，也绝不作为参考实现**。
-- 已实现功能：私聊/群聊文本、图片、收藏表情、JSR-135 语音发送；历史回填和向上分页；撤回；群通知/戳一戳；会话列表 RMS 缓存、消息置顶/免打扰和冷启动近似未读；好友分组、群列表；群头像和群聊发言人；全屏看图；自带 TLS 1.0–1.3（含会话恢复和 0-RTT）；断线重连；后台保活设置；离线演示模式。
-- 唯一门禁是 `check.bat`（当前 375 项断言）；产物只通过 `build.bat` 生成：
+- 已实现功能：私聊/群聊文本、图片、收藏表情、JSR-135 语音发送与播放；历史回填和向上分页；撤回；群通知/戳一戳；会话列表 RMS 缓存、消息置顶/免打扰和冷启动近似未读；好友分组、群列表；群头像和群聊发言人；全屏看图；自带 TLS 1.0–1.3（含会话恢复和 0-RTT）；断线重连；后台保活设置；离线演示模式。
+- 唯一门禁是 `check.bat`（当前 389 项断言）；产物只通过 `build.bat` 生成：
   - `bin/J2QQ.jar`：最终 jar；
   - `bin/J2QQ.jad`：含五条权限。
 - 仍然受限或未做的事项见 §12；不要因为“顺手”去补兜底逻辑。
@@ -89,7 +89,7 @@ javax.microedition.media.control.RecordControl
   - `get_friends_with_category`（好友分组）
   - `get_group_msg_history` / `get_friend_msg_history`（历史回填/分页）
   - 不支持的后果只是没有分组名/历史消息；不提示、不切换模式、不造假数据。
-- 可选扩展：`fetch_custom_face`（收藏表情 URL 列表；不支持时面板为空）；`get_recent_contact`（仅用于冷启动近似“有新消息”，不支持/占位实现时静默忽略）。
+- 可选扩展：`fetch_custom_face`（收藏表情 URL 列表；不支持时面板为空）；`get_recent_contact`（仅用于冷启动近似“有新消息”，不支持/占位实现时静默忽略）；`get_record`（语音转码；不支持时退回语音直链，SILK 明确报错）。
 - OneBot 11 没有 `get_supported_actions`（那是 OneBot 12）；不要假设能枚举能力。对已知扩展只能直接试，失败按不支持处理。
 - **传输按动作裁定**：同一动作只走固定通道，不做 HTTP↔WS 自动 fallback；确需临时改道必须在代码注释或提交信息说明哪条、为什么。
 
@@ -140,6 +140,7 @@ j2qq/
 │  │  ├─ HttpJob.java      HTTP StepJob（平台 HttpConnection）
 │  │  ├─ HttpsJob.java     HTTPS StepJob（自带 TLS）
 │  │  ├─ HttpFetch.java    HTTPS GET（TLS + 极简 HTTP，支持 0-RTT）
+│  │  ├─ VoicePlayer.java   JSR-135 播放(AMR/WAV/MP3 + PlayerListener)
 │  │  ├─ VoiceRecorder.java JSR-135 录音线程与生命周期
 │  │  └─ FileUtil.java     本地文件（保存媒体等）
 │  ├─ onebot/
@@ -278,7 +279,7 @@ j2qq/
 ### 6.1 用到的标准动作和事件
 
 - WS 动作（发送/撤回）：`send_private_msg`、`send_group_msg`、`delete_msg`。
-- HTTP 动作（只读）：`get_login_info`、`get_status`、`get_version_info`、`get_friend_list`、`get_group_list`、`get_friends_with_category`、`get_group_info`、`get_stranger_info`、`get_group_member_list`、`get_group_member_info`、`get_group_msg_history`、`get_friend_msg_history`、`get_msg`、`get_forward_msg`；资料页还会尽力调用扩展动作 `get_group_file_system_info`（群文件统计）与 `get_profile_like`（名片赞）。
+- HTTP 动作（只读）：`get_login_info`、`get_status`、`get_version_info`、`get_friend_list`、`get_group_list`、`get_friends_with_category`、`get_group_info`、`get_stranger_info`、`get_group_member_list`、`get_group_member_info`、`get_group_msg_history`、`get_friend_msg_history`、`get_msg`、`get_forward_msg`；资料页还会尽力调用扩展动作 `get_group_file_system_info`（群文件统计）与 `get_profile_like`（名片赞）；语音播放会尽力调用 `get_record`（把 SILK 转成 AMR/WAV/MP3，失败退回直链）。
 - 事件：`message`、`message_sent`、`notice`、`request`、`meta_event`（含 heartbeat/lifecycle）。`message` 和 `message_sent` 都归一为 `KIND_MESSAGE`；`message_sent` 的私聊对方在 `target_id`；群消息忽略 `target_id`。
 - `get_friend_list` 只有 `user_id` / `nickname` / `remark`：没有分组、没有在线状态。
 - 历史接口返回的条目没有 `post_type`，但字段形状和 message 一样；`EventParser` 也接受这种条目（必须走同一套解析，否则会是两套消息模型）。
@@ -312,6 +313,7 @@ j2qq/
 - `get_friends_with_category` / `get_group_msg_history` / `get_friend_msg_history` 是 README 声明的前提条件。代码里没有降级分支；失败时只是没有分组/历史；不要加“猜协议端”或“退回 WS”的代码。
 - `fetch_custom_face`（可选）：数据是图片 URL 字符串数组；客户端自己下载（自带 TLS 取 qpic），以 `base64://` 放进 image 段发送。URL 直发不可靠。不支持时面板为空。
 - `get_recent_contact`（可选）：冷启动与 `lastSeen` 比较得到 `hasNew` 近似；协议端可能只有占位实现（返回空数组），不能据此判断真实未读。
+- `get_record`（可选）：语音播放时先试，`out_format` 按设备 MMAPI 支持的音频类型选 `amr` / `wav` / `mp3`；返回 base64 解码后播放。失败/不支持时退回 record.url 直链并嗅探魔数，仍不行则明确提示（不静默当成空消息）。
 - 资料页扩展（可选）：`get_group_member_list` / `get_group_member_info` 是标准 OneBot 11 动作，分别用于群成员宫格和群内名片/头衔/角色/等级；`get_group_file_system_info` / `get_profile_like` 以及 `get_group_info` 的 `group_remark` / `group_memo` / `group_create_time` / `group_level` / `group_description` / `group_all_shut` 属于 SnowLuma/NapCat 扩展。字段缺失或动作失败时对应行/卡片直接不显示，绝不填 0 或假值；手机号、邮箱、地区等隐私字段不读取、不展示。
 - 旧私有协议、私服登录、好友请求、动态/空间等已经退役；没有“兼容开关”。
 
@@ -348,7 +350,7 @@ j2qq/
   - 收到的消息带 `reply` 段时，气泡顶部显示引用条（引用消息名+预览）；点引用条跳到对应消息并居中。
   - 进聊天页回填最近 20 条（打开前已有实时消息也会按时间稳定合并）；滚动到顶松手 250ms 后向上翻一页 50 条；去重、保持旧首条视口、`loadingOlder`；每会话 500 条窗口满后明确停止翻页。
   - 点图片全屏看原图（黑底、等比缩放、不放大、再点/按键退出，原图未缓存时异步升级）；若是 GIF，气泡左下角显示半透明灰底 `GIF` 小角标；优先尝试 MMAPI `image/gif` + `VideoControl` 原生播放，不支持就在全屏底部黑条灰字提示“本机不支持 GIF 动画，显示首帧”并保留静态首帧；聊天列表里的 GIF 不自动播。别人撤回显示灰字。
-  - 图片/文件可从长按通用菜单保存，`MEDIA_FILE` 点按走外部/保存；`MEDIA_VOICE` 目前只显示 `[语音]` 占位，没有播放。
+  - 图片/文件可从长按通用菜单保存，`MEDIA_FILE` 点按走外部/保存；`MEDIA_VOICE` 画成语音条（播放/停止图标 + 波形 +「语音/加载中/播放中」），点按播放，播放中再点停止；优先 `get_record` 转码，失败退回直链，SILK 明确提示不支持。
   - 发送区左侧是自绘**麦克风按钮**（不再用“+”）：**短按 <500ms** 进语音模式（输入框→「按住 说话」），**长按 ≥500ms** 打开相册/文件选择；语音模式下左侧按钮显示「键盘」，点它或返回键退出语音模式。
   - 语音模式：按住语音条录音，松手发送；上滑 >40px 显示「松开 取消」并取消；最长 60s；上限 512KB；录音失败弹「录音失败/不支持」文案；退出页面/隐藏会取消并丢弃迟到回调。
   - 焦点：发送后、表情/收藏后、点消息区后要把焦点回输入框（语音模式不要抢按钮焦点），否则键盘输入不进去。
@@ -360,6 +362,8 @@ j2qq/
   - 群头像按 QQ CDN 约定 `https://p.qlogo.cn/gh/<群号>/<群号>/100`；用户头像 `http://q1.qlogo.cn/g?b=qq&nk=<QQ>&s=100`。
 - 语音录音（`net/VoiceRecorder`）：`Manager.createPlayer("capture://audio")` → `realize()` → `getControl("RecordControl")` → `setRecordStream(ByteArrayOutputStream)` → `startRecord()` → `Player.start()`；停止时 `stopRecord()` → `commit()` → `Player.close()`。回调经 `Display.callSerially` 回 UI；`voiceSeq` 丢弃退出后的迟到回调。发送走 `Session.sendRecord()` → `Segment.recordSegment("base64://...")` + WS。
 - **KEmulator 的 MMAPI 没有 `capture://audio`**（只有 `capture://image`/`video`）：KEmulator 只能走 UI/错误路径，真实录音只能在带 JSR-135 录音实现的真机上验证；`VoiceSelfTest` 用 `tools/stubs` 的模拟 Player 覆盖线程/生命周期。
+- 语音播放（`net/VoicePlayer`）：`ChatScreen` 点语音条后按 `VoicePlayer.chooseOutFormat()` 的结果调 `Session.requestVoiceAudio()` → `HttpApi.getRecord()`（SnowLuma/NapCat 扩展，`out_format` 按设备支持选 `amr` → `wav` → `mp3`）；返回的 base64 解码后由 `VoicePlayer` 在工作线程 `Manager.createPlayer(ByteArrayInputStream, audio/amr|audio/x-wav|audio/mpeg)` → `realize()` → `prefetch()` → `start()`，用 `PlayerListener` 等结束/错误。`ChatScreen` 用 `voicePlaySeq` 丢弃迟到回调，`onHide`/`onConnectionLost` 停止播放。没有 `get_record` 时退回 record.url 直链，按魔数识别 AMR/WAV/MP3；SILK 或未知格式明确报错。KEmulator nnmod 的 MMAPI 支持这三种音频（JavaSound），实测 1 秒测试语音从 `get_record`（`out_format=amr`）到播放完成，页面显示语音条、加载中/播放状态并回到空闲。
+
 - KEmulator 交互注意：**不要点输入框**（会弹出原生 `TextBox`，要靠软键/F1 返回）；输入法不可用，中文只能粘贴；英文数字可直敲，回车发送。
 - 主题/尺寸：`UI` 提供颜色/字体/圆角/裁剪工具；新增界面尽量用现有 Widget，不要引入第三方 UI 库。
 
@@ -368,12 +372,12 @@ j2qq/
 ### 9.1 命令
 
 ```bat
-check.bat    :: 语法检查 + 375 项离线断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP
+check.bat    :: 语法检查 + 389 项离线断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP
 build.bat    :: stubs -> 编译 -> jar -> ClassFixer -> 校验 -> jad
 ```
 
-- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 8 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言 375：
-  - Json 45、WsFrame 39、OneBot 149、Api 44、HttpApi 43、Conversation 15、Voice 8、GifSupport 4、TLS 28。
+- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 8 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言 389：
+  - Json 47、WsFrame 39、OneBot 151、Api 44、HttpApi 45、Conversation 15、Voice 16、GifSupport 4、TLS 28。
 - `build.bat` 七步：stubs → compile client → resources → ClassFixer/ClassCheck → jar + class fix → verify（无 `javax/microedition` + ClassCheck） → jad。
 - 成功标准：`check.bat` 退出 0；`build.bat` 退出 0；生成 `bin/J2QQ.jar` 和 `bin/J2QQ.jad`。
 - 手动复核：
@@ -469,7 +473,7 @@ type bin\J2QQ.jad                       :: 应含 MIDlet-Permissions(socket/http
 
 - 真机还需要 `preverify` + jar 签名；目前只在 KEmulator/J2ME Loader 验证。
 - 图片发送进度/上限提示：现在超过 400KB 直接失败；每会话最多保留 500 条消息（到顶后不能继续翻更早页）、ChatScreen 缓存目标 24 个（界面栈里和有待发消息的页面不逐出，极端情况下可超过 24），`ImageLoader` 缓存按 2MB/2MB 上限淘汰。
-- 语音只发送与占位显示，没有基于 JSR-135 的语音播放；录音只在真机上可验证（KEmulator 无 `capture://audio`）。
+- 语音播放依赖 JSR-135 与设备音频解码器：优先 `get_record` 转码；协议端不支持时只能直链播放 AMR/WAV/MP3，SILK 无法在客户端解码。录音只在真机上可验证（KEmulator 无 `capture://audio`）。
 - 接收到的 `at` 段仍只显示 `@QQ号`，没有解析群成员昵称；发送端长按头像已可组装真正的 `at` 段（输入框里显示 `@昵称 `）。
 - GIF 不支持聊天列表自动播放。全屏看图会尝试设备 MMAPI 的 `image/gif` 原生播放（源码 `NativeGifPlayer`）；设备不支持时只显示首帧并提示。KEmulator 的 MMAPI 不支持 `image/gif`。
 - `get_recent_contact` 在部分协议端是占位实现；冷启动未读只能近似。

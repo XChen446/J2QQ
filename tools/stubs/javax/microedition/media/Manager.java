@@ -34,6 +34,9 @@ public class Manager {
         public void realize() {
         }
 
+        public void prefetch() {
+        }
+
         public void start() {
         }
 
@@ -55,6 +58,12 @@ public class Manager {
 
         public int getState() {
             return STARTED;
+        }
+
+        public void addPlayerListener(PlayerListener listener) {
+        }
+
+        public void removePlayerListener(PlayerListener listener) {
         }
 
         public Control getControl(String controlType) {

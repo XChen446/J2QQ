@@ -391,6 +391,23 @@ public final class HttpApi {
         return call("get_forward_msg", getForwardMsgParams(forwardId), cb);
     }
 
+    /**
+     * get_record:仅 SnowLuma/NapCat 等协议端扩展;out_format 存在时协议端把
+     * SILK 原始语音转码并返回 base64。标准 OneBot 不支持时调用方退回直链。
+     */
+    public static Hashtable getRecordParams(String file, String outFormat) {
+        Hashtable p = Api.params();
+        p.put("file", file == null ? "" : file);
+        if (outFormat != null && outFormat.length() > 0) {
+            p.put("out_format", outFormat);
+        }
+        return p;
+    }
+
+    public String getRecord(String file, String outFormat, Api.Result cb) {
+        return call("get_record", getRecordParams(file, outFormat), cb);
+    }
+
     private static void putMessageId(Hashtable p, String messageId) {
         if (messageId == null || messageId.length() == 0) {
             return;

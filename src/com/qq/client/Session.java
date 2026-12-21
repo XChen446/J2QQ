@@ -92,6 +92,8 @@ public class Session implements OneBotWs.Listener {
     public static final int EVT_GROUP_FILES = 42;
     /** 名片赞计数,data: Object[]{Long userId, Object data, String err} */
     public static final int EVT_PROFILE_LIKE = 43;
+    /** 语音 get_record 结果,data: Object[]{String key, Integer requestId, byte[] audio, String err, String url} */
+    public static final int EVT_VOICE_AUDIO = 44;
 
     /** 内部:探测到的好友分组名表(Long -> String) */
     private static final int EVT_CAPABILITY_CATS = 90;
@@ -1331,6 +1333,62 @@ public class Session implements OneBotWs.Listener {
         });
     }
 
+
+    /**
+     * 请求协议端把语音转成 MMAPI 可播放的格式(SnowLuma/NapCat 的 get_record)。
+     * 兼容性动作:标准 OneBot 不支持时返回 err,由 ChatScreen 退回直链或明确提示。
+     */
+    public void requestVoiceAudio(final String key, final String file,
+            final int requestId, final String outFormat) {
+        final HttpApi a = http;
+        if (a == null || file == null || file.length() == 0) {
+            postEvent(EVT_VOICE_AUDIO, new Object[] { key, new Integer(requestId),
+                    null, "当前没有可用连接", "" });
+            return;
+        }
+        final int epoch = dataEpoch;
+        a.getRecord(file, outFormat, new Api.Result() {
+            public void onResult(Object data, boolean ok, String message) {
+                if (epoch != dataEpoch) {
+                    return;
+                }
+                byte[] audio = null;
+                String err = "";
+                String url = "";
+                if (ok && data != null) {
+                    // get_record 的 url 是原始语音直链,只在最终失败时作为回退提示;
+                    // 成功路径优先用 out_format 转出的 base64。
+                    String rawUrl = Json.str(data, "url");
+                    if (rawUrl.length() > 0) {
+                        url = rawUrl;
+                    }
+                    String b64 = Json.str(data, "base64");
+                    if (b64.length() > 0) {
+                        try {
+                            audio = Base64.decode(b64);
+                            if (audio.length == 0) {
+                                audio = null;
+                                err = "协议端返回了空语音";
+                            } else if (audio.length > MAX_VOICE_BYTES) {
+                                audio = null;
+                                err = "转码后的语音超过 512KB";
+                            }
+                        } catch (Throwable t) {
+                            audio = null;
+                            err = "语音 base64 解码失败";
+                        }
+                    } else {
+                        err = "协议端没有返回可播放的语音";
+                    }
+                } else {
+                    err = message == null ? "" : message;
+                }
+                postEvent(EVT_VOICE_AUDIO, new Object[] { key, new Integer(requestId),
+                        audio, err, url });
+            }
+        });
+    }
+
     /**
      * 往回翻历史消息。
      *
@@ -1611,6 +1669,14 @@ public class Session implements OneBotWs.Listener {
             if (added) {
                 syncConversation(key, isViewingChat(key), !m.me);
             }
+        } else if (evt == EVT_VOICE_AUDIO) {
+            Object[] o = (Object[]) data;
+            ChatScreen c = (ChatScreen) chats.get((String) o[0]);
+            if (c != null) {
+                c.onVoiceAudio(((Integer) o[1]).intValue(), (byte[]) o[2],
+                        (String) o[3], (String) o[4]);
+            }
+            return;
         } else if (evt == EVT_RECENT) {
             mergeRecent((Vector) data);
         } else if (evt == EVT_FAVORITES) {

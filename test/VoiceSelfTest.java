@@ -1,3 +1,4 @@
+import com.qq.client.net.VoicePlayer;
 import com.qq.client.net.VoiceRecorder;
 
 /**
@@ -15,6 +16,7 @@ public class VoiceSelfTest {
         setUp();
         testNormal();
         testCancel();
+        testPlaybackFormats();
 
         System.out.println();
         System.out.println("passed=" + passed + " failed=" + failed);
@@ -49,6 +51,24 @@ public class VoiceSelfTest {
         r.stop(true);
         check("收到 onCancelled", w.waitCancelled(3000));
         check("取消后不发数据", !w.done && w.data == null);
+    }
+
+    private static void testPlaybackFormats() throws Exception {
+        System.out.println("[3] 播放格式识别与优先级");
+        check("AMR 魔数 -> audio/amr",
+                "audio/amr".equals(VoicePlayer.sniffContentType("#!AMR\n".getBytes("UTF-8"))));
+        check("WAV 魔数 -> audio/x-wav",
+                "audio/x-wav".equals(VoicePlayer.sniffContentType("RIFF....WAVE".getBytes("UTF-8"))));
+        check("MP3 魔数 -> audio/mpeg",
+                "audio/mpeg".equals(VoicePlayer.sniffContentType("ID3".getBytes("UTF-8"))));
+        check("SILK 不认作可播放",
+                VoicePlayer.sniffContentType("#!SILK_V3".getBytes("UTF-8")) == null);
+        String[] all = { "audio/mpeg", "audio/x-wav", "audio/amr" };
+        check("支持 AMR 时优先 AMR", "amr".equals(VoicePlayer.chooseOutFormat(all)));
+        check("只支持 MP3 时选 MP3",
+                "mp3".equals(VoicePlayer.chooseOutFormat(new String[] { "audio/mpeg" })));
+        check("WAV content type", "audio/x-wav".equals(VoicePlayer.contentTypeForFormat("wav")));
+        check("MP3 content type", "audio/mpeg".equals(VoicePlayer.contentTypeForFormat("mp3")));
     }
 
     private static void check(String name, boolean cond) {

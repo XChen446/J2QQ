@@ -241,6 +241,31 @@ public final class Segment {
         return null;
     }
 
+    /**
+     * 语音段的协议端引用(file 优先,其次 file_id)。它只用于 get_record
+     * 扩展动作,不能当下载 URL 用;没有时返回空串,调用方再退回 mediaUrl。
+     */
+    public static String recordRef(Vector segs) {
+        if (segs == null) {
+            return "";
+        }
+        for (int i = 0; i < segs.size(); i++) {
+            Hashtable seg = Json.map(segs.elementAt(i));
+            if (seg == null || !"record".equals(Json.str(seg, "type"))) {
+                continue;
+            }
+            Hashtable data = Json.map(seg, "data");
+            String ref = Json.str(data, "file");
+            if (ref.length() == 0) {
+                ref = Json.str(data, "file_id");
+            }
+            if (ref.length() > 0) {
+                return ref;
+            }
+        }
+        return "";
+    }
+
     /** 一段媒体的类型与引用必须来自同一个消息段,避免图片没 URL 时串到下一段语音。 */
     public static final class Media {
         public String type;

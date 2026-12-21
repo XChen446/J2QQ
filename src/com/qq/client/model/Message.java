@@ -43,6 +43,8 @@ public class Message {
     /** MEDIA_* */
     public int media = MEDIA_TEXT;
     public String mediaUrl;
+    /** 语音 record 段的协议端引用(传给 get_record,不直接下载) */
+    public String recordRef;
     /** 0 未加载 / 1 加载中 / 2 已加载 / 3 失败 */
     public int imgState;
     public int imgW;
@@ -129,6 +131,12 @@ public class Message {
         }
         if (blank(mediaCaption) && !blank(src.mediaCaption)) {
             mediaCaption = src.mediaCaption;
+        }
+        if (blank(recordRef) && !blank(src.recordRef)) {
+            recordRef = src.recordRef;
+        }
+        if (media == MEDIA_VOICE && blank(mediaUrl) && !blank(src.mediaUrl)) {
+            mediaUrl = src.mediaUrl;
         }
         if (blank(senderNickname) && !blank(src.senderNickname)) {
             senderNickname = src.senderNickname;

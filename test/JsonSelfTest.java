@@ -193,6 +193,13 @@ public class JsonSelfTest {
         }
         String k = Base64.encode(key);
         check("16 字节 -> 24 字符", k.length() == 24);
+        check("Base64 decode foobar", "foobar".equals(new String(Base64.decode("Zm9vYmFy"))));
+        byte[] back = Base64.decode(k);
+        boolean same = back.length == key.length;
+        for (int i = 0; same && i < key.length; i++) {
+            same = back[i] == key[i];
+        }
+        check("Base64 16 字节编解码往返", same);
     }
 
     // ---- 7. 大数组不建整棵树 ----

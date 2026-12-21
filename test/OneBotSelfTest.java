@@ -105,6 +105,7 @@ public class OneBotSelfTest {
         check("语音渲染为 [语音]", "[语音]".equals(Segment.toText(segs4)));
         check("媒体类型 = record", "record".equals(Segment.mediaType(segs4)));
         check("语音 URL 取 url 字段", "http://x/v.amr".equals(Segment.mediaUrl(segs4)));
+        check("语音 file 标识可传给 get_record", "v.amr".equals(Segment.recordRef(segs4)));
 
         String ev = "{\"post_type\":\"message\",\"message_type\":\"private\","
                 + "\"time\":1735000000,\"self_id\":10001,\"message_id\":77,\"user_id\":20002,"
@@ -112,6 +113,7 @@ public class OneBotSelfTest {
                 + "\"data\":{\"file\":\"v.amr\",\"url\":\"http://x/v.amr\"}}]}";
         EventParser.Parsed p = EventParser.parse(parse(ev), 10001L);
         check("record 事件 media = MEDIA_VOICE", p.message.media == Message.MEDIA_VOICE);
+        check("record 事件保留 file 引用", "v.amr".equals(p.message.recordRef));
 
         String mixed = "[{\"type\":\"image\",\"data\":{\"file\":\"only-id.jpg\"}},"
                 + "{\"type\":\"record\",\"data\":{\"file\":\"next.amr\","

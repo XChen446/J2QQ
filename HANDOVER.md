@@ -45,7 +45,7 @@ J2ME 手机 ←OneBot 11 over WebSocket→ 协议端
 ### 2.2 构建
 
 ```bat
-check.bat    :: 语法检查 + 391 项离线断言
+check.bat    :: 语法检查 + 393 项离线断言
 build.bat    :: stubs -> 编译 -> jar -> 类文件后处理 -> 校验 -> jad
 ```
 
@@ -646,7 +646,7 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - `VoicePlayer` 在独立线程创建播放器：`Manager.createPlayer(new ByteArrayInputStream(data), contentType)` → `realize()` → `prefetch()` → `start()`；用 `PlayerListener` 接收 END_OF_MEDIA/STOPPED/ERROR。`stop()` 与代次递增用于取消，迟到回调丢弃。`ChatScreen.onHide()` 与 `onConnectionLost()` 停止播放。
 - 失败回退：`get_record` 失败时用 record 段的 `url` 直链，`ImageLoader.loadRaw` 取字节后按魔数识别 AMR/WAV/MP3；SILK 或未知格式弹「语音播放失败」并说明可能是未转码 SILK，不把坏数据交给播放器。
 - UI：`MEDIA_VOICE` 画成固定 112px 语音条（播放三角/停止方块 + 四根波形 +「语音/加载中/播放中」），放在原气泡内；点按开始，播放中再点停止。`paintVoiceBar` 负责状态，`voicePlaySeq` 丢弃切歌/离页后的迟到结果。
-- 测试：`JsonSelfTest` 增加 Base64 decode 2 项（Json 47）；`HttpApiSelfTest` 增加 `get_record` 参数 2 项（HttpApi 45）；`VoiceSelfTest` 增加格式识别/优先级 8 项（Voice 16）；`OneBotSelfTest` 增加 recordRef 2 项（OneBot 151）。总断言 391，`check.bat` / `build.bat` 通过；jar 424999 bytes，232 个 class 全为 v48，无 MethodParameters/CLDC 禁用引用/内置 javax/microedition。
+- 测试：`JsonSelfTest` 增加 Base64 decode 2 项（Json 47）；`HttpApiSelfTest` 增加 `get_record` 参数 2 项（HttpApi 45）；`VoiceSelfTest` 增加格式识别/优先级 8 项（Voice 16）；`OneBotSelfTest` 增加 recordRef 2 项（OneBot 151）。总断言 389，`check.bat` / `build.bat` 通过；jar 424999 bytes，232 个 class 全为 v48，无 MethodParameters/CLDC 禁用引用/内置 javax/microedition。
 - KEmulator nnmod 2.22.1 + SnowLuma 2.4.2 实测：发送 1 秒测试语音后，聊天页显示语音条；点击后显示「加载中」→ 日志出现 `[MEDIA] createPlayer ... audio/amr` → 播放结束自动回到「语音」，无异常；SnowLuma 日志确认 `get_record` 请求 `out_format=amr`。KEmulator 的 MMAPI 录音仍不可用（无 `capture://audio`），真机录音待验。
 - 真机注意：JSR-135 是可选包，音频解码器由厂商提供；不同设备可能只支持 AMR/WAV/MP3 的一个子集，`chooseOutFormat` 会按设备报的 supported content types 选择。
 
@@ -669,12 +669,23 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 
 ## 8.34 图库/拍摄小抽屉与相机快照
 
+> 后续 8.35 已用 CameraScreen 取代无预览快照；以下保留 8.34 的过程记录。
+
 - 按用户要求，`+` 不再直接跳相册，而是在输入栏上方弹出右侧小抽屉（132×90，覆盖在消息区底部）：第一行「图库」、第二行「拍摄」。点抽屉外、按返回或进入语音模式会关闭；图库按钮打开原来只列图片的 `PickerScreen`，拍摄按钮走 `CameraCapture`。
 - `CameraCapture` 在独立线程：`Manager.createPlayer("capture://image")` → `realize()` → `VideoControl.getSnapshot("encoding=jpeg&width=320&height=240")`；若首次快照失败，退到 `initDisplayMode(USE_GUI_PRIMITIVE, null)` 再取一次。返回的 JPEG 大于 400KB 则直接失败；成功后复用 `ChatScreen.sendPickedImage` 发送。无摄像头/无 VideoControl 时弹「拍照失败」，不伪造图片。
 - JAD 新增第六条权限 `javax.microedition.media.control.VideoControl.getSnapshot`；`tools/make-jad.ps1` 和文档的权限清单已同步。
 - 验证：`check.bat` 391 项全过，`build.bat` 通过；jar 435813 bytes、243 个 class（均 ≤48，无 MethodParameters/CLDC 禁用引用/内置 javax/microedition）；jad 已包含第六条权限。
 - KEmulator nnmod 2.22.1 实测：`+` 弹出小抽屉，顺序为「图库」「拍摄」；点「图库」进入「选择图片」页（模拟器没有相册目录所以为空）。`拍摄` 按钮只验证了显示和布局，未点击真实摄像头（避免采集用户画面）；KEmulator 自带 webcam 路径和真机快照路径都待有授权/真机时验证。
 - 已知取舍：当前 `拍摄` 不显示实时取景，按下后直接取一张快照并发送；设备若要求先显示预览，首次/回退路径仍可能失败，后续可增加 CameraScreen。
+
+## 8.35 相机页取景、拍照/录像确认与视频发送
+
+- 按用户纠正，移除了无预览 `CameraCapture` 直拍。现在 `+` →「拍摄」会 push `CameraScreen`：`capture://video` 创建 Player 并用 `VideoControl.USE_DIRECT_VIDEO` 在 UIManager Canvas 的 `TOP_BAR..h-BOTTOM_BAR` 区域实时取景；失败时退回 `capture://image` 并禁用录像（提示“本机不支持录像”）。未预先打开相机页前不会抓拍。
+- 交互：在取景区按下后，未满 350ms 松手 = `getSnapshot("encoding=jpeg&width=320&height=240")`；按住满 350ms = `RecordControl.setRecordStream` + `startRecord`，松手 `stopRecord` + `commit`；录像最长 15 秒、最大 512KB，超过则提示并回到取景，不自动发出。`onHide`/返回/离开会释放 Player、隐藏视频层并作废挂起的按压定时器。
+- 确认页：拍照后展示 JPEG，录像后用 Player + VideoControl `setLoopCount(-1)` 在取景区循环回放；两种确认页都是左上「< 返回」（回到相机取景，可重拍/重录）和右下「发送」。发送后返回聊天页；拍照走 `Session.sendImage`，录像走新增的 `Segment.videoSegment` + `Session.sendVideo`（`base64://`，512KB 上限），本地先插入 `[视频]` 发送中气泡。
+- JAD 权限维持六条（新增的 `javax.microedition.media.control.VideoControl.getSnapshot` 已在 8.34 加入）；`RecordControl` 同样用于视频录像。
+- 测试：`OneBotSelfTest` 增加 video 段 type/file 两项；OneBot 153，总 393；`check.bat` / `build.bat` 通过；jar 442221 bytes、245 个 class，均 ≤48，无 MethodParameters/CLDC 禁用引用/内置 javax/microedition。
+- KEmulator nnmod 2.22.1 实测：进入「拍摄」后显示相机页（顶部「< 返回」、底部提示）；本机 KEmulator 的摄像头执行器不可用，页面落到「相机不可用」错误态，点左上返回可正常回聊天，说明相机页生命周期和错误/返回路径可用。取景、拍照/录像确认、视频回放与 video 段发送仍未在 KEmulator 实测（摄像头不可用且避免采集/发送真实画面），需要真机或带可用 webcam 的环境验证；协议端是否接受 `video` 的 base64 段也待实测。
 
 ## 9. 合规
 

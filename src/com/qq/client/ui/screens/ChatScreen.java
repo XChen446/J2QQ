@@ -11,7 +11,6 @@ import javax.microedition.lcdui.Image;
 import com.qq.client.Session;
 import com.qq.client.model.Friend;
 import com.qq.client.model.Message;
-import com.qq.client.net.CameraCapture;
 import com.qq.client.net.FileUtil;
 import com.qq.client.net.ImageLoader;
 import com.qq.client.net.Json;
@@ -54,7 +53,6 @@ public class ChatScreen extends Screen {
     private final Button btnGallery = new Button("图库");
     private final Button btnCamera = new Button("拍摄");
     private boolean attachDrawerOpen;
-    private boolean cameraBusy;
 
     private boolean emojiOpen = false;
     /** 收藏表情缩略图 URL -> Image(UI 线程读写) */
@@ -311,8 +309,7 @@ public class ChatScreen extends Screen {
         };
         btnCamera.action = new Runnable() {
             public void run() {
-                closeAttachDrawer();
-                capturePhoto();
+                openCamera();
             }
         };
         add(btnEmoji);
@@ -361,41 +358,17 @@ public class ChatScreen extends Screen {
         btnCamera.paint(g);
     }
 
-    private void capturePhoto() {
-        if (cameraBusy) {
-            return;
-        }
-        cameraBusy = true;
-        try {
-            CameraCapture.capture(new CameraCapture.Listener() {
-                public void onCaptured(final byte[] data) {
-                    postToUi(new Runnable() {
-                        public void run() {
-                            cameraBusy = false;
-                            if (ui == null || ui.getCurrent() != ChatScreen.this) {
-                                return;
-                            }
-                            sendPickedImage(data, "camera.jpg");
-                        }
-                    });
-                }
+    private void openCamera() {
+        closeAttachDrawer();
+        ui.push(new CameraScreen(new CameraScreen.Listener() {
+            public void onPhoto(byte[] data) {
+                sendPickedImage(data, "camera.jpg");
+            }
 
-                public void onFailed(final String why) {
-                    postToUi(new Runnable() {
-                        public void run() {
-                            cameraBusy = false;
-                            if (ui == null || ui.getCurrent() != ChatScreen.this) {
-                                return;
-                            }
-                            ui.alert("拍照失败\n" + (why == null ? "" : why));
-                        }
-                    });
-                }
-            });
-        } catch (Throwable t) {
-            cameraBusy = false;
-            ui.alert("拍照失败\n" + t);
-        }
+            public void onVideo(byte[] data, String contentType) {
+                sendPickedVideo(data, contentType);
+            }
+        }));
     }
 
     /** 打开相册选择图片并发送 */
@@ -414,6 +387,22 @@ public class ChatScreen extends Screen {
             return;
         }
         addLocalImage(data, localId);
+    }
+
+    private void sendPickedVideo(byte[] data, String contentType) {
+        String localId = newLocalId();
+        if (!session.sendVideo(friend, data, localId)) {
+            ui.alert("视频过大或发送失败\n(上限 512KB)");
+            return;
+        }
+        Message m = new Message("[视频]", true);
+        m.time = System.currentTimeMillis() / 1000;
+        m.localId = localId;
+        m.state = Message.ST_SENDING;
+        m.media = Message.MEDIA_FILE;
+        m.mediaUrl = "local";
+        addMessage(m);
+        session.touchConversation(friend);
     }
 
     /** 本地回显自己发出的图片 */

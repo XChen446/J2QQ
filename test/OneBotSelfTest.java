@@ -155,6 +155,12 @@ public class OneBotSelfTest {
         check("语音段 file 保留 base64 前缀",
                 "base64://AAAA".equals(Json.str(Json.map(Json.map(rec.elementAt(0)), "data"),
                         "file")));
+        Vector vid = Segment.videoSegment("base64://AAAA");
+        check("视频段 type = video",
+                "video".equals(Json.str(Json.map(vid.elementAt(0)), "type")));
+        check("视频段 file 保留 base64 前缀",
+                "base64://AAAA".equals(Json.str(Json.map(Json.map(vid.elementAt(0)), "data"),
+                        "file")));
 
         Hashtable rep = Segment.replySegment("999");
         check("reply 段 type = reply", "reply".equals(Json.str(rep, "type")));

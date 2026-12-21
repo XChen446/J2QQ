@@ -382,6 +382,18 @@ public final class Segment {
         return segs;
     }
 
+    /** 单个视频段(相机录像/本地视频,用 base64:// 或 file:// 或 http url) */
+    public static Vector videoSegment(String ref) {
+        Vector segs = new Vector();
+        Hashtable seg = new Hashtable();
+        seg.put("type", "video");
+        Hashtable data = new Hashtable();
+        data.put("file", ref);
+        seg.put("data", data);
+        segs.addElement(seg);
+        return segs;
+    }
+
     /** 单个 reply 段:引用 message_id(发送引用回复时放在消息段数组最前) */
     public static Hashtable replySegment(String messageId) {
         Hashtable seg = new Hashtable();

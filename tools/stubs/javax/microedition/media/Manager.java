@@ -28,6 +28,10 @@ public class Manager {
         return new String[0];
     }
 
+    public static void playTone(int note, int duration, int volume) throws MediaException {
+        // 桩不发声;真机由厂商 MMAPI 实现。
+    }
+
     private static final class FakeAudioPlayer implements Player {
         private final FakeRecordControl record = new FakeRecordControl();
 

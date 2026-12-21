@@ -1,3 +1,4 @@
+import com.qq.client.net.NotifyTone;
 import com.qq.client.net.VoicePlayer;
 import com.qq.client.net.VoiceRecorder;
 
@@ -17,6 +18,7 @@ public class VoiceSelfTest {
         testNormal();
         testCancel();
         testPlaybackFormats();
+        testNotifyVolumeBounds();
 
         System.out.println();
         System.out.println("passed=" + passed + " failed=" + failed);
@@ -69,6 +71,12 @@ public class VoiceSelfTest {
                 "mp3".equals(VoicePlayer.chooseOutFormat(new String[] { "audio/mpeg" })));
         check("WAV content type", "audio/x-wav".equals(VoicePlayer.contentTypeForFormat("wav")));
         check("MP3 content type", "audio/mpeg".equals(VoicePlayer.contentTypeForFormat("mp3")));
+    }
+
+    private static void testNotifyVolumeBounds() {
+        System.out.println("[4] 提示音音量边界");
+        check("提示音音量下限夹到 0", NotifyTone.clampVolume(-1) == 0);
+        check("提示音音量上限夹到 100", NotifyTone.clampVolume(101) == 100);
     }
 
     private static void check(String name, boolean cond) {

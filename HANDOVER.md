@@ -45,7 +45,7 @@ J2ME 手机 ←OneBot 11 over WebSocket→ 协议端
 ### 2.2 构建
 
 ```bat
-check.bat    :: 语法检查 + 389 项离线断言
+check.bat    :: 语法检查 + 391 项离线断言
 build.bat    :: stubs -> 编译 -> jar -> 类文件后处理 -> 校验 -> jad
 ```
 
@@ -645,9 +645,17 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - `VoicePlayer` 在独立线程创建播放器：`Manager.createPlayer(new ByteArrayInputStream(data), contentType)` → `realize()` → `prefetch()` → `start()`；用 `PlayerListener` 接收 END_OF_MEDIA/STOPPED/ERROR。`stop()` 与代次递增用于取消，迟到回调丢弃。`ChatScreen.onHide()` 与 `onConnectionLost()` 停止播放。
 - 失败回退：`get_record` 失败时用 record 段的 `url` 直链，`ImageLoader.loadRaw` 取字节后按魔数识别 AMR/WAV/MP3；SILK 或未知格式弹「语音播放失败」并说明可能是未转码 SILK，不把坏数据交给播放器。
 - UI：`MEDIA_VOICE` 画成固定 112px 语音条（播放三角/停止方块 + 四根波形 +「语音/加载中/播放中」），放在原气泡内；点按开始，播放中再点停止。`paintVoiceBar` 负责状态，`voicePlaySeq` 丢弃切歌/离页后的迟到结果。
-- 测试：`JsonSelfTest` 增加 Base64 decode 2 项（Json 47）；`HttpApiSelfTest` 增加 `get_record` 参数 2 项（HttpApi 45）；`VoiceSelfTest` 增加格式识别/优先级 8 项（Voice 16）；`OneBotSelfTest` 增加 recordRef 2 项（OneBot 151）。总断言 389，`check.bat` / `build.bat` 通过；jar 424999 bytes，232 个 class 全为 v48，无 MethodParameters/CLDC 禁用引用/内置 javax/microedition。
+- 测试：`JsonSelfTest` 增加 Base64 decode 2 项（Json 47）；`HttpApiSelfTest` 增加 `get_record` 参数 2 项（HttpApi 45）；`VoiceSelfTest` 增加格式识别/优先级 8 项（Voice 16）；`OneBotSelfTest` 增加 recordRef 2 项（OneBot 151）。总断言 391，`check.bat` / `build.bat` 通过；jar 424999 bytes，232 个 class 全为 v48，无 MethodParameters/CLDC 禁用引用/内置 javax/microedition。
 - KEmulator nnmod 2.22.1 + SnowLuma 2.4.2 实测：发送 1 秒测试语音后，聊天页显示语音条；点击后显示「加载中」→ 日志出现 `[MEDIA] createPlayer ... audio/amr` → 播放结束自动回到「语音」，无异常；SnowLuma 日志确认 `get_record` 请求 `out_format=amr`。KEmulator 的 MMAPI 录音仍不可用（无 `capture://audio`），真机录音待验。
 - 真机注意：JSR-135 是可选包，音频解码器由厂商提供；不同设备可能只支持 AMR/WAV/MP3 的一个子集，`chooseOutFormat` 会按设备报的 supported content types 选择。
+
+## 8.32 消息提示音与音量滑条（本轮）
+
+- `Settings` 新增 `notifySound`（默认 false）与 `notifyVolume`（默认 60，0–100）；`j2qq_upstream` 行扩展为第 4/5 列，旧三列行读取时默认提示音关闭/音量 60，不破坏已有连接配置。
+- `SettingsScreen` 新增两行：「消息提示音」（点击开/关）与「提示音音量」（0–100 自绘滑条，按下/拖动/松开都生效，松开时 `Settings.save()`，非触摸区点击不误触）。关掉提示音只停止发声，不重置音量；再次打开沿用上次滑条值。
+- 添加 `net/NotifyTone`：使用 JSR-135 `Manager.playTone` 播 C5→E5 两音（约 0.4 秒），300ms 内多条消息只响一次；音量 0 直接跳过。`Session.dispatch` 只在实时收到 `!m.me` 且 `added` 的消息时触发；历史回填、自己发的消息、撤回/系统行不响。没有 JSR-135 tone 的设备静默失败。
+- 新增 `NotifyTone.clampVolume` 并补 2 个边界断言；Voice 18、总 391；`check.bat` / `build.bat` 通过；jar 427854 bytes，234 个 class，均 ≤48，无 MethodParameters/CLDC 禁用引用/内置 javax/microedition。
+- KEmulator nnmod 2.22.1 实测：旧 RMS 首次打开设置显示提示音「关」、音量 60%；拖动滑条到 22% 后显示「22%」；点击提示音变「开」并弹确认；重启 MIDlet 后设置页仍显示「开 / 22%」，确认第 4/5 列持久化；随后恢复为「关」。KEmulator 日志出现 `Get class com.qq.client.net.NotifyTone`，说明收到的实时消息触发了提示音路径；实际声音大小取决于模拟器/设备，未用仪器测量。
 
 ## 9. 合规
 

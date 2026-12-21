@@ -9,7 +9,7 @@
 <img src="https://img.shields.io/badge/java-CLDC%201.1-f89820?style=flat-square" alt="java">
 <img src="https://img.shields.io/badge/protocol-OneBot%2011-7ee7ff?style=flat-square" alt="protocol">
 <img src="https://img.shields.io/badge/TLS-1.0%E2%80%931.3%20%2B%200--RTT-37e0a0?style=flat-square" alt="TLS">
-<img src="https://img.shields.io/badge/%E7%A6%BB%E7%BA%BF%E6%96%AD%E8%A8%80-389%20passed-success?style=flat-square" alt="389 assertions">
+<img src="https://img.shields.io/badge/%E7%A6%BB%E7%BA%BF%E6%96%AD%E8%A8%80-391%20passed-success?style=flat-square" alt="391 assertions">
 
 <a href="https://github.com/XChen446/J2QQ/stargazers"><img src="https://img.shields.io/github/stars/XChen446/J2QQ?style=flat-square&color=ffd166" alt="stars"></a>
 <a href="https://github.com/XChen446/J2QQ/commits/master"><img src="https://img.shields.io/github/last-commit/XChen446/J2QQ?style=flat-square&color=8fa6c8" alt="last commit"></a>
@@ -63,6 +63,7 @@ J2QQ 把中间那台机器删掉了。
 | 👥 **认得出人** | 好友分组、群列表、群成员宫格、群名片 / 头衔 / 角色 / 等级 |
 | 🎙 **说得出话** | 麦克风按钮点一下切「按住说话」，最长 60 秒，上滑取消 |
 | 📌 **管得住乱** | 长按会话置顶、消息免打扰；免打扰只留灰点，不占 tab 未读 |
+| 🔔 **叫得应** | 消息提示音默认关闭；设置里可开启并拖音量滑条（0–100），只对实时收到的别人消息响 |
 | 📇 **点得进去** | 浅蓝渐变封面 + 身份卡资料页：QQ 号 / 等级 / 签名 / 群公告 / 群文件统计 |
 | 🔁 **断得起线** | 指数退避重连（1s → 30s），重连只探活账号，数据没变就不重拉 |
 | 💾 **记得住** | 好友 / 群 / 会话 / 收藏表情落 RMS，冷启动先验账号再恢复列表 |
@@ -126,7 +127,7 @@ HTTP 侧还带 keep-alive 单连接、Bearer token、Content-Length / chunked、
 要 **JDK 24+**（`ClassFixer` / `ClassCheck` 用了 `java.lang.classfile`；本仓库在 25.0.3 验证过）。客户端源码仍按 `-source 8 -target 8` 编译——老 JDK 跑不完 `build.bat`。
 
 ```bat
-check.bat     :: 语法检查 + 389 项离线断言（0-RTT 那组需要 openssl，没有则 SKIP）
+check.bat     :: 语法检查 + 391 项离线断言（0-RTT 那组需要 openssl，没有则 SKIP）
 build.bat     :: 编译 → 打包 → ClassFixer → 校验 → 生成 jad
 ```
 
@@ -196,6 +197,7 @@ java --add-opens java.base/java.net=ALL-UNNAMED --add-opens java.base/java.io=AL
 | 超过 500 条的上下文 | 每会话内存窗口 500 条，到顶就停止继续上翻 |
 | KEmulator 里录音 | 它的 MMAPI 只有 `capture://image` / `video`，没有 `capture://audio` |
 | 语音播放格式 | 优先用协议端 `get_record` 转成 AMR/WAV/MP3；不支持该扩展时只能直接播放 AMR/WAV/MP3 直链，SILK 需协议端先转码；真机解码器由厂商 MMAPI 决定 |
+| 系统铃声音量 / 静音检测 | 提示音只控制自己的 `playTone` 音量，改不了系统铃声设置，也不能可靠判断手机是否静音 |
 
 ### 前提接口（不做兜底）
 
@@ -217,7 +219,7 @@ src/com/qq/client/
   QQMidlet.java    入口：Demo / 直连 / 连接页
   Session.java     会话中枢：连接、联系人、会话、事件分发
   model/           Friend / Group / Message / Conversation / Presence
-  net/             OneBotWs / WsFrame / Json / Base64 / StepPool / HttpFetch / VoiceRecorder / VoicePlayer
+  net/             OneBotWs / WsFrame / Json / Base64 / StepPool / HttpFetch / VoiceRecorder / VoicePlayer / NotifyTone
   onebot/          Api(WS 动作) / HttpApi(HTTP 读取) / EventParser / Segment
   tls/             自带 TLS 1.0–1.3：握手、记录层、会话恢复、0-RTT
   store/Rms.java   RMS 持久化
@@ -231,7 +233,7 @@ src/com/qq/client/
 
 <br>
 
-- 唯一门禁是 `check.bat`（389 项断言，退出码必须是 0）；产物只通过 `build.bat` 生成。
+- 唯一门禁是 `check.bat`（391 项断言，退出码必须是 0）；产物只通过 `build.bat` 生成。
 - 最终 jar 里**不能有** `javax/microedition` 的 class，class 文件版本必须 ≤ 48 且不能带 `MethodParameters`——`tools/ClassFixer.java` 负责修，`ClassCheck` 负责验。
 - 只用 CLDC 1.1 存在的 API：没有泛型、没有 `StringBuilder`、没有 `HashMap`、没有 `java.util.regex`。
 - `.bat` 必须 CRLF + 纯 ASCII。

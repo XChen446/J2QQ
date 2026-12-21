@@ -27,8 +27,8 @@
   2. KEmulator nnmod 2.22.1 + 真实协议端验证过 `get_login_info`、私聊/群聊收发；
   3. `src/` 下不存在对 `Protocol` / `NetThread` / `Session.login` 的引用。
 - 当前仓库只有 `src/` 是活代码；旧的客户端/桥/私服/部署脚本留在 `legacy/`，**已 gitignore，不在构建和运行路径中，也绝不作为参考实现**。
-- 已实现功能：私聊/群聊文本、图片、收藏表情、JSR-135 语音发送与播放；历史回填和向上分页；撤回；群通知/戳一戳；会话列表 RMS 缓存、消息置顶/免打扰和冷启动近似未读；好友分组、群列表；群头像和群聊发言人；全屏看图；自带 TLS 1.0–1.3（含会话恢复和 0-RTT）；断线重连；后台保活设置；离线演示模式。
-- 唯一门禁是 `check.bat`（当前 389 项断言）；产物只通过 `build.bat` 生成：
+- 已实现功能：私聊/群聊文本、图片、收藏表情、JSR-135 语音发送与播放；消息提示音(默认关闭，设置里有 0–100 音量滑条)；历史回填和向上分页；撤回；群通知/戳一戳；会话列表 RMS 缓存、消息置顶/免打扰和冷启动近似未读；好友分组、群列表；群头像和群聊发言人；全屏看图；自带 TLS 1.0–1.3（含会话恢复和 0-RTT）；断线重连；后台保活设置；离线演示模式。
+- 唯一门禁是 `check.bat`（当前 391 项断言）；产物只通过 `build.bat` 生成：
   - `bin/J2QQ.jar`：最终 jar；
   - `bin/J2QQ.jad`：含五条权限。
 - 仍然受限或未做的事项见 §12；不要因为“顺手”去补兜底逻辑。
@@ -140,6 +140,7 @@ j2qq/
 │  │  ├─ HttpJob.java      HTTP StepJob（平台 HttpConnection）
 │  │  ├─ HttpsJob.java     HTTPS StepJob（自带 TLS）
 │  │  ├─ HttpFetch.java    HTTPS GET（TLS + 极简 HTTP，支持 0-RTT）
+│  │  ├─ NotifyTone.java    MMAPI playTone 提示音(两音,300ms 节流)
 │  │  ├─ VoicePlayer.java   JSR-135 播放(AMR/WAV/MP3 + PlayerListener)
 │  │  ├─ VoiceRecorder.java JSR-135 录音线程与生命周期
 │  │  └─ FileUtil.java     本地文件（保存媒体等）
@@ -254,7 +255,7 @@ j2qq/
 - 写：`writeAll` 先 `clear`，第一条写 `#J2QQ-CACHE 1\t<条数>` 头，再逐条 `addRecord`；读：`readAll` 校验条数，不匹配（半份写入）就整份丢弃，旧版无头数据仍兼容读取。**没有 schema 版本/迁移**：`fromLine` 只按当前字段数解析，字段变化要自己兼容或清空重建。
 - 所有缓存保存由 `Session` 的单写线程执行，调用线程先生成不可变行快照；`enqueueSave` 会把同类“还没开始”的旧任务丢掉只留最新一份（wait=true 的除外），朋友/群在上限 4000 内才序列化；会话缓存 500ms 窗口内合并一次写盘；`Rms.LOCK` 只做最终 I/O 串行化，不要绕过 `Rms`/`Session` 直接写。
 - `clearAccountData` 先写 `j2qq_invalid` 标记，再按 chats/faces → friends/groups → self 的顺序清；中途掉电下次 `prepareCache` 会重试。`Session.loadCached()` 已不在 startApp 调用，只在 `EVT_LOGIN_OK` 且 self_id 一致时恢复。
-- `Settings` 独立使用 `j2qq_upstream`，格式为 `url\n token\n keepAlive`；**token 明文存 RMS**（J2ME 没有密钥库；这是已知限制）。
+- `Settings` 独立使用 `j2qq_upstream`，格式为 `url\n token\n keepAlive\n notifySound\n notifyVolume`（第 4/5 列可选，旧 3 列行默认提示音关、音量 60）；**token 明文存 RMS**（J2ME 没有密钥库；这是已知限制）。
 - 会话正文不入 RMS；重启后进入聊天页再走历史接口回填。`Conversation` 只够消息页冷启动画一行。
 - 读缓存后 `Session.loadCached()` 把 friends/groups/self/chats/faces 填入内存集合；若协议端数据成功返回，会覆盖并重新保存。冷启动时旧 `unread>0` 先降成 `hasNew=true`（现在该标志也入行，不会因下次保存变 0 而丢红点）。
 
@@ -340,6 +341,7 @@ j2qq/
 ## 8. UI 与交互（自绘 Canvas）
 
 - 全屏 `Canvas`（`UIManager`）；目标 360×640 触屏优先。主界面四标签：**消息 / 好友 / 群 / 我的**；另有连接页、资料页、设置页、相册/文件选择页。
+- `SettingsScreen`：新增「消息提示音」开关（默认关）与「提示音音量」滑条（0–100，触屏按下/拖动/松开，松开即 `Settings.save()`）；两行都在 `j2qq_upstream` 的末尾两列持久化。旧版本地配置缺列时保持默认关闭/60%。
 - 消息列表：长按会话行(500ms)弹「置顶聊天/消息免打扰」菜单。置顶会话排在最前、行背景略深；免打扰会话保留 `unread`，但行内红点/数字降为灰点且不计入底部 tab 总未读，取消免打扰后恢复。两者都是本地会话设置（无 OneBot 动作、不跨设备同步），随 `Conversation` 写 RMS。
 - `ProfileScreen`：浅蓝渐变封面 + 身份卡（96/80px 头像、昵称、QQ/群号胶囊）。内容在标题栏与底部按钮之间滚动（触摸拖动/上下键）；个人资料显示 QQ 号 / QID / 名片赞 / 性别 / 年龄 / 等级 / 会员 / 个性签名 / 状态 / 注册时间；群资料显示群号 / 成员进度 / 群备注 / 群公告(`group_memo`) / 群简介 / 建群时间 / 群等级 / 全员禁言 / 群文件统计，以及最多 15 个成员头像宫格。从群聊进入成员资料会补群角色 / 群名片 / 群头衔 / 群等级 / 入群时间；点宫格里的成员可继续打开其资料。缺失字段不生成假行。
 - `ChatScreen` 的主要行为：
@@ -372,12 +374,12 @@ j2qq/
 ### 9.1 命令
 
 ```bat
-check.bat    :: 语法检查 + 389 项离线断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP
+check.bat    :: 语法检查 + 391 项离线断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP
 build.bat    :: stubs -> 编译 -> jar -> ClassFixer -> 校验 -> jad
 ```
 
-- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 8 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言 389：
-  - Json 47、WsFrame 39、OneBot 151、Api 44、HttpApi 45、Conversation 15、Voice 16、GifSupport 4、TLS 28。
+- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 8 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言 391：
+  - Json 47、WsFrame 39、OneBot 151、Api 44、HttpApi 45、Conversation 15、Voice 18、GifSupport 4、TLS 28。
 - `build.bat` 七步：stubs → compile client → resources → ClassFixer/ClassCheck → jar + class fix → verify（无 `javax/microedition` + ClassCheck） → jad。
 - 成功标准：`check.bat` 退出 0；`build.bat` 退出 0；生成 `bin/J2QQ.jar` 和 `bin/J2QQ.jad`。
 - 手动复核：
@@ -474,6 +476,7 @@ type bin\J2QQ.jad                       :: 应含 MIDlet-Permissions(socket/http
 - 真机还需要 `preverify` + jar 签名；目前只在 KEmulator/J2ME Loader 验证。
 - 图片发送进度/上限提示：现在超过 400KB 直接失败；每会话最多保留 500 条消息（到顶后不能继续翻更早页）、ChatScreen 缓存目标 24 个（界面栈里和有待发消息的页面不逐出，极端情况下可超过 24），`ImageLoader` 缓存按 2MB/2MB 上限淘汰。
 - 语音播放依赖 JSR-135 与设备音频解码器：优先 `get_record` 转码；协议端不支持时只能直链播放 AMR/WAV/MP3，SILK 无法在客户端解码。录音只在真机上可验证（KEmulator 无 `capture://audio`）。
+- 消息提示音只控制 J2QQ 自己的 `playTone` 音量，不改系统铃声音量，也无法可靠检测手机是否静音/振动；设备没有 JSR-135 tone 时静默不响。
 - 接收到的 `at` 段仍只显示 `@QQ号`，没有解析群成员昵称；发送端长按头像已可组装真正的 `at` 段（输入框里显示 `@昵称 `）。
 - GIF 不支持聊天列表自动播放。全屏看图会尝试设备 MMAPI 的 `image/gif` 原生播放（源码 `NativeGifPlayer`）；设备不支持时只显示首帧并提示。KEmulator 的 MMAPI 不支持 `image/gif`。
 - `get_recent_contact` 在部分协议端是占位实现；冷启动未读只能近似。

@@ -14,6 +14,7 @@ import com.qq.client.model.Message;
 import com.qq.client.model.Presence;
 import com.qq.client.net.Base64;
 import com.qq.client.net.Json;
+import com.qq.client.net.NotifyTone;
 import com.qq.client.net.OneBotWs;
 import com.qq.client.onebot.Api;
 import com.qq.client.onebot.EventParser;
@@ -1668,6 +1669,13 @@ public class Session implements OneBotWs.Listener {
             boolean added = c.addMessage(m);
             if (added) {
                 syncConversation(key, isViewingChat(key), !m.me);
+                if (!m.me && Settings.notifySound) {
+                    try {
+                        NotifyTone.play(Settings.notifyVolume);
+                    } catch (Throwable ignored) {
+                        // 没有 JSR-135 tone 时静默;不影响消息上屏
+                    }
+                }
             }
         } else if (evt == EVT_VOICE_AUDIO) {
             Object[] o = (Object[]) data;

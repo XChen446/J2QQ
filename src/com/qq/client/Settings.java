@@ -19,6 +19,10 @@ public class Settings {
     public static String token = "";
     /** 挂起时是否保持连接(默认保持,和旧行为一致) */
     public static boolean keepAlive = true;
+    /** 新消息提示音:默认关闭,避免在静音/会议场景突然出声 */
+    public static boolean notifySound = false;
+    /** 提示音音量 0..100;默认 60,仅在 notifySound 开启时生效 */
+    public static int notifyVolume = 60;
 
     /** 打包时写进 MANIFEST 的 J2QQ-OneBot:地址,非空则优先级最高(零配置) */
     public static String forcedUrl = "";
@@ -29,6 +33,9 @@ public class Settings {
     }
 
     public static void load() {
+        // 旧 RMS 只有前三列;缺列时使用安全默认值(提示音关闭/音量 60)
+        notifySound = false;
+        notifyVolume = 60;
         RecordStore rs = null;
         try {
             rs = RecordStore.openRecordStore(RS_NAME, false);
@@ -44,6 +51,21 @@ public class Settings {
                 }
                 if (p.length >= 3) {
                     keepAlive = !"0".equals(p[2]);
+                }
+                if (p.length >= 4) {
+                    notifySound = "1".equals(p[3]);
+                }
+                if (p.length >= 5) {
+                    try {
+                        int v = Integer.parseInt(p[4]);
+                        if (v < 0) {
+                            v = 0;
+                        } else if (v > 100) {
+                            v = 100;
+                        }
+                        notifyVolume = v;
+                    } catch (NumberFormatException ignored) {
+                    }
                 }
             }
         } catch (Throwable t) {
@@ -67,7 +89,9 @@ public class Settings {
             }
             rs = RecordStore.openRecordStore(RS_NAME, true);
             byte[] d = (upstreamUrl + "\n" + token + "\n"
-                    + (keepAlive ? "1" : "0")).getBytes("UTF-8");
+                    + (keepAlive ? "1" : "0") + "\n"
+                    + (notifySound ? "1" : "0") + "\n"
+                    + notifyVolume).getBytes("UTF-8");
             rs.addRecord(d, 0, d.length);
         } catch (Throwable t) {
             // 存不下不影响本次使用

@@ -11,6 +11,7 @@ import javax.microedition.lcdui.Image;
 import com.qq.client.Session;
 import com.qq.client.model.Friend;
 import com.qq.client.model.Message;
+import com.qq.client.net.CameraCapture;
 import com.qq.client.net.FileUtil;
 import com.qq.client.net.ImageLoader;
 import com.qq.client.net.Json;
@@ -48,8 +49,12 @@ public class ChatScreen extends Screen {
     private final Button btnSend = new Button("发送");
     private final Button btnEmoji = new Button("收藏");
     private final Button btnAttach = new Button("+");
-    /** 输入栏最右的 +:打开图片/相册选择(长按麦克风的入口保留) */
+    /** 输入栏最右的 +:打开图库/拍摄的小抽屉 */
     private final Button btnPlus = new Button("+");
+    private final Button btnGallery = new Button("图库");
+    private final Button btnCamera = new Button("拍摄");
+    private boolean attachDrawerOpen;
+    private boolean cameraBusy;
 
     private boolean emojiOpen = false;
     /** 收藏表情缩略图 URL -> Image(UI 线程读写) */
@@ -262,6 +267,14 @@ public class ChatScreen extends Screen {
         btnSend.x = w - 82; btnSend.y = inputY + 3; btnSend.width = 46; btnSend.height = 34;
         btnPlus.x = w - 32; btnPlus.y = inputY + 3; btnPlus.width = 28; btnPlus.height = 34;
         btnPlus.primary = false;
+        int drawerX = w - 140;
+        int drawerY = inputY - 96;
+        btnGallery.x = drawerX + 8; btnGallery.y = drawerY + 8;
+        btnGallery.width = 116; btnGallery.height = 34; btnGallery.primary = false;
+        btnGallery.visible = false;
+        btnCamera.x = drawerX + 8; btnCamera.y = drawerY + 48;
+        btnCamera.width = 116; btnCamera.height = 34; btnCamera.primary = false;
+        btnCamera.visible = false;
         btnEmoji.action = new Runnable() {
             public void run() {
                 if (voiceMode) {
@@ -287,7 +300,19 @@ public class ChatScreen extends Screen {
         };
         btnPlus.action = new Runnable() {
             public void run() {
+                toggleAttachDrawer();
+            }
+        };
+        btnGallery.action = new Runnable() {
+            public void run() {
+                closeAttachDrawer();
                 openPicker();
+            }
+        };
+        btnCamera.action = new Runnable() {
+            public void run() {
+                closeAttachDrawer();
+                capturePhoto();
             }
         };
         add(btnEmoji);
@@ -295,7 +320,82 @@ public class ChatScreen extends Screen {
         add(input);
         add(btnSend);
         add(btnPlus);
+        add(btnGallery);
+        add(btnCamera);
         setFocus(input);
+    }
+
+    private void toggleAttachDrawer() {
+        if (voiceMode || selectionMode) {
+            return;
+        }
+        attachDrawerOpen = !attachDrawerOpen;
+        btnGallery.visible = attachDrawerOpen;
+        btnCamera.visible = attachDrawerOpen;
+        emojiOpen = false;
+        repaint();
+    }
+
+    private void closeAttachDrawer() {
+        if (!attachDrawerOpen && !btnGallery.visible && !btnCamera.visible) {
+            return;
+        }
+        attachDrawerOpen = false;
+        btnGallery.visible = false;
+        btnCamera.visible = false;
+        repaint();
+    }
+
+    private boolean hitAttachDrawer(int px, int py) {
+        return px >= w - 140 && px < w - 8 && py >= inputY - 96 && py < inputY - 6;
+    }
+
+    private void paintAttachDrawer(Graphics g) {
+        int x = w - 140;
+        int y = inputY - 96;
+        g.setColor(UI.C_CARD);
+        g.fillRoundRect(x, y, 132, 90, 10, 10);
+        g.setColor(UI.C_CARD_BD);
+        g.drawRoundRect(x, y, 131, 89, 10, 10);
+        btnGallery.paint(g);
+        btnCamera.paint(g);
+    }
+
+    private void capturePhoto() {
+        if (cameraBusy) {
+            return;
+        }
+        cameraBusy = true;
+        try {
+            CameraCapture.capture(new CameraCapture.Listener() {
+                public void onCaptured(final byte[] data) {
+                    postToUi(new Runnable() {
+                        public void run() {
+                            cameraBusy = false;
+                            if (ui == null || ui.getCurrent() != ChatScreen.this) {
+                                return;
+                            }
+                            sendPickedImage(data, "camera.jpg");
+                        }
+                    });
+                }
+
+                public void onFailed(final String why) {
+                    postToUi(new Runnable() {
+                        public void run() {
+                            cameraBusy = false;
+                            if (ui == null || ui.getCurrent() != ChatScreen.this) {
+                                return;
+                            }
+                            ui.alert("拍照失败\n" + (why == null ? "" : why));
+                        }
+                    });
+                }
+            });
+        } catch (Throwable t) {
+            cameraBusy = false;
+            ui.alert("拍照失败\n" + t);
+        }
     }
 
     /** 打开相册选择图片并发送 */
@@ -416,6 +516,7 @@ public class ChatScreen extends Screen {
 
     public void onHide() {
         cancelVoice(); // 离开聊天页时把还没说完的录音丢掉
+        closeAttachDrawer();
         stopVoicePlayback();
         stopNativeGif();
         mediaGeneration++;
@@ -1560,6 +1661,9 @@ public class ChatScreen extends Screen {
             input.paint(g);
             btnSend.paint(g);
             btnPlus.paint(g);
+            if (attachDrawerOpen) {
+                paintAttachDrawer(g);
+            }
             if (emojiOpen) {
                 paintFavorites(g);
             }
@@ -1856,6 +1960,9 @@ public class ChatScreen extends Screen {
         }
         voiceMode = on;
         emojiOpen = false;
+        attachDrawerOpen = false;
+        btnGallery.visible = false;
+        btnCamera.visible = false;
         if (on && replyTo != null) {
             clearReplyState();
         }
@@ -3456,6 +3563,10 @@ public class ChatScreen extends Screen {
             exitSelection();
             return true;
         }
+        if (attachDrawerOpen) {
+            closeAttachDrawer();
+            return true;
+        }
         if (voiceMode) {
             setVoiceMode(false);
             return true;
@@ -3474,6 +3585,14 @@ public class ChatScreen extends Screen {
         }
         if (hasPopup()) {
             super.pointerPressed(px, py);
+            return;
+        }
+        if (attachDrawerOpen) {
+            if (hitAttachDrawer(px, py)) {
+                super.pointerPressed(px, py);
+            } else {
+                closeAttachDrawer();
+            }
             return;
         }
         if (py < UI.TITLE_H) {

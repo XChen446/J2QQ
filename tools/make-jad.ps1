@@ -19,6 +19,7 @@ $size = (Get-Item -LiteralPath $Jar).Length
 #   rms              -> cached friends / groups / self info
 #   Connector.file   -> JSR-75 save to phone / media picker
 #   RecordControl    -> JSR-135 microphone recording for voice messages
+#   VideoControl.getSnapshot -> JSR-135 camera snapshot for the 拍摄 button
 $lines = @(
     "MIDlet-1: J2QQ, /icon.png, com.qq.client.QQMidlet"
     "MIDlet-Jar-Size: $size"
@@ -31,7 +32,8 @@ $lines = @(
     "MIDlet-Permissions: javax.microedition.io.Connector.socket,\"
     " javax.microedition.io.Connector.http, javax.microedition.rms,\"
     " javax.microedition.io.Connector.file,\"
-    " javax.microedition.media.control.RecordControl"
+    " javax.microedition.media.control.RecordControl,\"
+    " javax.microedition.media.control.VideoControl.getSnapshot"
 )
 
 $full = [System.IO.Path]::GetFullPath($Jad)

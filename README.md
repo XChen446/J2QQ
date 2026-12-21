@@ -64,6 +64,7 @@ J2QQ 把中间那台机器删掉了。
 | 🎙 **说得出话** | 麦克风按钮点一下切「按住说话」，最长 60 秒，上滑取消 |
 | 📌 **管得住乱** | 长按会话置顶、消息免打扰；免打扰只留灰点，不占 tab 未读 |
 | 🔔 **叫得应** | 消息提示音默认关闭；设置里可开启并拖音量滑条（0–100），只对实时收到的别人消息响 |
+| 📷 **拍得到** | 输入栏 `+` 弹出小抽屉：图库（JSR-75 选择图片）或拍摄（JSR-135 `capture://image` 快照）；发送仍走图片消息 |
 | 📇 **点得进去** | 浅蓝渐变封面 + 身份卡资料页：QQ 号 / 等级 / 签名 / 群公告 / 群文件统计 |
 | 🔁 **断得起线** | 指数退避重连（1s → 30s），重连只探活账号，数据没变就不重拉 |
 | 💾 **记得住** | 好友 / 群 / 会话 / 收藏表情落 RMS，冷启动先验账号再恢复列表 |
@@ -135,7 +136,7 @@ build.bat     :: 编译 → 打包 → ClassFixer → 校验 → 生成 jad
 
 ```
 bin\J2QQ.jar   :: 直接装
-bin\J2QQ.jad   :: 含 MIDlet-Permissions（socket / http / rms / file / RecordControl）
+bin\J2QQ.jad   :: 含 MIDlet-Permissions（socket / http / rms / file / RecordControl / VideoControl.getSnapshot）
 ```
 
 ### 3 · 指到你的协议端
@@ -198,7 +199,8 @@ java --add-opens java.base/java.net=ALL-UNNAMED --add-opens java.base/java.io=AL
 | KEmulator 里录音 | 它的 MMAPI 只有 `capture://image` / `video`，没有 `capture://audio` |
 | 语音播放格式 | 优先用协议端 `get_record` 转成 AMR/WAV/MP3；不支持该扩展时只能直接播放 AMR/WAV/MP3 直链，SILK 需协议端先转码；真机解码器由厂商 MMAPI 决定 |
 | 系统铃声音量 / 静音检测 | 提示音只控制自己的 `playTone` 音量，改不了系统铃声设置，也不能可靠判断手机是否静音 |
-| KEmulator 里选图片 | KEmulator 的 JSR-75 文件系统没有真机相册目录，输入栏 `+` 打开的选择页可能为空；真机/正确挂载的存储才能选到图片 |
+| KEmulator 里选图片 | KEmulator 的 JSR-75 文件系统没有真机相册目录，输入栏 `+` →「图库」打开的选择页可能为空；真机/正确挂载的存储才能选到图片 |
+| 相机拍照 | `+` →「拍摄」走 JSR-135 `capture://image` 快照，需要设备有可用摄像头并授予 `VideoControl.getSnapshot` 权限；无摄像头/拒绝时明确弹「拍照失败」 |
 
 ### 前提接口（不做兜底）
 
@@ -220,7 +222,7 @@ src/com/qq/client/
   QQMidlet.java    入口：Demo / 直连 / 连接页
   Session.java     会话中枢：连接、联系人、会话、事件分发
   model/           Friend / Group / Message / Conversation / Presence
-  net/             OneBotWs / WsFrame / Json / Base64 / StepPool / HttpFetch / VoiceRecorder / VoicePlayer / NotifyTone
+  net/             OneBotWs / WsFrame / Json / Base64 / StepPool / HttpFetch / VoiceRecorder / VoicePlayer / NotifyTone / CameraCapture
   onebot/          Api(WS 动作) / HttpApi(HTTP 读取) / EventParser / Segment
   tls/             自带 TLS 1.0–1.3：握手、记录层、会话恢复、0-RTT
   store/Rms.java   RMS 持久化

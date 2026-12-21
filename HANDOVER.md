@@ -23,7 +23,7 @@ J2ME 手机 ←OneBot 11 over WebSocket→ 协议端
 
 | # | 判据 | 状态 |
 |---|---|---|
-| 1 | `jar tf` 里没有 `javax/microedition`；jad 里有五条 `MIDlet-Permissions` | ✅ `build.bat` 第 6 步强制 + 已人工复核 |
+| 1 | `jar tf` 里没有 `javax/microedition`；jad 里有六条 `MIDlet-Permissions` | ✅ `build.bat` 第 6 步强制 + 已人工复核 |
 | 2 | 模拟器里连上真实协议端，`get_login_info` 拿到 user_id，能收能发私聊与群聊 | ✅ **已验**：KEmulator nnmod 2.22.1 + NapCat（见 §8） |
 | 3 | `src/` 下不存在对 `Protocol` / `NetThread` / `Session.login` 的引用 | ✅ grep 干净 |
 
@@ -65,13 +65,14 @@ javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options \
 
 ### 2.3 权限
 
-`tools/make-jad.ps1` 生成，五条必须都在（前三条是最初的验收项，第四条是语音，第五条是 JSR-75 文件）：
+`tools/make-jad.ps1` 生成，六条必须都在（前三条是最初的验收项，第四条是语音，第五条是 JSR-75 文件，第六条是相机快照）：
 
 ```
 MIDlet-Permissions: javax.microedition.io.Connector.socket,\
  javax.microedition.io.Connector.http, javax.microedition.rms,\
  javax.microedition.io.Connector.file,\
- javax.microedition.media.control.RecordControl
+ javax.microedition.media.control.RecordControl,
+ javax.microedition.media.control.VideoControl.getSnapshot
 ```
 
 ### 2.4 jar 里不能出现 `javax/microedition`
@@ -267,7 +268,7 @@ build.bat     :: 产物 bin\J2QQ.jar + bin\J2QQ.jad（已含 ClassFixer）
 
 ```bat
 jar tf bin\J2QQ.jar | findstr javax      :: 应无输出
-type bin\J2QQ.jad                          :: 应含 MIDlet-Permissions(socket/http/rms/file/RecordControl)
+type bin\J2QQ.jad                          :: 应含 MIDlet-Permissions(socket/http/rms/file/RecordControl/VideoControl.getSnapshot)
 ```
 
 ### KEmulator nnmod 端到端（实测路径）
@@ -659,10 +660,21 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 
 ## 8.33 输入栏 + 与图片选择入口
 
+> 后续 8.34 把 `+` 改为「图库/拍摄」小抽屉；以下 8.33 保留第一次加入 +` 的过程记录。
+
 - 用户反馈输入栏缺少明显的相册入口；检查后确认图片发送链路本来就有，但入口藏在长按麦克风，且 `PickerScreen` 叫「选择文件」并列出视频（视频没有发送链路）。
 - `ChatScreen` 在发送按钮右边新增 `+` 按钮（28×34，发送按钮收窄为 46，输入框宽度相应减少）；`+` 与长按麦克风都打开同一个图片选择页。`voiceMode` 下 `+` 与输入框/发送一起隐藏，选择模式不绘制输入栏。
 - `PickerScreen` 改标题「选择图片」并只列图片；`FileUtil.list` 不再列视频，避免选到视频后发送失败。`FileUtil.isVideo` 暂留但当前无调用。
 - 验证：`check.bat` 391 项全过；`build.bat` 通过，jar 428662 bytes、235 个 class；KEmulator 中打开聊天页确认 `+` 与发送并排显示，点击 `+` 进入「选择图片」页。KEmulator 的 JSR-75 文件系统没有相机/相册目录（显示“没有找到可用的图片目录”），所以图片实际选择仍需真机或挂载了相册目录的 J2ME 环境；相机拍照发送尚未实现。
+
+## 8.34 图库/拍摄小抽屉与相机快照
+
+- 按用户要求，`+` 不再直接跳相册，而是在输入栏上方弹出右侧小抽屉（132×90，覆盖在消息区底部）：第一行「图库」、第二行「拍摄」。点抽屉外、按返回或进入语音模式会关闭；图库按钮打开原来只列图片的 `PickerScreen`，拍摄按钮走 `CameraCapture`。
+- `CameraCapture` 在独立线程：`Manager.createPlayer("capture://image")` → `realize()` → `VideoControl.getSnapshot("encoding=jpeg&width=320&height=240")`；若首次快照失败，退到 `initDisplayMode(USE_GUI_PRIMITIVE, null)` 再取一次。返回的 JPEG 大于 400KB 则直接失败；成功后复用 `ChatScreen.sendPickedImage` 发送。无摄像头/无 VideoControl 时弹「拍照失败」，不伪造图片。
+- JAD 新增第六条权限 `javax.microedition.media.control.VideoControl.getSnapshot`；`tools/make-jad.ps1` 和文档的权限清单已同步。
+- 验证：`check.bat` 391 项全过，`build.bat` 通过；jar 435813 bytes、243 个 class（均 ≤48，无 MethodParameters/CLDC 禁用引用/内置 javax/microedition）；jad 已包含第六条权限。
+- KEmulator nnmod 2.22.1 实测：`+` 弹出小抽屉，顺序为「图库」「拍摄」；点「图库」进入「选择图片」页（模拟器没有相册目录所以为空）。`拍摄` 按钮只验证了显示和布局，未点击真实摄像头（避免采集用户画面）；KEmulator 自带 webcam 路径和真机快照路径都待有授权/真机时验证。
+- 已知取舍：当前 `拍摄` 不显示实时取景，按下后直接取一张快照并发送；设备若要求先显示预览，首次/回退路径仍可能失败，后续可增加 CameraScreen。
 
 ## 9. 合规
 

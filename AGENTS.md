@@ -23,14 +23,14 @@
 
 - **重写已经完成**：手机端是 OneBot 11 应用端，旧的桥、私服、私有行协议全部退役。
 - 三条验收判据都已达成：
-  1. `jar tf` 里没有 `javax/microedition`；jad 里有五条 `MIDlet-Permissions`；
+  1. `jar tf` 里没有 `javax/microedition`；jad 里有六条 `MIDlet-Permissions`；
   2. KEmulator nnmod 2.22.1 + 真实协议端验证过 `get_login_info`、私聊/群聊收发；
   3. `src/` 下不存在对 `Protocol` / `NetThread` / `Session.login` 的引用。
 - 当前仓库只有 `src/` 是活代码；旧的客户端/桥/私服/部署脚本留在 `legacy/`，**已 gitignore，不在构建和运行路径中，也绝不作为参考实现**。
-- 已实现功能：私聊/群聊文本、图片、收藏表情、JSR-135 语音发送与播放；消息提示音(默认关闭，设置里有 0–100 音量滑条)；历史回填和向上分页；撤回；群通知/戳一戳；会话列表 RMS 缓存、消息置顶/免打扰和冷启动近似未读；好友分组、群列表；群头像和群聊发言人；全屏看图；自带 TLS 1.0–1.3（含会话恢复和 0-RTT）；断线重连；后台保活设置；离线演示模式。
+- 已实现功能：私聊/群聊文本、图片、收藏表情、JSR-135 语音发送与播放；输入栏 `+` 的图库/拍摄抽屉；消息提示音(默认关闭，设置里有 0–100 音量滑条)；历史回填和向上分页；撤回；群通知/戳一戳；会话列表 RMS 缓存、消息置顶/免打扰和冷启动近似未读；好友分组、群列表；群头像和群聊发言人；全屏看图；自带 TLS 1.0–1.3（含会话恢复和 0-RTT）；断线重连；后台保活设置；离线演示模式。
 - 唯一门禁是 `check.bat`（当前 391 项断言）；产物只通过 `build.bat` 生成：
   - `bin/J2QQ.jar`：最终 jar；
-  - `bin/J2QQ.jad`：含五条权限。
+  - `bin/J2QQ.jad`：含六条权限。
 - 仍然受限或未做的事项见 §12；不要因为“顺手”去补兜底逻辑。
 
 ## 2. 不能碰的硬约束
@@ -62,7 +62,7 @@
 
 ### 2.3 权限和清单
 
-`tools/make-jad.ps1` 生成的 jad 必须同时有这五条 `MIDlet-Permissions`：
+`tools/make-jad.ps1` 生成的 jad 必须同时有这六条 `MIDlet-Permissions`：
 
 ```
 javax.microedition.io.Connector.socket
@@ -70,9 +70,10 @@ javax.microedition.io.Connector.http
 javax.microedition.rms
 javax.microedition.io.Connector.file
 javax.microedition.media.control.RecordControl
+javax.microedition.media.control.VideoControl.getSnapshot
 ```
 
-- 前三条是最初的验收项，第四条是语音发送，第五条 `Connector.file` 是 JSR-75 保存到手机/相册浏览。
+- 前三条是最初的验收项，第四条是语音发送，第五条 `Connector.file` 是 JSR-75 保存到手机/相册浏览，第六条是相机快照。
 - 支持三种配置来源，优先级从高到低：
   1. manifest 的 `J2QQ-OneBot`（`ws://...`）和可选的 `J2QQ-Token`；
   2. RMS 里保存的上游地址/token（连接页填写）；
@@ -140,6 +141,7 @@ j2qq/
 │  │  ├─ HttpJob.java      HTTP StepJob（平台 HttpConnection）
 │  │  ├─ HttpsJob.java     HTTPS StepJob（自带 TLS）
 │  │  ├─ HttpFetch.java    HTTPS GET（TLS + 极简 HTTP，支持 0-RTT）
+│  │  ├─ CameraCapture.java JSR-135 capture://image 快照
 │  │  ├─ NotifyTone.java    MMAPI playTone 提示音(两音,300ms 节流)
 │  │  ├─ VoicePlayer.java   JSR-135 播放(AMR/WAV/MP3 + PlayerListener)
 │  │  ├─ VoiceRecorder.java JSR-135 录音线程与生命周期
@@ -353,7 +355,7 @@ j2qq/
   - 进聊天页回填最近 20 条（打开前已有实时消息也会按时间稳定合并）；滚动到顶松手 250ms 后向上翻一页 50 条；去重、保持旧首条视口、`loadingOlder`；每会话 500 条窗口满后明确停止翻页。
   - 点图片全屏看原图（黑底、等比缩放、不放大、再点/按键退出，原图未缓存时异步升级）；若是 GIF，气泡左下角显示半透明灰底 `GIF` 小角标；优先尝试 MMAPI `image/gif` + `VideoControl` 原生播放，不支持就在全屏底部黑条灰字提示“本机不支持 GIF 动画，显示首帧”并保留静态首帧；聊天列表里的 GIF 不自动播。别人撤回显示灰字。
   - 图片/文件可从长按通用菜单保存，`MEDIA_FILE` 点按走外部/保存；`MEDIA_VOICE` 画成语音条（播放/停止图标 + 波形 +「语音/加载中/播放中」），点按播放，播放中再点停止；优先 `get_record` 转码，失败退回直链，SILK 明确提示不支持。
-  - 发送区左侧是自绘**麦克风按钮**：**短按 <500ms** 进语音模式（输入框→「按住 说话」），**长按 ≥500ms** 打开图片选择；发送按钮右边新增一个 **+**，直接打开同一个图片选择页（`PickerScreen` 只列图片；`+/发送` 并排后输入框变窄）。语音模式下左侧按钮显示「键盘」，点它或返回键退出语音模式。
+  - 发送区左侧是自绘**麦克风按钮**：**短按 <500ms** 进语音模式（输入框→「按住 说话」），**长按 ≥500ms** 打开图片选择；发送按钮右边有 **+**，点开后在输入栏上方弹出小抽屉：第一行 **图库**（打开 `PickerScreen`，只列图片），第二行 **拍摄**（`CameraCapture` 走 MMAPI `capture://image` + `VideoControl.getSnapshot`，成功后作为图片发送）。点抽屉外、按返回或进入语音模式都会关闭；语音模式下 `+` 随输入栏隐藏。语音模式下左侧按钮显示「键盘」，点它或返回键退出语音模式。
   - 语音模式：按住语音条录音，松手发送；上滑 >40px 显示「松开 取消」并取消；最长 60s；上限 512KB；录音失败弹「录音失败/不支持」文案；退出页面/隐藏会取消并丢弃迟到回调。
   - 语音模式下 `+` 随输入框/发送按钮一起隐藏；选择模式使用底部选择栏，不绘制输入栏。
   - 焦点：发送后、表情/收藏后、点消息区后要把焦点回输入框（语音模式不要抢按钮焦点），否则键盘输入不进去。
@@ -387,7 +389,7 @@ build.bat    :: stubs -> 编译 -> jar -> ClassFixer -> 校验 -> jad
 
 ```bat
 jar tf bin\J2QQ.jar | findstr javax     :: 应无输出
-type bin\J2QQ.jad                       :: 应含 MIDlet-Permissions(socket/http/rms/file/RecordControl)
+type bin\J2QQ.jad                       :: 应含 MIDlet-Permissions(socket/http/rms/file/RecordControl/VideoControl.getSnapshot)
 ```
 
 ### 9.2 获取模拟器和验证环境
@@ -462,7 +464,7 @@ type bin\J2QQ.jad                       :: 应含 MIDlet-Permissions(socket/http
    - 语音 → `VoiceSelfTest`（stub Player）；
    - TLS → `TlsSelfTest`。
 4. 更新相关文档：README（用户可见行为）、HANDOVER（决策/验收证据）、本文件（模型/约束/坑）。文档与代码不一致时以代码为准并改文档。
-5. 跑 `check.bat`；改构建/字节码时再跑 `build.bat`；检查 jar 无 `javax/microedition`、jad 权限五条。
+5. 跑 `check.bat`；改构建/字节码时再跑 `build.bat`；检查 jar 无 `javax/microedition`、jad 权限六条。
 6. 提交前确认 `git status` 只有预期改动；不提交 `bin/`、`legacy/`、日志、证书、带 token 的 jar、真实账号信息；不改写历史。
 
 **判断“该不该做”的几条**：
@@ -478,6 +480,7 @@ type bin\J2QQ.jad                       :: 应含 MIDlet-Permissions(socket/http
 - 图片发送进度/上限提示：现在超过 400KB 直接失败；每会话最多保留 500 条消息（到顶后不能继续翻更早页）、ChatScreen 缓存目标 24 个（界面栈里和有待发消息的页面不逐出，极端情况下可超过 24），`ImageLoader` 缓存按 2MB/2MB 上限淘汰。
 - 语音播放依赖 JSR-135 与设备音频解码器：优先 `get_record` 转码；协议端不支持时只能直链播放 AMR/WAV/MP3，SILK 无法在客户端解码。录音只在真机上可验证（KEmulator 无 `capture://audio`）。
 - 消息提示音只控制 J2QQ 自己的 `playTone` 音量，不改系统铃声音量，也无法可靠检测手机是否静音/振动；设备没有 JSR-135 tone 时静默不响。
+- 相机拍照走 `capture://image` 的无预览快照（`CameraCapture`），依赖设备 MMAPI 摄像头与 JAD 的 `VideoControl.getSnapshot` 授权；KEmulator 的相册目录为空，拍摄路径未在模拟器里做真实摄像头验证（避免采集画面），真机待验。
 - 接收到的 `at` 段仍只显示 `@QQ号`，没有解析群成员昵称；发送端长按头像已可组装真正的 `at` 段（输入框里显示 `@昵称 `）。
 - GIF 不支持聊天列表自动播放。全屏看图会尝试设备 MMAPI 的 `image/gif` 原生播放（源码 `NativeGifPlayer`）；设备不支持时只显示首帧并提示。KEmulator 的 MMAPI 不支持 `image/gif`。
 - `get_recent_contact` 在部分协议端是占位实现；冷启动未读只能近似。

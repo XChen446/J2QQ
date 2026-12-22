@@ -33,7 +33,7 @@ public class CameraScreen extends Screen {
     private static final int STATE_ERROR = 4;
 
     private static final int TOP_BAR = 36;
-    private static final int BOTTOM_BAR = 64;
+    private static final int BOTTOM_BAR = 88;
     private static final long LONG_PRESS_MS = 350;
     private static final long MAX_VIDEO_MS = 60000;
 
@@ -376,8 +376,10 @@ public class CameraScreen extends Screen {
         g.fillRect(0, 0, w, TOP_BAR);
         g.setFont(UI.F_MED);
         g.setColor(0xFFFFFF);
-        g.drawString("< 返回", 12, (TOP_BAR - UI.F_MED.getHeight()) / 2,
-                Graphics.TOP | Graphics.LEFT);
+        if (state != STATE_PREVIEW) {
+            g.drawString("< 返回", 12, (TOP_BAR - UI.F_MED.getHeight()) / 2,
+                    Graphics.TOP | Graphics.LEFT);
+        }
         g.setFont(UI.F_SMALL);
         g.drawString(titleText, w / 2, (TOP_BAR - UI.F_SMALL.getHeight()) / 2,
                 Graphics.TOP | Graphics.HCENTER);
@@ -386,19 +388,7 @@ public class CameraScreen extends Screen {
         g.fillRect(0, h - BOTTOM_BAR, w, BOTTOM_BAR);
 
         if (state == STATE_PREVIEW) {
-            g.setFont(UI.F_MED);
-            g.setColor(0xFFFFFF);
-            String hint;
-            if (recording) {
-                g.setColor(UI.C_ERR);
-                hint = "● 录制中  松手停止";
-            } else if (videoSupported) {
-                hint = "轻点拍照 · 长按录像";
-            } else {
-                hint = "轻点拍照（本机不支持录像）";
-            }
-            g.drawString(hint, w / 2, h - BOTTOM_BAR + (BOTTOM_BAR - UI.F_MED.getHeight()) / 2,
-                    Graphics.TOP | Graphics.HCENTER);
+            drawPreviewControls(g);
         } else if (state == STATE_LOADING) {
             g.setFont(UI.F_MED);
             g.setColor(0xDDDDDD);
@@ -446,6 +436,39 @@ public class CameraScreen extends Screen {
         }
     }
 
+    private void drawPreviewControls(Graphics g) {
+        String hint;
+        if (recording) {
+            g.setColor(UI.C_ERR);
+            hint = "● 录制中  松手停止";
+        } else if (videoSupported) {
+            g.setColor(0xDDDDDD);
+            hint = "轻点拍照 · 长按录像";
+        } else {
+            g.setColor(0xDDDDDD);
+            hint = "轻点拍照（本机不支持录像）";
+        }
+        g.setFont(UI.F_SMALL);
+        g.drawString(hint, w / 2, h - BOTTOM_BAR + 2, Graphics.TOP | Graphics.HCENTER);
+
+        // 左下角取消
+        int cxc = 38;
+        int cyc = h - 42;
+        g.setColor(0xFFFFFF);
+        g.drawLine(cxc - 8, cyc - 8, cxc + 8, cyc + 8);
+        g.drawLine(cxc - 8, cyc + 8, cxc + 8, cyc - 8);
+
+        // 居中圆形快门:点按照片,长按录像
+        int scx = w / 2;
+        int scy = h - 42;
+        g.setColor(0xFFFFFF);
+        g.fillArc(scx - 26, scy - 26, 52, 52, 0, 360);
+        g.setColor(0x101820);
+        g.fillArc(scx - 21, scy - 21, 42, 42, 0, 360);
+        g.setColor(recording ? 0xE53935 : UI.C_ACCENT);
+        g.fillArc(scx - 17, scy - 17, 34, 34, 0, 360);
+    }
+
     private void drawSendButton(Graphics g) {
         int bw = 68;
         int bh = 32;
@@ -463,6 +486,18 @@ public class CameraScreen extends Screen {
         return px < 92 && py < TOP_BAR;
     }
 
+    private boolean hitCancel(int px, int py) {
+        return px >= 0 && px < 76 && py >= h - BOTTOM_BAR && py < h;
+    }
+
+    private boolean hitShutter(int px, int py) {
+        int scx = w / 2;
+        int scy = h - 42;
+        int dx = px - scx;
+        int dy = py - scy;
+        return dx * dx + dy * dy <= 32 * 32;
+    }
+
     private boolean hitSend(int px, int py) {
         return px >= w - 94 && py >= h - 56;
     }
@@ -473,7 +508,7 @@ public class CameraScreen extends Screen {
         if (hitBack(px, py)) {
             if (state == STATE_PHOTO_CONFIRM || state == STATE_VIDEO_CONFIRM) {
                 returnToPreview();
-            } else {
+            } else if (state != STATE_PREVIEW) {
                 ui.back();
             }
             return;
@@ -487,9 +522,18 @@ public class CameraScreen extends Screen {
         if (state != STATE_PREVIEW) {
             return;
         }
-        if (py < TOP_BAR || py >= h - BOTTOM_BAR) {
+        if (hitCancel(px, py)) {
+            ui.back();
             return;
         }
+        boolean shutter = hitShutter(px, py);
+        if (!shutter && (py < TOP_BAR || py >= h - BOTTOM_BAR)) {
+            return;
+        }
+        beginPressGesture();
+    }
+
+    private void beginPressGesture() {
         pressed = true;
         longPressFired = false;
         final int token = ++pressToken;

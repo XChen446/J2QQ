@@ -9,7 +9,7 @@ import com.qq.client.ui.UI;
 import com.qq.client.ui.UIManager;
 
 /**
- * 主壳层:顶部标题栏,底部四个标签(消息 / 好友 / 群 / 我的)。
+ * 主壳层:顶部标题栏,底部五个标签(消息 / 好友 / 群 / 空间 / 我的)。
  *
  * 相比旧版少了"动态"和"搜索"两页 —— 那两个页面的数据源是私有行协议里的
  * FEED/SEARCH 命令,OneBot 11 没有对应能力,留着只能是一具空壳。
@@ -18,9 +18,9 @@ import com.qq.client.ui.UIManager;
  */
 public class HomeScreen extends Screen {
 
-    static final String[] TAB_NAMES = { "消息", "好友", "群", "我的" };
+    static final String[] TAB_NAMES = { "消息", "好友", "群", "空间", "我的" };
 
-    private final Tab[] tabs = new Tab[4];
+    private final Tab[] tabs = new Tab[5];
     private int tabIndex = 0;
     /** 非 null 时表示当前弹出的是会话长按菜单,值为会话 key */
     private String convMenuKey;
@@ -40,7 +40,8 @@ public class HomeScreen extends Screen {
         tabs[0] = new MsgTab(this, session);
         tabs[1] = new FriendsTab(this, session);
         tabs[2] = new GroupsTab(this, session);
-        tabs[3] = new MeTab(this, session);
+        tabs[3] = new SpaceTab(this, session);
+        tabs[4] = new MeTab(this, session);
         for (int i = 0; i < tabs.length; i++) {
             tabs[i].setBounds(8, top, w - 16, bottom - top);
         }

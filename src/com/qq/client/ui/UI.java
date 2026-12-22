@@ -195,7 +195,7 @@ public final class UI {
         g.drawLine(x + 4, y + 4, x, y + 8);
     }
 
-    /** 底部导航矢量图标:0=消息 1=好友 2=群 3=我的 */
+    /** 底部导航矢量图标:0=消息 1=好友 2=群 3=空间 4=我的 */
     public static void drawNavIcon(Graphics g, int index, int cx, int cy, int color) {
         g.setColor(color);
         if (index == 0) {
@@ -212,6 +212,11 @@ public final class UI {
             g.fillArc(cx - 11, cy - 2, 6, 6, 0, 360);
             g.fillArc(cx + 5, cy - 2, 6, 6, 0, 360);
             g.fillRoundRect(cx - 8, cy + 5, 16, 6, 3, 3);
+        } else if (index == 3) {
+            // 空间:行星 + 环
+            g.drawArc(cx - 11, cy - 6, 22, 12, 0, 360);
+            g.fillArc(cx - 6, cy - 8, 12, 12, 0, 360);
+            g.drawLine(cx - 11, cy + 5, cx + 11, cy - 5);
         } else {
             g.fillArc(cx - 7, cy - 11, 14, 14, 0, 360);
             g.fillRoundRect(cx - 11, cy + 4, 22, 12, 10, 10);

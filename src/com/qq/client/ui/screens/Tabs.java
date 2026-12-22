@@ -679,11 +679,130 @@ class GroupsTab extends Tab {
 
 // ==================== 我的 ====================
 
+class SpaceTab extends Tab {
+
+    private static final String[] TITLES = { "空间动态", "主页动态", "我的空间", "空友爱看" };
+    private static final String[] SUBS = {
+            "好友的说说、图片和评论",
+            "主页原始 feed 与分享卡片",
+            "自己的说说、发说说和权限",
+            "原始推荐 feed 与推/赞/关注"
+    };
+    private static final int[] COLORS = { 0x36A3F7, 0x3CB371, 0xF5A623, 0x9B6DFF };
+    private static final int ROW_H = 62;
+    private static final int HEAD_H = 58;
+
+    private int scrollPx;
+    private int pressY = -1;
+    private int pressScroll;
+    private boolean dragged;
+    private int pendingRow = -1;
+
+    SpaceTab(HomeScreen h, Session s) {
+        super(h, s);
+    }
+
+    void onShow() {
+        scrollPx = 0;
+    }
+
+    void paint(Graphics g) {
+        UI.card(g, x, y, width, HEAD_H);
+        g.setFont(UI.F_MED);
+        g.setColor(UI.C_TEXT);
+        g.drawString("QQ空间", x + 14, y + 10, Graphics.TOP | Graphics.LEFT);
+        g.setFont(UI.F_SMALL);
+        g.setColor(UI.C_DIM);
+        g.drawString("动态 · 个人空间 · 空友爱看", x + 14, y + 32,
+                Graphics.TOP | Graphics.LEFT);
+
+        int ry = y + HEAD_H + 8 - scrollPx;
+        for (int i = 0; i < TITLES.length; i++) {
+            UI.card(g, x, ry, width, ROW_H - 6);
+            g.setColor(COLORS[i]);
+            g.fillRoundRect(x + 12, ry + 12, 34, 34, 10, 10);
+            g.setFont(UI.F_MED);
+            g.setColor(0xFFFFFF);
+            g.drawString(TITLES[i].substring(0, 1), x + 29, ry + 18,
+                    Graphics.TOP | Graphics.HCENTER);
+            g.setColor(UI.C_TEXT);
+            g.drawString(TITLES[i], x + 58, ry + 11, Graphics.TOP | Graphics.LEFT);
+            g.setFont(UI.F_SMALL);
+            g.setColor(UI.C_DIM);
+            g.drawString(SUBS[i], x + 58, ry + 33, Graphics.TOP | Graphics.LEFT);
+            UI.drawChevron(g, x + width - 18, ry + 25, UI.C_DIM);
+            ry += ROW_H;
+        }
+    }
+
+    void pointerPressed(int px, int py) {
+        pressY = py;
+        pressScroll = scrollPx;
+        dragged = false;
+        pendingRow = -1;
+        int ry = y + HEAD_H + 8 - scrollPx;
+        for (int i = 0; i < TITLES.length; i++) {
+            if (py >= ry && py < ry + ROW_H - 6) {
+                pendingRow = i;
+                return;
+            }
+            ry += ROW_H;
+        }
+    }
+
+    void pointerDragged(int px, int py) {
+        if (pressY < 0) {
+            return;
+        }
+        int d = pressY - py;
+        if (d < -5 || d > 5) {
+            dragged = true;
+        }
+        scrollPx = pressScroll + d;
+        if (scrollPx < 0) {
+            scrollPx = 0;
+        }
+        int max = HEAD_H + 8 + TITLES.length * ROW_H - height;
+        if (max < 0) {
+            max = 0;
+        }
+        if (scrollPx > max) {
+            scrollPx = max;
+        }
+        repaint();
+    }
+
+    void pointerReleased(int px, int py) {
+        if (!dragged && pendingRow >= 0) {
+            act(pendingRow);
+        }
+        selfReleasable();
+    }
+
+    private void selfReleasable() {
+        pressY = -1;
+        pendingRow = -1;
+    }
+
+    private void act(int idx) {
+        if (idx == 0) {
+            home.push(new QzoneScreen());
+        } else if (idx == 1) {
+            home.push(new QzonePublicScreen(true));
+        } else if (idx == 2) {
+            home.push(new QzoneOwnScreen());
+        } else {
+            home.push(new QzonePublicScreen());
+        }
+        repaint();
+    }
+}
+
 class MeTab extends Tab {
 
     private static final int ROW_H = 46;
     private static final String[] ROWS = {
-            "我的资料", "空间动态", "主页动态", "我的空间", "空友爱看", "设置", "诊断", "关于", "退出登录"
+            "我的资料", "设置", "诊断", "关于", "退出登录"
     };
 
     private int scrollPx = 0;
@@ -828,18 +947,10 @@ class MeTab extends Tab {
                 home.alert("还没连上协议端,拿不到自己的资料");
             }
         } else if (idx == 1) {
-            home.push(new QzoneScreen());
-        } else if (idx == 2) {
-            home.push(new QzonePublicScreen(true));
-        } else if (idx == 3) {
-            home.push(new QzoneOwnScreen());
-        } else if (idx == 4) {
-            home.push(new QzonePublicScreen());
-        } else if (idx == 5) {
             home.push(new SettingsScreen());
-        } else if (idx == 6) {
+        } else if (idx == 2) {
             home.alert(diagnostics());
-        } else if (idx == 7) {
+        } else if (idx == 3) {
             home.alert("J2QQ v" + home.uiMgr().getMidlet().getVersion()
                     + "\nJ2ME 客户端 / OneBot 11 应用端"
                     + "\nMIDP 2.0 · CLDC 1.1"

@@ -787,6 +787,13 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - 分享：条目菜单「分享到聊天 / 取消」，用 raw feed 直接调 `get_qzone_share_ark`；requires_confirmation 时不发送；否则 `ForwardPickerScreen` + JSON 卡片。
 - 验证：`check.bat` 422 项全过；`build.bat` 通过；jar 553238 bytes、328 class。真实主页动态仍受 QZone cookie 超时阻塞。
 
+## 8.47 空间聚合第五标签
+
+- 底栏从四个改为五个：消息 / 好友 / 群 / 空间 / 我的；新增 `SpaceTab`，四行入口「空间动态 / 主页动态 / 我的空间 / 空友爱看」。
+- 「我的」删除全部 QZone 行，只保留资料/设置/诊断/关于/退出登录，避免同一功能两处入口。
+- 底栏 `paintNav` 自动按 5 等分（72px/项），新增行星图标；空间页用自绘卡片行。
+- 验证：`check.bat` 422 项全过；`build.bat` 通过；jar 555366 bytes、329 class。未在真机验证 5 tab 的触控命中面积。
+
 ## 9. 合规
 
 桥接版用第三方协议登录 QQ 有封号风险（链路已退役，但风险说明仍适用于协议端一侧），

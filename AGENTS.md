@@ -177,8 +177,8 @@ j2qq/
 │     ├─ UIManager.java    全屏 Canvas 与屏幕栈/弹层/原生 TextBox 协作
 │     ├─ Screen.java / Widget.java / Button / Field / Label / CheckBox / ListView / UI / AvatarView
 │     └─ screens/
-│        ├─ HomeScreen.java      主界面 + 四个标签（Tabs）
-│        ├─ Tabs.java            消息 / 好友 / 群 / 我的
+│        ├─ HomeScreen.java      主界面 + 五个标签（Tabs）
+│        ├─ Tabs.java            消息 / 好友 / 群 / 空间 / 我的；空间聚合页
 │        ├─ ChatScreen.java      聊天页：气泡、历史、看图、语音、撤回菜单
 │        ├─ ConnectScreen.java   连接页
 │        ├─ ProfileScreen.java   资料页
@@ -365,14 +365,15 @@ j2qq/
 
 ## 8. UI 与交互（自绘 Canvas）
 
-- 全屏 `Canvas`（`UIManager`）；目标 360×640 触屏优先。主界面四标签：**消息 / 好友 / 群 / 我的**；另有连接页、资料页、设置页、相册/文件选择页。
+- 全屏 `Canvas`（`UIManager`）；目标 360×640 触屏优先。主界面五标签：**消息 / 好友 / 群 / 空间 / 我的**；另有连接页、资料页、设置页、相册/文件选择页。
 - `SettingsScreen`：新增「消息提示音」开关（默认关）与「提示音音量」滑条（0–100，触屏按下/拖动/松开，松开即 `Settings.save()`）；两行都在 `j2qq_upstream` 的末尾两列持久化。旧版本地配置缺列时保持默认关闭/60%。
-- 空间动态（阶段 1，只读）：「我的」→「空间动态」打开 `QzoneScreen`；`get_qzone_feeds` 每页 5 条，卡片显示头像/昵称/时间/正文/图片/点赞评论数；点卡片用 `get_qzone_msg_detail` 拉一级评论。`QzoneParser` 只取结构化字段、忽略 `html`；`like_count/comment_count` 为 null 显示「—」，`tid` 为空不请求详情。`Session.requestQzone` 是通用扩展 action 入口，回调在 WS 线程，页面自己切回 UI。
-- 我的空间（阶段 2）：`MeTab` 新增「我的空间」→ `QzoneOwnScreen`；`get_qzone_profile` 显示名称/说明，`get_qzone_msg_list` 每页 5 条自己的说说；点说说弹菜单删除（`delete_qzone_msg`）或公开/仅自己（`set_qzone_msg_right`，1/64）。「发说说」→ `QzoneComposeScreen`：`Field` + 原生 TextBox，`PickerScreen` 选图最多 9 张以 `base64://` 放进 `send_qzone_msg.images`，可见范围 1/4/64；成功后刷新。视频说说没有 action，不做。
+- 空间聚合（第五标签）：`SpaceTab` 四行入口「空间动态 / 主页动态 / 我的空间 / 空友爱看」，分别打开 `QzoneScreen`、`QzonePublicScreen(true)`、`QzoneOwnScreen`、`QzonePublicScreen()`；「我的」不再放 QZone 行。底栏改为五等分，新增行星图标。
+- 空间动态（阶段 1，只读）：「空间」→「空间动态」打开 `QzoneScreen`；`get_qzone_feeds` 每页 5 条，卡片显示头像/昵称/时间/正文/图片/点赞评论数；点卡片用 `get_qzone_msg_detail` 拉一级评论。`QzoneParser` 只取结构化字段、忽略 `html`；`like_count/comment_count` 为 null 显示「—」，`tid` 为空不请求详情。`Session.requestQzone` 是通用扩展 action 入口，回调在 WS 线程，页面自己切回 UI。
+- 我的空间（阶段 2）：「空间」→「我的空间」→ `QzoneOwnScreen`；`get_qzone_profile` 显示名称/说明，`get_qzone_msg_list` 每页 5 条自己的说说；点说说弹菜单删除（`delete_qzone_msg`）或公开/仅自己（`set_qzone_msg_right`，1/64）。「发说说」→ `QzoneComposeScreen`：`Field` + 原生 TextBox，`PickerScreen` 选图最多 9 张以 `base64://` 放进 `send_qzone_msg.images`，可见范围 1/4/64；成功后刷新。视频说说没有 action，不做。
 - 空间互动（阶段 3）：详情底部固定「赞 / 评论」；`like_qzone` 带 tid/target_uin/abstime，点赞成功本地加一（仅反馈）；「评论」→ `QzoneCommentScreen` 用 `comment_qzone` 发一级评论；点评论弹菜单「回复 / 拉黑此人 / 取消」，回复二级评论用 parent_comment_id/parent_comment_uin + reply_uin/reply_name，拉黑调 `set_qzone_ban(target_uin, enable=true)`。`QzoneComment` 增加 parent 字段。
 - 分享卡片（阶段 4）：详情底部第三键「分享」→ `get_qzone_feed_detail(tid)` 取原始 feed → `get_qzone_share_ark(feed)` 生成 `ark`；若 `requires_confirmation=true` 只显示 notice 不发送；否则用 `ForwardPickerScreen` 选会话，把 `Segment.jsonSegment(ark)` 交给 `Session.sendRawSegments` 发送。主页完整动态/空友爱看推荐流仍待阶段 5。
-- 空友爱看（阶段 5）：`MeTab` 新增「空友爱看」→ `QzonePublicScreen`；先 `get_qzone_public_capabilities`，再 `get_qzone_public_feeds` 分页；原始 cell feed 只解析 `cell_user_info.user.uin/nick` 与 `cell_common.union_id.feed_id`，不猜正文/图片；点条目弹「推 / 赞 / 关注 / 取消」，raw feed 原样回传对应 action。主页完整动态尚未接。
-- 主页动态（阶段 6）：`MeTab` 新增「主页动态」→ `QzonePublicScreen(true)`；`get_qzone_home_feeds` 分页，解析原始 feed 的作者/feed_id，只展示句柄；点条目弹「分享到聊天 / 取消」，直接用原始 feed 调 `get_qzone_share_ark`，再走 `ForwardPickerScreen` + `Segment.jsonSegment`。原始正文/图片没有稳定结构化 schema，不猜内容。
+- 空友爱看（阶段 5）：「空间」→「空友爱看」→ `QzonePublicScreen`；先 `get_qzone_public_capabilities`，再 `get_qzone_public_feeds` 分页；原始 cell feed 只解析 `cell_user_info.user.uin/nick` 与 `cell_common.union_id.feed_id`，不猜正文/图片；点条目弹「推 / 赞 / 关注 / 取消」，raw feed 原样回传对应 action。主页完整动态尚未接。
+- 主页动态（阶段 6）：「空间」→「主页动态」→ `QzonePublicScreen(true)`；`get_qzone_home_feeds` 分页，解析原始 feed 的作者/feed_id，只展示句柄；点条目弹「分享到聊天 / 取消」，直接用原始 feed 调 `get_qzone_share_ark`，再走 `ForwardPickerScreen` + `Segment.jsonSegment`。原始正文/图片没有稳定结构化 schema，不猜内容。
 - QZone 实测阻塞：`get_qzone_profile` / `get_qzone_msg_list` / `get_qzone_feeds` 在 SnowLuma 3000/3002 端口均 25~90 秒超时。源码 `QzoneApi` 先 `getCookies("qzone.qq.com")`，需要被 hook 的 PC QQ 有空间 cookie；手机 QQ 打开空间不解决。真实 feeds 字节数/字段值仍待 cookie 就绪后验证，当前解析测试用 schema fixture。
 - 消息列表：长按会话行(500ms)弹「置顶聊天/消息免打扰」菜单。置顶会话排在最前、行背景略深；免打扰会话保留 `unread`，但行内红点/数字降为灰点且不计入底部 tab 总未读，取消免打扰后恢复。两者都是本地会话设置（无 OneBot 动作、不跨设备同步），随 `Conversation` 写 RMS。
 - `ProfileScreen`：浅蓝渐变封面 + 身份卡（96/80px 头像、昵称、QQ/群号胶囊）。内容在标题栏与底部按钮之间滚动（触摸拖动/上下键）；个人资料显示 QQ 号 / QID / 名片赞 / 性别 / 年龄 / 等级 / 会员 / 个性签名 / 状态 / 注册时间；群资料显示群号 / 成员进度 / 群备注 / 群公告(`group_memo`) / 群简介 / 建群时间 / 群等级 / 全员禁言 / 群文件统计，以及最多 15 个成员头像宫格。从群聊进入成员资料会补群角色 / 群名片 / 群头衔 / 群等级 / 入群时间；点宫格里的成员可继续打开其资料。缺失字段不生成假行。

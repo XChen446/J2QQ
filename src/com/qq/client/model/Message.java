@@ -25,6 +25,10 @@ public class Message {
     public static final int MEDIA_FILE = 2;
     /** 语音(OneBot record 段) */
     public static final int MEDIA_VOICE = 3;
+    /** 视频(OneBot video 段,或视频文件) */
+    public static final int MEDIA_VIDEO = 4;
+    /** 普通音频文件(可播放的 file 段) */
+    public static final int MEDIA_AUDIO = 5;
 
     /** 显示文本(图片消息是"[图片]"这类占位文案) */
     public String text;

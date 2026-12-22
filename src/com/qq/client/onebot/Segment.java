@@ -270,6 +270,8 @@ public final class Segment {
     public static final class Media {
         public String type;
         public String url;
+        /** 原始文件名/协议端 file 标识,用于判断音频/视频后缀 */
+        public String name;
     }
 
     public static Media firstMedia(Vector segs) {
@@ -297,6 +299,11 @@ public final class Segment {
             Media m = new Media();
             m.type = type;
             m.url = url.length() > 0 ? url : null;
+            String name = Json.str(data, "name");
+            if (name.length() == 0) {
+                name = Json.str(data, "file");
+            }
+            m.name = name;
             return m;
         }
         return null;

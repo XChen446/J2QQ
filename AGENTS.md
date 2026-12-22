@@ -145,6 +145,8 @@ j2qq/
 │  │  ├─ StreamPayload.java 流式发送原始字节源接口
 │  │  ├─ StreamSender.java  流式文本帧发送接口
 │  │  ├─ TextStream.java    prefix + 现场 Base64(payload) + suffix 流
+│  │  ├─ MediaType.java     媒体魔数/后缀嗅探
+│  │  ├─ MediaDownloader.java 远程媒体流式写本地临时文件
 │  │  ├─ NotifyTone.java    MMAPI playTone 提示音(两音,300ms 节流)
 │  │  ├─ VoicePlayer.java   JSR-135 播放(AMR/WAV/MP3 + PlayerListener)
 │  │  ├─ VoiceRecorder.java JSR-135 录音线程与生命周期
@@ -174,6 +176,7 @@ j2qq/
 │        ├─ SettingsScreen.java  设置页
 │        ├─ PickerScreen.java    相册/文件选择
 │        ├─ CameraScreen.java    相机实时取景/拍照/录像/确认页
+│        ├─ MediaPlayerScreen.java 聊天视频/音频播放页(落盘/播放/停止/重播)
 │        ├─ ForwardPickerScreen.java 转发目标选择页
 │        └─ ForwardViewScreen.java 转发的聊天记录只读页
 ├─ test/                  可在桌面 JDK 直接跑的离线自测
@@ -364,6 +367,7 @@ j2qq/
   - 图片/文件可从长按通用菜单保存，`MEDIA_FILE` 点按走外部/保存；`MEDIA_VOICE` 画成语音条（播放/停止图标 + 波形 +「语音/加载中/播放中」），点按播放，播放中再点停止；优先 `get_record` 转码，失败退回直链，SILK 明确提示不支持。
   - 发送区左侧是自绘**麦克风按钮**：**短按 <500ms** 进语音模式（输入框→「按住 说话」），**长按 ≥500ms** 打开图片选择；发送按钮右边有 **+**，点开后在输入栏上方弹出小抽屉：第一行 **图库**（打开 `PickerScreen`，只列图片），第二行 **拍摄**（push `CameraScreen`）。点抽屉外、按返回或进入语音模式都会关闭；语音模式下 `+` 随输入栏隐藏。语音模式下左侧按钮显示「键盘」，点它或返回键退出语音模式。
   - `CameraScreen`：用 `capture://video` + `VideoControl.USE_DIRECT_VIDEO` 在 UIManager Canvas 上取景（失败退 `capture://image` 且禁用录像）；轻点拍一张（`getSnapshot`），按住超过 350ms 用 `RecordControl` 录像、松手 stop+commit；录像最长 60 秒、不设体积上限。拍照确认页展示 JPEG，录像确认页用 Player + VideoControl `setLoopCount(-1)` 循环回放；取景页顶部只显示「拍摄」；底部左侧是 X 取消（回聊天）、中间是圆形快门（点按照片/长按录像/松手停止）、上方一行提示（轻点拍照 · 长按录像 / 录制中 / 不支持录像），取景区域本身轻点/长按也可触发。确认页才有左上「< 返回」回取景与右下「发送」。JSR-135 不提供通用的闪光灯/画面比例/美颜/切换摄像头 API，所以这些按钮不显示也不做假开关。返回键在确认页也回取景；离页释放 Player。拍照走 `Session.sendImage`，录像直接写 JSR-75 临时文件（`FileUtil.createTempFile`），确认页用 `FileConnection` 的 `InputStream` 循环回放；发送走 `Session.sendVideoFile` → `FileStreamPayload` → `Api.callStream` → `OneBotWs` 分片流，发送完成后由 `FileStreamPayload.close()` 删除临时文件。取消录像/返回/离页都会中止并删除临时文件；不再有不限大小的 `ByteArrayOutputStream` 录像。本地气泡仍显示 `[视频]`。KEmulator 本机摄像头执行器不可用时会显示「相机不可用」，真机/可用 webcam 才能验证真正取景/录像。
+  - 聊天视频/音频播放：`EventParser` 把 `video` 段和音频文件 `file` 段分别归为 `MEDIA_VIDEO`/`MEDIA_AUDIO`；气泡画播放卡片，点按打开 `MediaPlayerScreen`。远程 URL 由 `MediaDownloader` 流式写入 `FileUtil.createTempFile("j2qq_media_", "bin")`（HTTP 用平台 HttpConnection，HTTPS 用自带 TLS），再按 `MediaType` 嗅探类型；Player 从 `FileConnection` 的 `InputStream` 播放，视频用 `VideoControl.USE_DIRECT_VIDEO`；页面顶部返回、底部停止/播放/重播，退出删除临时文件。相机录像的本地临时文件保留在 `mediaUrl`，请求本地 `file:///` 直接播放。普通音频文件按魔数/后缀识别，未知格式明确提示。
   - 语音模式：按住语音条录音，松手发送；上滑 >40px 显示「松开 取消」并取消；最长 60s；上限 512KB；录音失败弹「录音失败/不支持」文案；退出页面/隐藏会取消并丢弃迟到回调。
   - 语音模式下 `+` 随输入框/发送按钮一起隐藏；选择模式使用底部选择栏，不绘制输入栏。
   - 焦点：发送后、表情/收藏后、点消息区后要把焦点回输入框（语音模式不要抢按钮焦点），否则键盘输入不进去。
@@ -492,6 +496,7 @@ type bin\J2QQ.jad                       :: 应含 MIDlet-Permissions(socket/http
 - 消息提示音只控制 J2QQ 自己的 `playTone` 音量，不改系统铃声音量，也无法可靠检测手机是否静音/振动；设备没有 JSR-135 tone 时静默不响。
 - WS 分片流式发送和录像落盘已接入（`StreamPayload`/`FileStreamPayload`/`TextStream`/`StreamSender`/`Api.callStream`/`WsFrame.writeFragment`/`Session.sendVideoFile`/`CameraScreen`）；`Session.sendVideo(byte[])` 仍保留旧的内存 Base64 入口但相机路径不再使用。
 - 真实协议端实测（SnowLuma 2.4.2）：WebSocket 分片可被接受；2 秒测试视频（约 1MB）已成功发送（message_id=595497121）。1.3GB 原始视频（Base64 约 1.82G 字符）在 `maxPayloadBytes=2GiB` 下仍于 SnowLuma 的 JS 入站动作处理阶段失败（V8 单字符串上限 `0x1fffffe8`≈512M 字符）；当前单条 Base64 JSON 发送的原始视频上限约 384MiB。接收事件/媒体下载不受该字符串上限约束。
+- 聊天媒体播放器（`MediaPlayerScreen`）已验证：KEmulator 中点击 `[视频]` 能进入播放页并显示「返回/视频」，但 KEmulator 没有可写 JSR-75 临时目录，实际下载/播放路径显示「无法创建临时文件」；真机/有可写存储环境待验。`MediaDownloader` 的 HTTP/HTTPS 流式写文件还只有代码与构建验证，未做真实媒体下载测试。
 - 相机页（`CameraScreen`）实时取景、点按照片、长按录像，拍照/录像确认页均支持左上返回、右下发送；依赖设备 MMAPI 摄像头与 JAD 的 `VideoControl.getSnapshot` 授权。KEmulator 本机摄像头执行器不可用（显示「相机不可用」），取景/录像/确认页/视频发送链路只做了代码与构建验证，真机/可用 webcam 待验；视频发送依赖协议端接受 `video` 的 base64 段。
 - 接收到的 `at` 段仍只显示 `@QQ号`，没有解析群成员昵称；发送端长按头像已可组装真正的 `at` 段（输入框里显示 `@昵称 `）。
 - GIF 不支持聊天列表自动播放。全屏看图会尝试设备 MMAPI 的 `image/gif` 原生播放（源码 `NativeGifPlayer`）；设备不支持时只显示首帧并提示。KEmulator 的 MMAPI 不支持 `image/gif`。

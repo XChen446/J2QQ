@@ -67,6 +67,175 @@ public final class HttpFetch {
         }
     }
 
+    /** 流式 HTTPS GET:body 直接写入 dst,不整段进内存;返回字节数 */
+    public static long httpsDownload(String url, OutputStream dst) throws IOException {
+        if (url == null || !url.startsWith("https://")) {
+            throw new IOException("not https url");
+        }
+        String u = url.substring(8);
+        String host;
+        int port = 443;
+        String path = "/";
+        int slash = u.indexOf('/');
+        if (slash >= 0) {
+            path = u.substring(slash);
+            u = u.substring(0, slash);
+        }
+        int colon = u.indexOf(':');
+        if (colon >= 0) {
+            host = u.substring(0, colon);
+            try {
+                port = Integer.parseInt(u.substring(colon + 1));
+            } catch (NumberFormatException e) {
+                throw new IOException("bad https port");
+            }
+        } else {
+            host = u;
+        }
+        if (host.length() == 0) {
+            throw new IOException("bad https host");
+        }
+        SocketConnection sc = null;
+        try {
+            sc = (SocketConnection) Connector.open("socket://" + host + ":" + port);
+            return doDownload(sc.openInputStream(), sc.openOutputStream(), host, port, path, dst);
+        } finally {
+            if (sc != null) {
+                try { sc.close(); } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    private static long doDownload(InputStream rawIn, OutputStream rawOut,
+            String host, int port, String path, OutputStream dst) throws IOException {
+        TlsConnection tls = new TlsConnection(rawIn, rawOut, host);
+        String req = "GET " + path + " HTTP/1.1\r\n"
+                + "Host: " + host + "\r\n"
+                + "Connection: close\r\n"
+                + "User-Agent: J2QQ\r\n"
+                + "Accept: */*\r\n\r\n";
+        byte[] reqBytes = req.getBytes("UTF-8");
+        tls.setEarlyData(reqBytes);
+        tls.handshake();
+        if (!tls.isEarlyDataAccepted()) {
+            OutputStream out = tls.outputStream();
+            out.write(reqBytes);
+            out.flush();
+        }
+        InputStream in = tls.inputStream();
+        String status = readLine(in);
+        if (status == null) {
+            throw new IOException("no status");
+        }
+        String[] sp = splitSpace(status);
+        if (sp.length < 2 || !"200".equals(sp[1])) {
+            throw new IOException("http status " + (sp.length > 1 ? sp[1] : "?"));
+        }
+        Hashtable headers = new Hashtable();
+        String line;
+        while ((line = readLine(in)) != null && line.length() > 0) {
+            int c = line.indexOf(':');
+            if (c > 0) {
+                headers.put(line.substring(0, c).trim().toLowerCase(),
+                        line.substring(c + 1).trim());
+            }
+        }
+        String te = (String) headers.get("transfer-encoding");
+        if (te != null && te.toLowerCase().indexOf("chunked") >= 0) {
+            return copyChunked(in, dst);
+        }
+        String cl = (String) headers.get("content-length");
+        if (cl != null) {
+            try {
+                long n = Long.parseLong(cl.trim());
+                if (n >= 0) {
+                    return copyFixed(in, dst, n);
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return copyAll(in, dst);
+    }
+
+    private static long copyFixed(InputStream in, OutputStream out, long n) throws IOException {
+        byte[] buf = new byte[4096];
+        long left = n;
+        long total = 0;
+        while (left > 0) {
+            int want = left < buf.length ? (int) left : buf.length;
+            int r = in.read(buf, 0, want);
+            if (r <= 0) {
+                break;
+            }
+            out.write(buf, 0, r);
+            left -= r;
+            total += r;
+        }
+        out.flush();
+        return total;
+    }
+
+    private static long copyAll(InputStream in, OutputStream out) throws IOException {
+        byte[] buf = new byte[4096];
+        long total = 0;
+        int r;
+        while ((r = in.read(buf, 0, buf.length)) > 0) {
+            out.write(buf, 0, r);
+            total += r;
+        }
+        out.flush();
+        return total;
+    }
+
+    private static long copyChunked(InputStream in, OutputStream out) throws IOException {
+        byte[] buf = new byte[4096];
+        long total = 0;
+        while (true) {
+            String line = readLine(in);
+            if (line == null) {
+                break;
+            }
+            int semi = line.indexOf(';');
+            if (semi >= 0) {
+                line = line.substring(0, semi);
+            }
+            line = line.trim();
+            if (line.length() == 0) {
+                continue;
+            }
+            long size;
+            try {
+                size = Long.parseLong(line, 16);
+            } catch (NumberFormatException e) {
+                throw new IOException("bad chunk size");
+            }
+            if (size == 0) {
+                // 消费 trailer 到空行
+                while (true) {
+                    String trailer = readLine(in);
+                    if (trailer == null || trailer.length() == 0) {
+                        break;
+                    }
+                }
+                break;
+            }
+            long left = size;
+            while (left > 0) {
+                int want = left < buf.length ? (int) left : buf.length;
+                int r = in.read(buf, 0, want);
+                if (r <= 0) {
+                    throw new IOException("chunk truncated");
+                }
+                out.write(buf, 0, r);
+                left -= r;
+                total += r;
+            }
+            readLine(in); // 块尾 CRLF
+        }
+        out.flush();
+        return total;
+    }
+
     /** 纯逻辑:在给定的裸连接上做 TLS + HTTP GET */
     public static byte[] doGet(InputStream rawIn, OutputStream rawOut,
                                String host, int port, String path, int maxBytes) throws IOException {

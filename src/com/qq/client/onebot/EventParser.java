@@ -196,6 +196,12 @@ public final class EventParser {
                     m.media = Message.MEDIA_IMAGE;
                 } else if ("record".equals(media.type)) {
                     m.media = Message.MEDIA_VOICE;
+                } else if ("video".equals(media.type)) {
+                    m.media = Message.MEDIA_VIDEO;
+                } else if ("file".equals(media.type) && isAudioMedia(media)) {
+                    m.media = Message.MEDIA_AUDIO;
+                } else if ("file".equals(media.type) && isVideoMedia(media)) {
+                    m.media = Message.MEDIA_VIDEO;
                 } else {
                     m.media = Message.MEDIA_FILE;
                 }
@@ -238,6 +244,42 @@ public final class EventParser {
     }
 
     /** 合并转发的展示标题:第一个 node 的昵称 + "的聊天记录" */
+    private static boolean isAudioMedia(Segment.Media media) {
+        String s = media.name;
+        if (s == null || s.length() == 0) {
+            s = media.url;
+        }
+        if (s == null) {
+            return false;
+        }
+        s = s.toLowerCase();
+        int q = s.indexOf('?');
+        if (q >= 0) {
+            s = s.substring(0, q);
+        }
+        return s.endsWith(".mp3") || s.endsWith(".wav") || s.endsWith(".amr")
+                || s.endsWith(".aac") || s.endsWith(".m4a") || s.endsWith(".ogg")
+                || s.endsWith(".flac") || s.endsWith(".mid") || s.endsWith(".midi");
+    }
+
+    private static boolean isVideoMedia(Segment.Media media) {
+        String s = media.name;
+        if (s == null || s.length() == 0) {
+            s = media.url;
+        }
+        if (s == null) {
+            return false;
+        }
+        s = s.toLowerCase();
+        int q = s.indexOf('?');
+        if (q >= 0) {
+            s = s.substring(0, q);
+        }
+        return s.endsWith(".mp4") || s.endsWith(".3gp") || s.endsWith(".3g2")
+                || s.endsWith(".avi") || s.endsWith(".mkv") || s.endsWith(".webm")
+                || s.endsWith(".rm") || s.endsWith(".rmvb");
+    }
+
     private static long segmentChars(Object o) {
         if (o instanceof String) {
             return ((String) o).length();

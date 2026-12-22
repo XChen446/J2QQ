@@ -371,6 +371,35 @@ public class ChatScreen extends Screen {
         }));
     }
 
+    /** 聊天媒体播放:远程 url 由播放页流式落盘,本地 file:/// 直接播放 */
+    private void openMediaPlayer(Message m) {
+        String url = m.mediaUrl;
+        if (url == null || url.length() == 0) {
+            ui.alert("该媒体没有可用链接");
+            return;
+        }
+        boolean video = m.media == Message.MEDIA_VIDEO;
+        ui.push(new MediaPlayerScreen(video ? "视频" : "音频", url, video));
+    }
+
+    private void paintMediaCard(Graphics g, Message m, int bx, int contentTop, int bw, int bh) {
+        int left = bx + 6;
+        int top = contentTop + 4;
+        int cardW = Math.max(1, bw - 12);
+        int cardH = Math.max(1, bh - 8);
+        g.setColor(0xEEF2F6);
+        g.fillRoundRect(left, top, cardW, cardH, 6, 6);
+        g.setColor(UI.C_ACCENT);
+        int cx = left + 16;
+        int cy = top + cardH / 2;
+        g.fillTriangle(cx - 4, cy - 6, cx - 4, cy + 6, cx + 6, cy);
+        g.setFont(UI.F_SMALL);
+        g.setColor(UI.C_TEXT);
+        g.drawString(m.media == Message.MEDIA_VIDEO ? "视频" : "音频",
+                left + 28, top + (cardH - UI.F_SMALL.getHeight()) / 2,
+                Graphics.TOP | Graphics.LEFT);
+    }
+
     /** 打开相册选择图片并发送 */
     private void openPicker() {
         ui.push(new PickerScreen(new PickerScreen.Callback() {
@@ -400,8 +429,8 @@ public class ChatScreen extends Screen {
         m.time = System.currentTimeMillis() / 1000;
         m.localId = localId;
         m.state = Message.ST_SENDING;
-        m.media = Message.MEDIA_FILE;
-        m.mediaUrl = "local";
+        m.media = Message.MEDIA_VIDEO;
+        m.mediaUrl = fileUrl;
         addMessage(m);
         session.touchConversation(friend);
     }
@@ -1755,6 +1784,9 @@ public class ChatScreen extends Screen {
             bh = wl.size() * lh + 8 + rh;
             if (m.media == Message.MEDIA_VOICE) {
                 bw = Math.min(maxBubbleW(), 112); // 图标 + 波形 + 短标签的固定语音条
+            } else if (m.media == Message.MEDIA_VIDEO || m.media == Message.MEDIA_AUDIO) {
+                bw = Math.min(maxBubbleW(), 132);
+                bh = 48 + rh;
             }
         }
         if (rh > 0) {
@@ -1869,6 +1901,8 @@ public class ChatScreen extends Screen {
             }
         } else if (m.media == Message.MEDIA_VOICE) {
             paintVoiceBar(g, m, bx, contentTop, bw, bh - rh);
+        } else if (m.media == Message.MEDIA_VIDEO || m.media == Message.MEDIA_AUDIO) {
+            paintMediaCard(g, m, bx, contentTop, bw, bh - rh);
         } else if (m.media == Message.MEDIA_FILE) {
             g.setFont(UI.F_SMALL);
             g.setColor(UI.C_TEXT);
@@ -3799,6 +3833,14 @@ public class ChatScreen extends Screen {
                     if (tapAny.media == Message.MEDIA_IMAGE && tapAny.imgState != 2) {
                         loadImage(tapAny);
                         tapAny = null;
+                        return;
+                    }
+                    if (tapAny.media == Message.MEDIA_VIDEO || tapAny.media == Message.MEDIA_AUDIO) {
+                        Message media = tapAny;
+                        tapAny = null;
+                        tapCandidate = null;
+                        tapAvatar = null;
+                        openMediaPlayer(media);
                         return;
                     }
                     if (tapAny.media == Message.MEDIA_FILE) {

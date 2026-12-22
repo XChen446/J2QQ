@@ -1095,7 +1095,8 @@ public class Session implements OneBotWs.Listener {
         }
         FileStreamPayload payload;
         try {
-            payload = new FileStreamPayload(fileUrl, true);
+            // 保留录像文件:本地 [视频] 气泡还要用它回放;清理策略由上层另行处理
+            payload = new FileStreamPayload(fileUrl, false);
         } catch (Throwable t) {
             postEvent(EVT_SEND_FAIL, new String[] { localId, "打开视频失败" });
             return false;

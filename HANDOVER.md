@@ -710,6 +710,15 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - **真实协议端**：SnowLuma 2.4.2 接受分片；已用 Python 客户端把同一视频截出的 2 秒片段（1,068,841 bytes，Base64 1,425,124 bytes，拆 43 个分片）发送给 2085564820，返回 `message_id=595497121`。把 `maxPayloadBytes` 提到 2GiB 后重发完整 1.3GB 视频，SnowLuma 仍在入站动作阶段报 `Cannot create a string longer than 0x1fffffe8 characters`（V8 单字符串上限），说明分片和配置都不是最终瓶颈；该限制不属于客户端实现。
 - **验证**：`check.bat` 405 项全过（WsFrame 43、Api 52）；`build.bat` 通过；jar 451599 bytes、249 个 class，均 ≤48，无 MethodParameters/CLDC 禁用引用/内置 javax/microedition。KEmulator 摄像头不可用，文件型录像/回放尚未真机实测；WS 分片与心跳穿插在桌面主线程实验中验证，未在 KEmulator 相机上执行。
 
+## 8.38 聊天视频/音频播放（落盘后播放）
+
+- 分类：`Message` 新增 `MEDIA_VIDEO`、`MEDIA_AUDIO`；`EventParser` 把 `video` 段归为视频，把带音频后缀（mp3/wav/amr/aac/m4a/ogg/flac/mid/midi）的 `file` 段归为音频，带视频后缀的 `file` 段归为视频；`Segment.Media` 补了原始 `name` 字段用于后缀判断。
+- 气泡：`ChatScreen` 对视频/音频画「▶ 视频 / 音频」播放卡片，点按打开 `MediaPlayerScreen`；原有语音条、图片、文件分支不变。相机本地录像的气泡改为 `MEDIA_VIDEO`，`mediaUrl` 保留本地 temp 文件 URL。
+- 下载：`MediaDownloader` 用平台 `HttpConnection` 处理 http://，用新增的 `HttpFetch.httpsDownload` 处理 https://（自带 TLS，Content-Length/chunked/EOF，4KB 搬运），直接写入 JSR-75 临时文件；不把整段媒体读进 byte[]。`FileUtil.createTempFile("j2qq_media_", "bin")` 创建临时文件。
+- 播放：`MediaPlayerScreen` 先按魔数/后缀嗅探（`MediaType`，复用 `VoicePlayer.sniffContentType`，补 MP4/3GP/WebM/AVI/OGG/FLAC/MIDI/AAC 等），再用 `FileConnection` 的 `InputStream` 创建 Player；视频用 `VideoControl.USE_DIRECT_VIDEO` 放在顶栏/底栏之间，音频无视频层。顶部「< 返回」，底部「停止/播放/重播」；`PlayerListener` 处理结束/错误；退出时关闭 Player/流并删除远程下载临时文件。
+- 本地录像回放：`Session.sendVideoFile` 改为 `new FileStreamPayload(fileUrl, false)`，不再在发送后删除相机临时文件；本地气泡用该 url 直接播放。旧的全局临时文件清理策略尚未补，后续需要统一处理。
+- 测试与验证：`check.bat` 405 项全过；`build.bat` 通过；jar 467757 bytes、258 个 class，均 ≤48，无 MethodParameters/CLDC 禁用引用/内置 javax/microedition。KEmulator 实测：打开 XChen446 聊天可见视频卡片，点按可进入播放页（顶部「< 返回/视频」）；因 KEmulator 没有可写的 JSR-75 目录，页面显示「无法创建临时文件」，实际下载和播放路径未能在模拟器验证。`MediaDownloader` / `HttpFetch.httpsDownload` 只有代码与构建验证，未做真实 HTTP/HTTPS 媒体下载测试。
+
 ## 9. 合规
 
 桥接版用第三方协议登录 QQ 有封号风险（链路已退役，但风险说明仍适用于协议端一侧），

@@ -94,6 +94,9 @@ public class QzoneComposeScreen extends Screen {
             return;
         }
         if (py >= UI.TITLE_H + 82 && py <= UI.TITLE_H + 100) {
+            if (publishing) {
+                return;
+            }
             privacyIndex = (privacyIndex + 1) % RIGHTS.length;
             repaint();
             return;
@@ -114,6 +117,9 @@ public class QzoneComposeScreen extends Screen {
     }
 
     private void chooseImage() {
+        if (publishing) {
+            return;
+        }
         if (images.size() >= 9) {
             ui.alert("最多 9 张图片");
             return;
@@ -144,21 +150,35 @@ public class QzoneComposeScreen extends Screen {
         publishing = true;
         status = "";
         repaint();
-        Hashtable p = Api.params();
-        p.put("content", text);
-        p.put("ugc_right", new Integer(RIGHTS[privacyIndex]));
-        if (images.size() > 0) {
-            Vector list = new Vector();
-            for (int i = 0; i < images.size(); i++) {
-                byte[] data = (byte[]) images.elementAt(i);
-                list.addElement("base64://" + Base64.encode(data));
-            }
-            p.put("images", list);
+        final int epoch = session.connectionEpoch();
+        final String textFinal = text;
+        final int rightFinal = RIGHTS[privacyIndex];
+        // 图片编码移到工作线程，避免在 UI 线程整批 Base64。
+        final Vector snapshot = new Vector();
+        for (int i = 0; i < images.size(); i++) {
+            snapshot.addElement(images.elementAt(i));
         }
-        session.requestQzone("send_qzone_msg", p, new Api.Result() {
+        Thread t = new Thread(new Runnable() {
+            public void run() {
+                Hashtable p = Api.params();
+                p.put("content", textFinal);
+                p.put("ugc_right", new Integer(rightFinal));
+                if (snapshot.size() > 0) {
+                    Vector list = new Vector();
+                    for (int i = 0; i < snapshot.size(); i++) {
+                        byte[] data = (byte[]) snapshot.elementAt(i);
+                        list.addElement("base64://" + Base64.encode(data));
+                    }
+                    p.put("images", list);
+                }
+                session.requestQzone("send_qzone_msg", p, new Api.Result() {
             public void onResult(final Object data, final boolean ok, final String message) {
                 postUi(new Runnable() {
                     public void run() {
+                        if (epoch != session.connectionEpoch()
+                                || !ui.containsScreen(QzoneComposeScreen.this)) {
+                            return;
+                        }
                         publishing = false;
                         if (!ok) {
                             status = message == null ? "发布失败" : message;
@@ -168,11 +188,16 @@ public class QzoneComposeScreen extends Screen {
                         if (listener != null) {
                             listener.onPosted();
                         }
-                        ui.back();
+                        if (ui.isCurrent(QzoneComposeScreen.this)) {
+                            ui.back();
+                        }
                     }
                 });
             }
         });
+            }
+        });
+        t.start();
     }
 
     private void postUi(final Runnable r) {

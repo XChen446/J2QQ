@@ -37,6 +37,7 @@ public class QzoneScreen extends Screen {
     private final Vector comments = new Vector();
     private final Vector commentTops = new Vector();
     private final Vector commentHeights = new Vector();
+    private final Vector commentOwners = new Vector();
     private QzoneComment menuComment;
 
     private boolean active;
@@ -44,6 +45,7 @@ public class QzoneScreen extends Screen {
     private boolean hasMore;
     private boolean detailMode;
     private boolean detailLoading;
+    private int detailSeq;
     private String nextCursor;
     private String error = "";
     private String detailError = "";
@@ -56,6 +58,8 @@ public class QzoneScreen extends Screen {
     private int pressIndex = -1;
     private boolean pressRefresh;
     private boolean pressMore;
+    private int pressAction = -1;
+    private QzoneComment pressComment;
     private boolean dragged;
 
     public QzoneScreen() {
@@ -79,6 +83,7 @@ public class QzoneScreen extends Screen {
 
     public boolean onBack() {
         if (detailMode) {
+            detailSeq++;
             detailMode = false;
             selected = null;
             comments.removeAllElements();
@@ -100,6 +105,7 @@ public class QzoneScreen extends Screen {
         loading = true;
         error = "";
         repaint();
+        final int epoch = session.connectionEpoch();
         Hashtable p = Api.params();
         if (!reset && nextCursor != null && nextCursor.length() > 0) {
             p.put("cursor", nextCursor);
@@ -111,6 +117,9 @@ public class QzoneScreen extends Screen {
             public void onResult(final Object data, final boolean ok, final String message) {
                 postUi(new Runnable() {
                     public void run() {
+                        if (epoch != session.connectionEpoch()) {
+                            return;
+                        }
                         loading = false;
                         if (!ok) {
                             error = message == null ? "加载失败" : message;
@@ -148,6 +157,8 @@ public class QzoneScreen extends Screen {
             return;
         }
         detailLoading = true;
+        final int mine = ++detailSeq;
+        final int epoch = session.connectionEpoch();
         Hashtable p = Api.params();
         p.put("tid", feed.tid);
         p.put("target_uin", new Long(feed.uin));
@@ -157,6 +168,10 @@ public class QzoneScreen extends Screen {
             public void onResult(final Object data, final boolean ok, final String message) {
                 postUi(new Runnable() {
                     public void run() {
+                        if (epoch != session.connectionEpoch() || mine != detailSeq
+                                || !detailMode || selected != feed) {
+                            return;
+                        }
                         detailLoading = false;
                         if (!ok) {
                             detailError = message == null ? "评论加载失败" : message;
@@ -169,8 +184,10 @@ public class QzoneScreen extends Screen {
                             comments.addElement(d.comments.elementAt(i));
                         }
                         if (d.content != null && d.content.length() > 0
-                                && (selected.content == null || selected.content.length() == 0)) {
-                            selected.content = d.content;
+                                && (feed.content == null || feed.content.length() == 0
+                                || !feed.contentComplete)) {
+                            feed.content = d.content;
+                            feed.contentComplete = true;
                         }
                         detailError = "";
                         repaint();
@@ -284,12 +301,15 @@ public class QzoneScreen extends Screen {
     private void paintDetail(Graphics g) {
         int top = UI.TITLE_H + 4;
         int bottom = h - 4;
+        clampDetailScroll();
         int y = top - detailScroll;
         commentTops.removeAllElements();
         commentHeights.removeAllElements();
+        commentOwners.removeAllElements();
         if (selected == null) {
             return;
         }
+        g.clipRect(2, top, w - 4, h - 44 - top);
         Vector lines = wrap(selected.content == null ? "" : selected.content,
                 UI.F_MED, w - 28, 1000);
         int lineH = UI.F_MED.getHeight() + 2;
@@ -330,30 +350,97 @@ public class QzoneScreen extends Screen {
         } else {
             for (int i = 0; i < comments.size(); i++) {
                 QzoneComment c = (QzoneComment) comments.elementAt(i);
-                Vector cl = wrap(c.content, UI.F_SMALL, w - 28, 8);
-                int ch = 18 + cl.size() * (UI.F_SMALL.getHeight() + 1) + 8;
-                int ctop = y;
-                g.setColor(UI.C_LINE);
-                g.drawLine(14, y, w - 14, y);
-                y += 4;
-                g.setFont(UI.F_SMALL);
-                g.setColor(UI.C_TEXT);
-                g.drawString(UI.cut(c.name, 14), 14, y, Graphics.TOP | Graphics.LEFT);
-                g.setColor(UI.C_DIM);
-                g.drawString(timeText(c.time), w - 14, y, Graphics.TOP | Graphics.RIGHT);
-                y += 16;
-                g.setFont(UI.F_SMALL);
-                g.setColor(UI.C_TEXT);
-                for (int j = 0; j < cl.size(); j++) {
-                    g.drawString((String) cl.elementAt(j), 14, y + j * (UI.F_SMALL.getHeight() + 1),
-                            Graphics.TOP | Graphics.LEFT);
+                y = paintComment(g, c, 14, y, false);
+                for (int j = 0; j < c.replies.size(); j++) {
+                    QzoneComment r = (QzoneComment) c.replies.elementAt(j);
+                    y = paintComment(g, r, 30, y, true);
                 }
-                y += ch;
-                commentTops.addElement(new Integer(ctop));
-                commentHeights.addElement(new Integer(y - ctop));
             }
         }
+        if (comments.size() > 0 && selected.commentCount > comments.size()) {
+            g.setFont(UI.F_SMALL);
+            g.setColor(UI.C_DIM);
+            g.drawString("仅显示首批评论（总数 " + selected.commentCount + "）",
+                    14, y + 8, Graphics.TOP | Graphics.LEFT);
+            y += 26;
+        }
+        g.setClip(0, 0, w, h);
         drawDetailActions(g);
+    }
+
+    /** 绘制一条评论或内联回复，同时记录真实命中区。 */
+    private int paintComment(Graphics g, QzoneComment c, int left, int y, boolean reply) {
+        Vector cl = wrap(c.content, UI.F_SMALL, w - left - 14, 8);
+        int ch = 18 + cl.size() * (UI.F_SMALL.getHeight() + 1) + 8;
+        int ctop = y;
+        g.setColor(UI.C_LINE);
+        g.drawLine(left, y, w - 14, y);
+        y += 4;
+        g.setFont(UI.F_SMALL);
+        g.setColor(UI.C_TEXT);
+        g.drawString((reply ? "↳ " : "") + UI.cut(c.name, 14), left, y,
+                Graphics.TOP | Graphics.LEFT);
+        g.setColor(UI.C_DIM);
+        g.drawString(timeText(c.time), w - 14, y, Graphics.TOP | Graphics.RIGHT);
+        y += 16;
+        g.setFont(UI.F_SMALL);
+        g.setColor(UI.C_TEXT);
+        for (int j = 0; j < cl.size(); j++) {
+            g.drawString((String) cl.elementAt(j), left, y + j * (UI.F_SMALL.getHeight() + 1),
+                    Graphics.TOP | Graphics.LEFT);
+        }
+        y += ch;
+        commentTops.addElement(new Integer(ctop));
+        commentHeights.addElement(new Integer(y - ctop));
+        commentOwners.addElement(c);
+        return y;
+    }
+
+    private int detailContentHeight() {
+        int h0 = 26;
+        if (selected == null) {
+            return h0;
+        }
+        Vector lines = wrap(selected.content == null ? "" : selected.content,
+                UI.F_MED, w - 28, 1000);
+        h0 += 12 + lines.size() * (UI.F_MED.getHeight() + 2);
+        if (selected.images != null && selected.images.size() > 0) {
+            h0 += THUMB + 12;
+        }
+        h0 += 26;
+        if (comments.size() > 0) {
+            for (int i = 0; i < comments.size(); i++) {
+                QzoneComment c = (QzoneComment) comments.elementAt(i);
+                h0 += commentBlockHeight(c, 14);
+                for (int j = 0; j < c.replies.size(); j++) {
+                    h0 += commentBlockHeight((QzoneComment) c.replies.elementAt(j), 30);
+                }
+            }
+            if (selected.commentCount > comments.size()) {
+                h0 += 26;
+            }
+        } else {
+            h0 += 22;
+        }
+        return h0;
+    }
+
+    private int commentBlockHeight(QzoneComment c, int left) {
+        Vector cl = wrap(c.content, UI.F_SMALL, w - left - 14, 8);
+        return 18 + cl.size() * (UI.F_SMALL.getHeight() + 1) + 8;
+    }
+
+    private void clampDetailScroll() {
+        int max = detailContentHeight() - (h - 4 - (UI.TITLE_H + 4));
+        if (max < 0) {
+            max = 0;
+        }
+        if (detailScroll > max) {
+            detailScroll = max;
+        }
+        if (detailScroll < 0) {
+            detailScroll = 0;
+        }
     }
 
     private void drawDetailActions(Graphics g) {
@@ -376,72 +463,71 @@ public class QzoneScreen extends Screen {
     }
 
     private void shareSelected() {
-        if (selected == null || !selected.hasTid()) {
+        final QzoneFeed feed = selected;
+        if (feed == null || !feed.hasTid()) {
             ui.alert("这条动态没有可分享的编号");
             return;
         }
+        final int epoch = session.connectionEpoch();
         Hashtable p = Api.params();
-        p.put("tid", selected.tid);
+        p.put("tid", feed.tid);
         session.requestQzone("get_qzone_feed_detail", p, new Api.Result() {
             public void onResult(final Object data, final boolean ok, final String message) {
                 postUi(new Runnable() {
                     public void run() {
+                        if (epoch != session.connectionEpoch() || selected != feed) {
+                            return;
+                        }
                         if (!ok) {
-                            ui.alert(message == null ? "读取动态失败" : message);
+                            if (ui.isCurrent(QzoneScreen.this)) {
+                                ui.alert(message == null ? "读取动态失败" : message);
+                            }
                             return;
                         }
                         Hashtable h = Json.map(data);
-                        final Object feed = h == null ? null : h.get("feed");
-                        if (feed == null) {
-                            ui.alert("动态详情为空");
+                        final Object rawFeed = h == null ? null : h.get("feed");
+                        if (rawFeed == null) {
+                            if (ui.isCurrent(QzoneScreen.this)) {
+                                ui.alert("动态详情为空");
+                            }
                             return;
                         }
                         Hashtable p2 = Api.params();
-                        p2.put("feed", feed);
+                        p2.put("feed", rawFeed);
                         session.requestQzone("get_qzone_share_ark", p2, new Api.Result() {
                             public void onResult(final Object arkData, final boolean ok2,
                                     final String message2) {
                                 postUi(new Runnable() {
                                     public void run() {
+                                        if (epoch != session.connectionEpoch()
+                                                || !ui.containsScreen(QzoneScreen.this)) {
+                                            return;
+                                        }
                                         if (!ok2) {
-                                            ui.alert(message2 == null ? "生成分享卡片失败" : message2);
+                                            if (ui.isCurrent(QzoneScreen.this)) {
+                                                ui.alert(message2 == null ? "生成分享卡片失败" : message2);
+                                            }
                                             return;
                                         }
                                         Hashtable a = Json.map(arkData);
                                         final String ark = Json.str(a, "ark");
                                         if (ark.length() == 0) {
-                                            ui.alert("分享卡片为空");
+                                            if (ui.isCurrent(QzoneScreen.this)) {
+                                                ui.alert("分享卡片为空");
+                                            }
                                             return;
                                         }
                                         if (Boolean.TRUE.equals(a.get("requires_confirmation"))) {
-                                            String notice = Json.str(a, "notice");
-                                            ui.alert(notice.length() == 0
-                                                    ? "协议端要求确认后才能分享" : notice);
+                                            if (ui.isCurrent(QzoneScreen.this)) {
+                                                QzoneShare.askConfirm(QzoneScreen.this, ui,
+                                                        session, Json.str(a, "notice"), ark, epoch);
+                                            }
                                             return;
                                         }
-                                        ui.push(new ForwardPickerScreen(
-                                                new ForwardPickerScreen.Listener() {
-                                                    public void onPick(String key) {
-                                                        session.sendRawSegments(key,
-                                                                Segment.jsonSegment(ark),
-                                                                new Api.Result() {
-                                                                    public void onResult(
-                                                                            Object sent,
-                                                                            final boolean ok3,
-                                                                            final String message3) {
-                                                                        postUi(new Runnable() {
-                                                                            public void run() {
-                                                                                ui.alert(ok3
-                                                                                        ? "分享卡片已发送"
-                                                                                        : (message3 == null
-                                                                                                ? "发送失败"
-                                                                                                : message3));
-                                                                            }
-                                                                        });
-                                                                    }
-                                                                });
-                                                    }
-                                                }));
+                                        if (ui.isCurrent(QzoneScreen.this)) {
+                                            QzoneShare.confirmAndPick(QzoneScreen.this, ui,
+                                                    session, ark, epoch);
+                                        }
                                     }
                                 });
                             }
@@ -453,25 +539,33 @@ public class QzoneScreen extends Screen {
     }
 
     private void likeSelected() {
-        if (selected == null || !selected.hasTid()) {
+        final QzoneFeed feed = selected;
+        if (feed == null || !feed.hasTid()) {
             ui.alert("这条动态没有可用编号");
             return;
         }
+        final int epoch = session.connectionEpoch();
         Hashtable p = Api.params();
-        p.put("tid", selected.tid);
-        p.put("target_uin", new Long(selected.uin));
-        p.put("abstime", new Long(selected.time));
+        p.put("tid", feed.tid);
+        p.put("target_uin", new Long(feed.uin));
+        p.put("abstime", new Long(feed.time));
         session.requestQzone("like_qzone", p, new Api.Result() {
             public void onResult(final Object data, final boolean ok, final String message) {
                 postUi(new Runnable() {
                     public void run() {
+                        if (epoch != session.connectionEpoch() || !detailMode
+                                || selected != feed) {
+                            return;
+                        }
                         if (ok) {
-                            if (selected.likeCount >= 0) {
-                                selected.likeCount++;
+                            if (feed.likeCount >= 0) {
+                                feed.likeCount++;
                             }
-                            ui.alert("已点赞");
+                            if (ui.isCurrent(QzoneScreen.this)) {
+                                ui.alert("已点赞");
+                            }
                             repaint();
-                        } else {
+                        } else if (ui.isCurrent(QzoneScreen.this)) {
                             ui.alert(message == null ? "点赞失败" : message);
                         }
                     }
@@ -516,13 +610,19 @@ public class QzoneScreen extends Screen {
             return;
         }
         Hashtable p = Api.params();
-        p.put("target_uin", new Long(c.uin));
+        p.put("user_id", new Long(c.uin));
         p.put("enable", Boolean.TRUE);
+        final int epoch = session.connectionEpoch();
         session.requestQzone("set_qzone_ban", p, new Api.Result() {
             public void onResult(final Object data, final boolean ok, final String message) {
                 postUi(new Runnable() {
                     public void run() {
-                        ui.alert(ok ? "已拉黑该用户" : (message == null ? "操作失败" : message));
+                        if (epoch != session.connectionEpoch()) {
+                            return;
+                        }
+                        if (ui.isCurrent(QzoneScreen.this)) {
+                            ui.alert(ok ? "已拉黑该用户" : (message == null ? "操作失败" : message));
+                        }
                     }
                 });
             }
@@ -557,12 +657,19 @@ public class QzoneScreen extends Screen {
         if (url == null || url.length() == 0 || images.containsKey(url) || imagePending.containsKey(url)) {
             return;
         }
+        if (ImageLoader.isFailed(url)) {
+            // 失败冷却: 不保留 pending, 避免每次绘制都重发请求/重绘
+            return;
+        }
         imagePending.put(url, Boolean.TRUE);
         ImageLoader.load(url, new ImageLoader.Listener() {
             public void imageLoaded(String u, final Image img) {
                 postUi(new Runnable() {
                     public void run() {
                         imagePending.remove(url);
+                        if (img == null) {
+                            return;
+                        }
                         if (img != null) {
                             try {
                                 Image scaled = scaleNearest(img, THUMB, THUMB);
@@ -678,11 +785,17 @@ public class QzoneScreen extends Screen {
     }
 
     public void pointerPressed(int px, int py) {
+        if (hasPopup()) {
+            super.pointerPressed(px, py);
+            return;
+        }
         pressY = py;
         pressScroll = detailMode ? detailScroll : scrollPx;
         pressIndex = -1;
         pressRefresh = false;
         pressMore = false;
+        pressAction = -1;
+        pressComment = null;
         dragged = false;
         if (py < UI.TITLE_H) {
             if (px < 30) {
@@ -699,24 +812,18 @@ public class QzoneScreen extends Screen {
         if (detailMode) {
             if (py >= h - 44) {
                 int bw = (w - 36) / 3;
-                int zone = (px - 9) / (bw + 9);
-                if (zone <= 0) {
-                    likeSelected();
-                } else if (zone == 1) {
-                    openComment(null);
-                } else {
-                    shareSelected();
+                for (int i = 0; i < 3; i++) {
+                    int left = 9 + i * (bw + 9);
+                    if (px >= left && px <= left + bw && py >= h - 37 && py <= h - 7) {
+                        pressAction = i;
+                        return;
+                    }
                 }
                 return;
             }
             int ci = hitComment(py);
-            if (ci >= 0 && ci < comments.size()) {
-                menuComment = (QzoneComment) comments.elementAt(ci);
-                if (menuComment.uin > 0 && menuComment.uin == session.qq) {
-                    openMenu(new String[] { "回复", "取消" });
-                } else {
-                    openMenu(new String[] { "回复", "拉黑此人", "取消" });
-                }
+            if (ci >= 0 && ci < commentOwners.size()) {
+                pressComment = (QzoneComment) commentOwners.elementAt(ci);
             }
             return;
         }
@@ -737,6 +844,10 @@ public class QzoneScreen extends Screen {
     }
 
     public void pointerDragged(int px, int py) {
+        if (hasPopup()) {
+            super.pointerDragged(px, py);
+            return;
+        }
         if (pressY < 0) {
             return;
         }
@@ -746,9 +857,7 @@ public class QzoneScreen extends Screen {
         }
         if (detailMode) {
             detailScroll = pressScroll + d;
-            if (detailScroll < 0) {
-                detailScroll = 0;
-            }
+            clampDetailScroll();
         } else {
             scrollPx = pressScroll + d;
             if (scrollPx < 0) {
@@ -759,6 +868,10 @@ public class QzoneScreen extends Screen {
     }
 
     public void pointerReleased(int px, int py) {
+        if (hasPopup()) {
+            super.pointerReleased(px, py);
+            return;
+        }
         if (!dragged) {
             if (pressRefresh) {
                 if (detailMode) {
@@ -767,7 +880,20 @@ public class QzoneScreen extends Screen {
                     loadPage(true);
                 }
             } else if (detailMode) {
-                // 详情页暂时只读
+                if (pressAction == 0) {
+                    likeSelected();
+                } else if (pressAction == 1) {
+                    openComment(null);
+                } else if (pressAction == 2) {
+                    shareSelected();
+                } else if (pressComment != null) {
+                    menuComment = pressComment;
+                    if (menuComment.uin > 0 && menuComment.uin == session.qq) {
+                        openMenu(new String[] { "回复", "取消" });
+                    } else {
+                        openMenu(new String[] { "回复", "拉黑此人", "取消" });
+                    }
+                }
             } else if (pressIndex >= 0 && pressIndex < feeds.size()) {
                 openDetail((QzoneFeed) feeds.elementAt(pressIndex));
             } else if (pressMore) {
@@ -778,13 +904,15 @@ public class QzoneScreen extends Screen {
         pressIndex = -1;
         pressRefresh = false;
         pressMore = false;
+        pressAction = -1;
+        pressComment = null;
     }
 
     private void postUi(final Runnable r) {
         try {
             ui.getMidlet().getDisplay().callSerially(new Runnable() {
                 public void run() {
-                    if (active) {
+                    if (ui.containsScreen(QzoneScreen.this)) {
                         r.run();
                     }
                 }

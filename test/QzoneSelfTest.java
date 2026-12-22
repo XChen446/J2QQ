@@ -5,6 +5,7 @@ import com.qq.client.model.QzoneFeedPage;
 import com.qq.client.model.QzonePostPage;
 import com.qq.client.model.QzoneProfile;
 import com.qq.client.net.Json;
+import com.qq.client.model.QzoneRawFeed;
 import com.qq.client.onebot.QzoneParser;
 
 /** QZone 扩展响应 schema 的离线解析测试。 */
@@ -17,6 +18,7 @@ public class QzoneSelfTest {
         testFeeds();
         testDetail();
         testPostsAndProfile();
+        testRawFeedsPassThrough();
         System.out.println();
         System.out.println("passed=" + passed + " failed=" + failed);
         if (failed > 0) {
@@ -81,6 +83,19 @@ public class QzoneSelfTest {
         check("内联回复 1 条", c.replies.size() == 1);
         QzoneComment r = (QzoneComment) c.replies.elementAt(0);
         check("回复 parent 字段", "c1".equals(r.parentCommentId) && r.parentCommentUin == 10001L);
+    }
+
+    private static void testRawFeedsPassThrough() throws Exception {
+        System.out.println("[4] raw feeds pass-through");
+        String s = "{\"feeds\":[{\"cell_common\":{\"union_id\":{\"feed_id\":\"f1\"}},"
+                + "\"cell_user_info\":{\"user\":{\"uin\":\"10001\",\"nick\":\"A\"}},"
+                + "\"unknown_future\":{\"x\":1}}],\"has_more\":false,\"next_cursor\":null}";
+        java.util.Vector v = QzoneParser.parseRawFeeds(Json.parse(s));
+        check("raw feed 1 条", v.size() == 1);
+        QzoneRawFeed f = (QzoneRawFeed) v.elementAt(0);
+        check("raw feed 作者/句柄", f.uin == 10001L && "A".equals(f.nick) && "f1".equals(f.feedId));
+        check("raw feed 未知字段保留", f.raw != null
+                && ((java.util.Hashtable) f.raw).containsKey("unknown_future"));
     }
 
     private static void testPostsAndProfile() throws Exception {

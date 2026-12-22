@@ -28,7 +28,7 @@
   3. `src/` 下不存在对 `Protocol` / `NetThread` / `Session.login` 的引用。
 - 当前仓库只有 `src/` 是活代码；旧的客户端/桥/私服/部署脚本留在 `legacy/`，**已 gitignore，不在构建和运行路径中，也绝不作为参考实现**。
 - 已实现功能：私聊/群聊文本、图片、收藏表情、JSR-135 语音发送与播放；输入栏 `+` 的图库/拍摄抽屉；消息提示音(默认关闭，设置里有 0–100 音量滑条)；历史回填和向上分页；撤回；群通知/戳一戳；会话列表 RMS 缓存、消息置顶/免打扰和冷启动近似未读；好友分组、群列表；群头像和群聊发言人；全屏看图；自带 TLS 1.0–1.3（含会话恢复和 0-RTT）；断线重连；后台保活设置；离线演示模式。
-- 唯一门禁是 `check.bat`（当前 422 项断言）；产物只通过 `build.bat` 生成：
+- 唯一门禁是 `check.bat`（当前 423 项断言）；产物只通过 `build.bat` 生成：
   - `bin/J2QQ.jar`：最终 jar；
   - `bin/J2QQ.jad`：含六条权限。
 - 仍然受限或未做的事项见 §12；不要因为“顺手”去补兜底逻辑。
@@ -412,12 +412,12 @@ j2qq/
 ### 9.1 命令
 
 ```bat
-check.bat    :: 语法检查 + 422 项离线断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP
+check.bat    :: 语法检查 + 423 项离线断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP
 build.bat    :: stubs -> 编译 -> jar -> ClassFixer -> 校验 -> jad
 ```
 
-- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 8 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言 422：
-  - Json 47、WsFrame 43、OneBot 153、Api 52、HttpApi 45、Conversation 15、Voice 18、GifSupport 4、Qzone 17、TLS 28。
+- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 8 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言 423：
+  - Json 47、WsFrame 43、OneBot 153、Api 52、HttpApi 45、Conversation 15、Voice 18、GifSupport 4、Qzone 20、TLS 28。
 - `build.bat` 七步：stubs → compile client → resources → ClassFixer/ClassCheck → jar + class fix → verify（无 `javax/microedition` + ClassCheck） → jad。
 - 成功标准：`check.bat` 退出 0；`build.bat` 退出 0；生成 `bin/J2QQ.jar` 和 `bin/J2QQ.jad`。
 - 手动复核：

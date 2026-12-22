@@ -112,6 +112,7 @@ public class QzoneCommentScreen extends Screen {
         sending = true;
         status = "";
         repaint();
+        final int epoch = session.connectionEpoch();
         Hashtable p = Api.params();
         p.put("tid", feed.tid);
         p.put("target_uin", new Long(feed.uin));
@@ -131,6 +132,10 @@ public class QzoneCommentScreen extends Screen {
             public void onResult(final Object data, final boolean ok, final String message) {
                 postUi(new Runnable() {
                     public void run() {
+                        if (epoch != session.connectionEpoch()
+                                || !ui.containsScreen(QzoneCommentScreen.this)) {
+                            return;
+                        }
                         sending = false;
                         if (!ok) {
                             status = message == null ? "评论失败" : message;
@@ -140,7 +145,9 @@ public class QzoneCommentScreen extends Screen {
                         if (listener != null) {
                             listener.onCommented();
                         }
-                        ui.back();
+                        if (ui.isCurrent(QzoneCommentScreen.this)) {
+                            ui.back();
+                        }
                     }
                 });
             }

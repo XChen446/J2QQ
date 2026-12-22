@@ -794,6 +794,21 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - 底栏 `paintNav` 自动按 5 等分（72px/项），新增行星图标；空间页用自绘卡片行。
 - 验证：`check.bat` 422 项全过；`build.bat` 通过；jar 555366 bytes、329 class。未在真机验证 5 tab 的触控命中面积。
 
+## 8.48 审查修复轮
+
+- 弹层分派：`QzoneScreen` / `QzoneOwnScreen` / `QzonePublicScreen` 在 `hasPopup()` 时把三段触屏事件交回 `Screen`，触屏菜单可正常选择。
+- 异步归属：列表/详情/点赞/分享/发布/评论均绑定 `connectionEpoch`；详情额外绑定 `detailSeq` 与发起时的 `QzoneFeed`。迟到回执不再写入另一条动态，发布/评论成功只在仍处于栈顶时回退，隐藏页面仍可结算列表数据。
+- 选图页：`PickerScreen` 现在 `add(list)` + `setFocus(list)`，修复首次绘制时 `ListView` 的空指针。
+- 拉黑：改发 `user_id`，与 SnowLuma `set_qzone_ban` 契约一致。
+- 分享确认：新增 `UIManager.confirm()` 双按钮提示；`QzoneShare` 统一处理 `requires_confirmation`，确认后再选会话发送。
+- 楼中楼：详情把内联 `replies` 绘成可点击行，回复二级评论时使用 `parent_comment_id/parent_comment_uin + reply_uin/reply_name`；评论总数大于首批时显示范围提示。
+- 分页：推荐/主页要求 `has_more`、非空且推进的 cursor 才续页；我的空间用返回条数推进 pos、用 total 判断结束；加载中拒绝重复续页。
+- 命中区：详情三键与评论改为松手且未拖动时执行；空间入口、底部导航按真实矩形命中；详情/我的空间/推荐页限制滚动上界。
+- 缩略图：失败冷却期间不重新发请求，失败回调清理 pending，避免绘制-失败-重绘循环。
+- 发说说：图片 Base64 编码移到工作线程；发布中锁住选图与可见范围切换。
+- 测试：`QzoneSelfTest` 增加 raw feed 透传断言，总断言 423；`check.bat` / `build.bat` 通过；jar 563177 bytes、330 class。
+- 仍未验证：真实 cookie 下的读写、真机小屏触控和内存峰值、分享确认后的真实发送。
+
 ## 9. 合规
 
 桥接版用第三方协议登录 QQ 有封号风险（链路已退役，但风险说明仍适用于协议端一侧），

@@ -30,6 +30,7 @@ public class QzoneOwnScreen extends Screen {
     private final Hashtable imagePending = new Hashtable();
     private String profileName = "";
     private String profileDesc = "";
+    private String profileError = "";
     private String error = "";
     private boolean loading;
     private boolean hasMore;
@@ -70,14 +71,22 @@ public class QzoneOwnScreen extends Screen {
     }
 
     private void loadProfile() {
+        final int epoch = session.connectionEpoch();
         session.requestQzone("get_qzone_profile", Api.params(), new Api.Result() {
             public void onResult(final Object data, final boolean ok, final String message) {
                 postUi(new Runnable() {
                     public void run() {
+                        if (epoch != session.connectionEpoch()) {
+                            return;
+                        }
                         if (ok) {
                             QzoneProfile p = QzoneParser.parseProfile(data);
                             profileName = p.name;
                             profileDesc = p.description;
+                            profileError = "";
+                            repaint();
+                        } else {
+                            profileError = message == null ? "空间资料加载失败" : message;
                             repaint();
                         }
                     }
@@ -93,17 +102,25 @@ public class QzoneOwnScreen extends Screen {
         loading = true;
         error = "";
         repaint();
+        final int epoch = session.connectionEpoch();
+        final int pos = reset ? 0 : posts.size();
         Hashtable p = Api.params();
-        p.put("pos", new Integer(reset ? 0 : posts.size()));
+        p.put("pos", new Integer(pos));
         p.put("num", new Integer(PAGE));
         session.requestQzone("get_qzone_msg_list", p, new Api.Result() {
             public void onResult(final Object data, final boolean ok, final String message) {
                 postUi(new Runnable() {
                     public void run() {
+                        if (epoch != session.connectionEpoch()) {
+                            return;
+                        }
                         loading = false;
                         if (!ok) {
                             error = message == null ? "加载失败" : message;
                             repaint();
+                            return;
+                        }
+                        if (!reset && pos != posts.size()) {
                             return;
                         }
                         QzonePostPage page = QzoneParser.parsePosts(data);
@@ -113,7 +130,7 @@ public class QzoneOwnScreen extends Screen {
                         for (int i = 0; i < page.posts.size(); i++) {
                             posts.addElement(page.posts.elementAt(i));
                         }
-                        hasMore = page.posts.size() >= PAGE;
+                        hasMore = page.posts.size() > 0 && posts.size() < page.total;
                         error = posts.size() == 0 ? "还没有说说" : "";
                         repaint();
                     }
@@ -130,14 +147,32 @@ public class QzoneOwnScreen extends Screen {
                 Graphics.TOP | Graphics.RIGHT);
         int top = UI.TITLE_H + 4;
         int bottom = h - 4;
+        int contentH = 96;
+        for (int i = 0; i < posts.size(); i++) {
+            contentH += cardHeight((QzonePost) posts.elementAt(i)) + 8;
+        }
+        contentH += 40;
+        int maxScroll = contentH - (bottom - top);
+        if (maxScroll < 0) {
+            maxScroll = 0;
+        }
+        if (scrollPx > maxScroll) {
+            scrollPx = maxScroll;
+        }
         int y = top - scrollPx;
+        g.clipRect(2, top, w - 4, bottom - top);
         g.setColor(UI.C_TEXT);
         g.setFont(UI.F_MED);
         g.drawString(UI.cut(profileName.length() == 0 ? "我的空间" : profileName, 18),
                 16, y + 8, Graphics.TOP | Graphics.LEFT);
         g.setFont(UI.F_SMALL);
         g.setColor(UI.C_DIM);
-        g.drawString(UI.cut(profileDesc, 30), 16, y + 28, Graphics.TOP | Graphics.LEFT);
+        String desc = profileDesc;
+        if (desc.length() == 0 && profileError.length() > 0) {
+            desc = profileError;
+            g.setColor(UI.C_RED);
+        }
+        g.drawString(UI.cut(desc, 30), 16, y + 28, Graphics.TOP | Graphics.LEFT);
         drawButton(g, 16, y + 52, 90, "发说说", true);
         y += 96;
         for (int i = 0; i < posts.size(); i++) {
@@ -161,8 +196,8 @@ public class QzoneOwnScreen extends Screen {
             g.setFont(UI.F_SMALL);
             g.drawString("加载更多", w / 2, y + 14, Graphics.TOP | Graphics.HCENTER);
         }
-        drawPopup(g);
         g.setClip(0, 0, w, h);
+        drawPopup(g);
     }
 
     private void drawButton(Graphics g, int x, int y, int bw, String label, boolean primary) {
@@ -226,12 +261,18 @@ public class QzoneOwnScreen extends Screen {
         if (url == null || url.length() == 0 || images.containsKey(url) || imagePending.containsKey(url)) {
             return;
         }
+        if (ImageLoader.isFailed(url)) {
+            return;
+        }
         imagePending.put(url, Boolean.TRUE);
         ImageLoader.load(url, new ImageLoader.Listener() {
             public void imageLoaded(String u, final Image img) {
                 postUi(new Runnable() {
                     public void run() {
                         imagePending.remove(url);
+                        if (img == null) {
+                            return;
+                        }
                         if (img != null) {
                             try {
                                 images.put(url, scaleNearest(img, THUMB, THUMB));
@@ -346,6 +387,10 @@ public class QzoneOwnScreen extends Screen {
     }
 
     public void pointerPressed(int px, int py) {
+        if (hasPopup()) {
+            super.pointerPressed(px, py);
+            return;
+        }
         pressY = py;
         pressScroll = scrollPx;
         pressIndex = -1;
@@ -386,6 +431,10 @@ public class QzoneOwnScreen extends Screen {
     }
 
     public void pointerDragged(int px, int py) {
+        if (hasPopup()) {
+            super.pointerDragged(px, py);
+            return;
+        }
         if (pressY < 0) {
             return;
         }
@@ -397,10 +446,26 @@ public class QzoneOwnScreen extends Screen {
         if (scrollPx < 0) {
             scrollPx = 0;
         }
+        int contentH = 96;
+        for (int i = 0; i < posts.size(); i++) {
+            contentH += cardHeight((QzonePost) posts.elementAt(i)) + 8;
+        }
+        contentH += 40;
+        int max = contentH - (h - 4 - (UI.TITLE_H + 4));
+        if (max < 0) {
+            max = 0;
+        }
+        if (scrollPx > max) {
+            scrollPx = max;
+        }
         repaint();
     }
 
     public void pointerReleased(int px, int py) {
+        if (hasPopup()) {
+            super.pointerReleased(px, py);
+            return;
+        }
         if (!dragged) {
             if (pressCompose) {
                 ui.push(new QzoneComposeScreen(new QzoneComposeScreen.Listener() {
@@ -444,13 +509,19 @@ public class QzoneOwnScreen extends Screen {
         if (!deleting) {
             p.put("ugc_right", new Integer(menuPost.isPrivate ? 1 : 64));
         }
+        final int epoch = session.connectionEpoch();
         session.requestQzone(deleting ? "delete_qzone_msg" : "set_qzone_msg_right", p,
                 new Api.Result() {
                     public void onResult(final Object data, final boolean ok, final String message) {
                         postUi(new Runnable() {
                             public void run() {
+                                if (epoch != session.connectionEpoch()) {
+                                    return;
+                                }
                                 if (!ok) {
-                                    ui.alert(message == null ? "操作失败" : message);
+                                    if (ui.isCurrent(QzoneOwnScreen.this)) {
+                                        ui.alert(message == null ? "操作失败" : message);
+                                    }
                                     return;
                                 }
                                 repliesRefresh();
@@ -464,7 +535,7 @@ public class QzoneOwnScreen extends Screen {
         try {
             ui.getMidlet().getDisplay().callSerially(new Runnable() {
                 public void run() {
-                    if (active) {
+                    if (ui.containsScreen(QzoneOwnScreen.this)) {
                         r.run();
                     }
                 }

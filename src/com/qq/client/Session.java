@@ -1383,6 +1383,21 @@ public class Session implements OneBotWs.Listener {
         });
     }
 
+    /**
+     * QZone 扩展 action 统一入口。回调在 WS 线程,调用方(界面)负责切回 UI 线程。
+     * QZone 不是 OneBot 标准动作,但 SnowLuma 通过同一 WS action 通道暴露。
+     */
+    public String requestQzone(String action, Hashtable params, Api.Result cb) {
+        Api a = api;
+        if (a == null || !selfVerified) {
+            if (cb != null) {
+                cb.onResult(null, false, a == null ? "未连接" : "尚未确认账号");
+            }
+            return "";
+        }
+        return a.call(action, params, cb);
+    }
+
     /** 名片赞计数(扩展动作);失败时资料页只是没有这一行,不装成 0。 */
     public void requestProfileLike(final long userId) {
         HttpApi a = http;

@@ -734,6 +734,14 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - 文件系统：`FileUtil` 临时/保存目录补小写盘符兜底 `file:///c:/...`、`file:///e:/...`；KEmulator 的 JSR-75 盘符大小写敏感，补后 `createTempFile` 可用。HTTP 流式下载实测把 2 秒视频写入 1,068,841 bytes 临时文件（与源文件一致）。
 - 验证：`check.bat` 405 项全过；`build.bat` 通过；jar 479282 bytes、264 个 class，均 ≤48，无 MethodParameters/CLDC 禁用引用/内置 javax/microedition。KEmulator 视频下载成功后，MMAPI 对该 MP4 播放失败，错误页显示进度条与「上一/播放/下一」；因此 seek、上一/下一实际切换、倍速的真实播放效果仍只能待真机验证；无 RateControl 时倍速按钮不显示。
 
+## 8.41 空间动态只读阶段
+
+- 入口：「我的」→「空间动态」，`MeTab.ROWS` 新增一行，打开 `QzoneScreen`。
+- 数据：`Session.requestQzone(action, params, Api.Result)` 统一转发 QZone 扩展 action；`QzoneParser` 把 `get_qzone_feeds` 转成 `QzoneFeedPage/QzoneFeed`，从 `get_qzone_msg_detail` 转成 `QzoneDetail/QzoneComment`。
+- UI：好友动态每页 5 条，卡片显示头像/昵称/时间/正文/图片/点赞评论数；点卡片进详情，详情显示正文、图片和一级评论；忽略上游预渲染 HTML。`like_count/comment_count` 缺失显示「—」，无 `tid` 不请求详情。
+- 测试：新增 `QzoneSelfTest` 16 项 schema fixture 断言（feeds、detail、msg_list、profile）；`check.bat` 总断言 421；jar 498560 bytes、280 个 class，均 ≤48，无 MethodParameters/CLDC 禁用引用/内置 javax/microedition。
+- 验证：KEmulator 可从「我的」进入「空间动态」页；当前账号未连接时页面明确显示「尚未确认账号」。真实 QZone 数据仍被 cookie 超时阻塞：`get_qzone_profile/get_qzone_msg_list/get_qzone_feeds` 在 3000/3002 端口 25~90 秒超时，源码显示 SnowLuma 需要 `getCookies("qzone.qq.com")`。
+
 ## 9. 合规
 
 桥接版用第三方协议登录 QQ 有封号风险（链路已退役，但风险说明仍适用于协议端一侧），

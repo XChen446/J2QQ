@@ -9,7 +9,7 @@
 <img src="https://img.shields.io/badge/java-CLDC%201.1-f89820?style=flat-square" alt="java">
 <img src="https://img.shields.io/badge/protocol-OneBot%2011-7ee7ff?style=flat-square" alt="protocol">
 <img src="https://img.shields.io/badge/TLS-1.0%E2%80%931.3%20%2B%200--RTT-37e0a0?style=flat-square" alt="TLS">
-<img src="https://img.shields.io/badge/%E7%A6%BB%E7%BA%BF%E6%96%AD%E8%A8%80-405%20passed-success?style=flat-square" alt="405 assertions">
+<img src="https://img.shields.io/badge/%E7%A6%BB%E7%BA%BF%E6%96%AD%E8%A8%80-421%20passed-success?style=flat-square" alt="421 assertions">
 
 <a href="https://github.com/XChen446/J2QQ/stargazers"><img src="https://img.shields.io/github/stars/XChen446/J2QQ?style=flat-square&color=ffd166" alt="stars"></a>
 <a href="https://github.com/XChen446/J2QQ/commits/master"><img src="https://img.shields.io/github/last-commit/XChen446/J2QQ?style=flat-square&color=8fa6c8" alt="last commit"></a>
@@ -57,6 +57,7 @@ J2QQ 把中间那台机器删掉了。
 
 |  |  |
 |---|---|
+| 🌌 **空间动态** | 「我的」→「空间动态」只读好友动态：卡片、图片、分页和说说评论详情；走 SnowLuma QZone 扩展，不伪造访客数/新发表数 |
 | 💬 **聊得动** | 私聊 / 群聊文本、图片、收藏表情、语音发送与播放；聊天视频/音频点按进入应用内播放（先落盘再播放），播放页右上角「···」支持转发/收藏/保存到手机/其他应用打开/定位聊天；播放页有进度滑条/拖动跳转、同会话音频视频列表的上一/下一，设备支持 RateControl 时才显示倍速；发送中气泡、失败重试、撤回 |
 | 🖼 **看得清** | 点图全屏看原图，黑底等比缩放；GIF 标角标并尝试 MMAPI 原生播放 |
 | 📜 **翻得到底** | 进聊天回填 20 条，到顶继续向上翻页，一次 50 条，双游标 |
@@ -129,7 +130,7 @@ HTTP 侧还带 keep-alive 单连接、Bearer token、Content-Length / chunked、
 要 **JDK 24+**（`ClassFixer` / `ClassCheck` 用了 `java.lang.classfile`；本仓库在 25.0.3 验证过）。客户端源码仍按 `-source 8 -target 8` 编译——老 JDK 跑不完 `build.bat`。
 
 ```bat
-check.bat     :: 语法检查 + 405 项离线断言（0-RTT 那组需要 openssl，没有则 SKIP）
+check.bat     :: 语法检查 + 421 项离线断言（0-RTT 那组需要 openssl，没有则 SKIP）
 build.bat     :: 编译 → 打包 → ClassFixer → 校验 → 生成 jad
 ```
 
@@ -203,7 +204,7 @@ java --add-opens java.base/java.net=ALL-UNNAMED --add-opens java.base/java.io=AL
 | KEmulator 里选图片 | KEmulator 的 JSR-75 文件系统没有真机相册目录，输入栏 `+` →「图库」打开的选择页可能为空；真机/正确挂载的存储才能选到图片 |
 | 相机拍照/录像 | `+` →「拍摄」进入实时取景页：底部左下 X 取消、中间圆形快门（轻点拍照、长按录像松手停止）；确认页左上返回、右下发送。依赖设备 MMAPI 摄像头与 `VideoControl.getSnapshot` 权限；KEmulator 本机摄像头不可用时会显示「相机不可用」，真机/可用 webcam 才能验证 |
 | 相机高级控件 | JSR-135 没有通用的闪光灯、画面比例、美颜、切换摄像头 API，取景页不显示这些按钮，也不做假开关 |
-| 聊天媒体播放 | 视频/音频消息先流式下载到 JSR-75 临时文件再播放，不在内存里放整段；播放页 `···` 的转发/收藏/保存/其他应用打开/定位聊天已接上消息上下文；进度条 seek/上一/下一/倍速已接入（倍速仅在设备有 RateControl 时出现）。KEmulator 配置可写盘符后已能落盘并下载视频片段，但其 MMAPI 视频播放失败；真机待验。QQ空间/微信/小红书等外部平台不接入 |
+| 聊天媒体播放 | 视频/音频消息先流式下载到 JSR-75 临时文件再播放，不在内存里放整段；播放页 `···` 的转发/收藏/保存/其他应用打开/定位聊天已接上消息上下文；进度条 seek/上一/下一/倍速已接入（倍速仅在设备有 RateControl 时出现）。KEmulator 配置可写盘符后已能落盘并下载视频片段，但其 MMAPI 视频播放失败；真机待验。QQ空间已接入只读动态（不做视频说说），微信/小红书等外部平台不接入 |
 | 录像大小 | 录制先写手机临时文件，发送走分片流式 WebSocket，客户端不设体积上限；最长 60 秒自动停止。实际能发多大仍受协议端的单条消息限制（例如 SnowLuma 当前一条 JSON 字符串上限约 512M 字符，Base64 视频约 384MiB 原始文件），失败会明确提示而不是截断 |
 
 ### 前提接口（不做兜底）
@@ -240,7 +241,7 @@ src/com/qq/client/
 
 <br>
 
-- 唯一门禁是 `check.bat`（405 项断言，退出码必须是 0）；产物只通过 `build.bat` 生成。
+- 唯一门禁是 `check.bat`（421 项断言，退出码必须是 0）；产物只通过 `build.bat` 生成。
 - 最终 jar 里**不能有** `javax/microedition` 的 class，class 文件版本必须 ≤ 48 且不能带 `MethodParameters`——`tools/ClassFixer.java` 负责修，`ClassCheck` 负责验。
 - 只用 CLDC 1.1 存在的 API：没有泛型、没有 `StringBuilder`、没有 `HashMap`、没有 `java.util.regex`。
 - `.bat` 必须 CRLF + 纯 ASCII。

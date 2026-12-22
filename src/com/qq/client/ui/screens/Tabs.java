@@ -682,7 +682,9 @@ class GroupsTab extends Tab {
 class MeTab extends Tab {
 
     private static final int ROW_H = 46;
-    private static final String[] ROWS = { "我的资料", "设置", "诊断", "关于", "退出登录" };
+    private static final String[] ROWS = {
+            "我的资料", "空间动态", "设置", "诊断", "关于", "退出登录"
+    };
 
     private int scrollPx = 0;
     private int pressY = -1;
@@ -826,10 +828,12 @@ class MeTab extends Tab {
                 home.alert("还没连上协议端,拿不到自己的资料");
             }
         } else if (idx == 1) {
-            home.push(new SettingsScreen());
+            home.push(new QzoneScreen());
         } else if (idx == 2) {
-            home.alert(diagnostics());
+            home.push(new SettingsScreen());
         } else if (idx == 3) {
+            home.alert(diagnostics());
+        } else if (idx == 4) {
             home.alert("J2QQ v" + home.uiMgr().getMidlet().getVersion()
                     + "\nJ2ME 客户端 / OneBot 11 应用端"
                     + "\nMIDP 2.0 · CLDC 1.1"

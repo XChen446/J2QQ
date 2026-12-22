@@ -228,6 +228,11 @@ public class UIManager extends Canvas {
     // ---------------- 事件 ----------------
 
     protected void keyPressed(int keyCode) {
+        if (swallowKeyCode != Integer.MIN_VALUE) {
+            if (keyCode == swallowKeyCode) {
+                return;
+            }
+        }
         if (alertText != null) {
             if (keyCode == -7) {
                 dismissAlert(false);

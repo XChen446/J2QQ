@@ -191,6 +191,10 @@ public final class Api {
         return enqueue(action, params, cb == null ? null : collect(cb), null, token);
     }
 
+    public String callBound(String action, Hashtable params, Sink sink, Object token) {
+        return enqueue(action, params, sink, null, token);
+    }
+
     private String enqueue(String action, Hashtable params, Sink sink, StreamPayload stream) {
         return enqueue(action, params, sink, stream, null);
     }
@@ -537,11 +541,25 @@ public final class Api {
         return call("send_private_msg", p, sink);
     }
 
+    public String sendPrivateBound(long userId, Vector message, Sink sink, Object token) {
+        Hashtable p = params();
+        putLong(p, "user_id", userId);
+        p.put("message", message);
+        return callBound("send_private_msg", p, sink, token);
+    }
+
     public String sendGroup(long groupId, Vector message, Sink sink) {
         Hashtable p = params();
         putLong(p, "group_id", groupId);
         p.put("message", message);
         return call("send_group_msg", p, sink);
+    }
+
+    public String sendGroupBound(long groupId, Vector message, Sink sink, Object token) {
+        Hashtable p = params();
+        putLong(p, "group_id", groupId);
+        p.put("message", message);
+        return callBound("send_group_msg", p, sink, token);
     }
 
     public String sendPrivateStream(long userId, Vector message, Sink sink,

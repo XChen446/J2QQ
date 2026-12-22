@@ -21,13 +21,18 @@ public final class QzoneShare {
         if (ark == null || ark.length() == 0 || source == null || !source.isValid()) {
             return;
         }
+        final Object token = session.qzoneConnectionToken();
+        if (token == null) {
+            return;
+        }
         ui.push(new ForwardPickerScreen(new ForwardPickerScreen.Listener() {
             public void onPick(String key) {
                 if (epoch != session.connectionEpoch() || !source.isValid()) {
                     return;
                 }
-                // 卡片发送走消息通道，仍只允许原连接代次。
-                session.sendRawSegments(key, Segment.jsonSegment(ark), new Api.Result() {
+                // 卡片发送绑定确认时的连接令牌，重连后不能落到新连接。
+                session.sendRawSegmentsBound(key, Segment.jsonSegment(ark), token, epoch,
+                        new Api.Result() {
                     public void onResult(Object sent, final boolean ok, final String message) {
                         postUi(ui, new Runnable() {
                             public void run() {

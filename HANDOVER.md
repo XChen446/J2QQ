@@ -862,6 +862,15 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - 发布：`publishSeq` 绑定每次发布，旧异步回执不能清掉新发布的 publishing。
 - 验证：`check.bat` 425 项通过；`build.bat` 通过；jar 575741 bytes、338 class。
 
+## 8.55 第七轮审查修复
+
+- HTTP UI 投递：新增 `postEventHttp(evt,data,httpEpoch)`；首批历史、历史续页和收藏表情的 UI 事件均按 HTTP 账号代次校验，自动 WS 重连后 loading 仍能结算。
+- 登录提交：`LoginCommit` 携带账号、连接 token 和代次；`dispatch(EVT_LOGIN_OK)` 在 `loginLock` 内再次核对后才写 `knownSelfId`/`selfVerified`；好友/群加载请求也移到 UI 接受登录之后。
+- 关闭应答：`sendCloseReply` 捕获原连接 token 和 `OutputStream`，写锁内校验 token；超时用 `abortConnectionFor(token)` 只关闭原连接。
+- 分享卡片：`sendRawSegmentsBound` 绑定确认时的连接 token 入队，重连后旧卡片不能走新连接。
+- 长按确认键：`keyPressed` 在键释放前也按 keyCode 过滤，持续屏蔽重复。
+- 验证：`check.bat` 425 项通过；`build.bat` 通过；jar 579067 bytes、341 class。
+
 ## 9. 合规
 
 桥接版用第三方协议登录 QQ 有封号风险（链路已退役，但风险说明仍适用于协议端一侧），

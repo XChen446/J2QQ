@@ -131,6 +131,22 @@ public class Session implements OneBotWs.Listener {
     private volatile int httpEpoch;
     /** 登录结果、断线和换号提交共用，避免旧登录回执跨连接提交。 */
     private final Object loginLock = new Object();
+
+    private static final class LoginCommit {
+        final long id;
+        final String nick;
+        final int epoch;
+        final Object token;
+        final boolean same;
+
+        LoginCommit(long id, String nick, int epoch, Object token, boolean same) {
+            this.id = id;
+            this.nick = nick;
+            this.epoch = epoch;
+            this.token = token;
+            this.same = same;
+        }
+    }
     /** 收到 get_login_info 并确认 self_id 后才允许发送/认为已登录 */
     private volatile boolean selfVerified;
     /** 首次登录 self_id 与 RMS 缓存一致时,经 UI 线程恢复缓存 */
@@ -430,21 +446,8 @@ public class Session implements OneBotWs.Listener {
         } else if (first && cachedSelf != 0 && cachedSelf == id) {
             restoreCacheOnLogin = true; // 账号确认后才恢复 RMS 缓存
         }
-        knownSelfId = id;
-        postEventAt(EVT_LOGIN_OK, new Object[] { new Long(id), nick }, resultEpoch);
-        if (same) {
-            // 账号没变:列表/分组/版本沿用内存/RMS,不重复请求
-            return;
-        }
-        fullLoaded = false;
-        friendsLoaded = false;
-        groupsLoaded = false;
-        requestStatus();
-        requestVersion();
-        requestFriends();
-        requestGroups();
-        probeRecentContacts();
-        requestFavoriteFaces();
+        postEventAt(EVT_LOGIN_OK, new LoginCommit(id, nick, resultEpoch, connToken, same),
+                resultEpoch);
     }
 
     public void onMessage(Json.Reader r) {
@@ -1020,6 +1023,50 @@ public class Session implements OneBotWs.Listener {
         return true;
     }
 
+    /** 已绑定点击时连接令牌的原始段发送；自动重连后旧分享卡片不能落到新连接。 */
+    public boolean sendRawSegmentsBound(final String key, Vector segs, Object token,
+            final int expectedEpoch, final Api.Result cb) {
+        Api a = api;
+        if (a == null || !selfVerified) {
+            if (cb != null) {
+                cb.onResult(null, false, a == null ? "未连接" : "尚未确认账号");
+            }
+            return false;
+        }
+        if (token == null || segs == null || segs.size() == 0) {
+            if (cb != null) {
+                cb.onResult(null, false, "连接已变更");
+            }
+            return false;
+        }
+        final long id = Friend.idOf(key);
+        if (id <= 0L) {
+            if (cb != null) {
+                cb.onResult(null, false, "无效会话");
+            }
+            return false;
+        }
+        Api.Result guarded = new Api.Result() {
+            public void onResult(Object data, boolean ok, String message) {
+                if (cb == null) {
+                    return;
+                }
+                if (expectedEpoch != dataEpoch) {
+                    cb.onResult(null, false, "连接已变更");
+                    return;
+                }
+                cb.onResult(data, ok, message);
+            }
+        };
+        Api.Sink sink = Api.collect(guarded);
+        if (isGroup(key)) {
+            a.sendGroupBound(id, segs, sink, token);
+        } else {
+            a.sendPrivateBound(id, segs, sink, token);
+        }
+        return true;
+    }
+
     /** A1 兜底:rawSegments 缺失时按 message_id 走 get_msg。回调在 HTTP 线程。 */
     public void requestMessageById(final String messageId, final Api.Result cb) {
         HttpApi a = http;
@@ -1578,16 +1625,18 @@ public class Session implements OneBotWs.Listener {
                     return;
                 }
                 if (!ok) {
-                    postEvent(EVT_HISTORY_FAIL, new Object[] { key, new Integer(ticket) });
+                    postEventHttp(EVT_HISTORY_FAIL, new Object[] { key, new Integer(ticket) },
+                            epoch);
                     return;
                 }
                 Vector list = Json.vec(Json.map(data), "messages");
                 if (list == null) {
-                    postEvent(EVT_HISTORY_FAIL, new Object[] { key, new Integer(ticket) });
+                    postEventHttp(EVT_HISTORY_FAIL, new Object[] { key, new Integer(ticket) },
+                            epoch);
                     return;
                 }
-                postEvent(EVT_HISTORY, new Object[] { key,
-                        parseHistoryMessages(list), new Integer(ticket) });
+                postEventHttp(EVT_HISTORY, new Object[] { key,
+                        parseHistoryMessages(list), new Integer(ticket) }, epoch);
             }
         };
         if (isGroup(key)) {
@@ -1632,9 +1681,9 @@ public class Session implements OneBotWs.Listener {
                         more = list.size() >= count;
                     }
                 }
-                postEvent(EVT_HISTORY_OLDER, new Object[] {
+                postEventHttp(EVT_HISTORY_OLDER, new Object[] {
                         key, acc, more ? Boolean.TRUE : Boolean.FALSE,
-                        new Integer(ticket) });
+                        new Integer(ticket) }, epoch);
             }
         };
         long seq = beforeSeq;
@@ -1754,6 +1803,25 @@ public class Session implements OneBotWs.Listener {
         postEventAt(evt, data, dataEpoch);
     }
 
+    /** HTTP 请求使用账号代次投递，自动 WS 重连后仍能送达。 */
+    void postEventHttp(final int evt, final Object data, final int expectedEpoch) {
+        try {
+            display.callSerially(new Runnable() {
+                public void run() {
+                    if (expectedEpoch != httpEpoch) {
+                        return;
+                    }
+                    try {
+                        dispatch(evt, data);
+                    } catch (Throwable t) {
+                        lastError = "ui: " + OneBotWs.describe(t);
+                    }
+                }
+            });
+        } catch (Throwable t) {
+        }
+    }
+
     /** 用发起请求时的代次投递；不能使用调用时的当前代次。 */
     void postEventAt(final int evt, final Object data, final int expectedEpoch) {
         try {
@@ -1790,15 +1858,34 @@ public class Session implements OneBotWs.Listener {
         }
 
         if (evt == EVT_LOGIN_OK) {
-            Object[] o = (Object[]) data;
-            if (restoreCacheOnLogin) {
-                restoreCacheOnLogin = false;
-                loadCached(); // 账号已确认与缓存一致,现在才恢复旧会话/联系人
+            LoginCommit c = (LoginCommit) data;
+            synchronized (loginLock) {
+                if (c.epoch != dataEpoch || !sameConnection(ws, c.token)) {
+                    return;
+                }
+                if (restoreCacheOnLogin) {
+                    restoreCacheOnLogin = false;
+                    loadCached(); // 账号已确认与缓存一致,现在才恢复旧会话/联系人
+                }
+                knownSelfId = c.id;
+                qq = c.id;
+                user = c.nick;
+                status = Presence.ONLINE;
+                selfVerified = true;
+                if (!c.same) {
+                    fullLoaded = false;
+                    friendsLoaded = false;
+                    groupsLoaded = false;
+                }
             }
-            qq = ((Long) o[0]).longValue();
-            user = (String) o[1];
-            status = Presence.ONLINE;
-            selfVerified = true;
+            if (!c.same) {
+                requestStatus();
+                requestVersion();
+                requestFriends();
+                requestGroups();
+                probeRecentContacts();
+                requestFavoriteFaces();
+            }
             saveSelfLater();
         } else if (evt == EVT_FL) {
             friends.removeAllElements();
@@ -2091,7 +2178,7 @@ public class Session implements OneBotWs.Listener {
                 favoritesLoading = false;
                 favoritesLoaded = true;
                 if (ok) {
-                    postEvent(EVT_FAVORITES, acc);
+                    postEventHttp(EVT_FAVORITES, acc, epoch);
                 }
             }
         });

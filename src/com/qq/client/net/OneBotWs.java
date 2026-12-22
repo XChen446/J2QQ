@@ -448,10 +448,23 @@ public class OneBotWs implements Runnable, BoundSender {
     private void sendCloseReply(final byte[] p) {
         final Object lock = new Object();
         final boolean[] done = new boolean[] { false };
+        final Object token;
+        final OutputStream target;
+        synchronized (this) {
+            token = connToken;
+            target = out;
+        }
         Thread t = new Thread(new Runnable() {
             public void run() {
                 try {
-                    writeFrame(OP_CLOSE, p, 0, p.length, true);
+                    synchronized (OneBotWs.this) {
+                        if (token != connToken) {
+                            return;
+                        }
+                        byte[] key = new byte[4];
+                        rnd.nextBytes(key);
+                        WsFrame.writeFragment(target, true, OP_CLOSE, p, 0, p.length, key);
+                    }
                 } catch (Throwable ignored) {
                 }
                 synchronized (lock) {
@@ -476,7 +489,15 @@ public class OneBotWs implements Runnable, BoundSender {
             }
         }
         if (!done[0]) {
-            abortConnection();
+            abortConnectionFor(token);
+        }
+    }
+
+    private void abortConnectionFor(Object token) {
+        synchronized (this) {
+            if (token == connToken) {
+                abortConnection();
+            }
         }
     }
 

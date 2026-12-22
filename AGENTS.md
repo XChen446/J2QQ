@@ -28,7 +28,7 @@
   3. `src/` 下不存在对 `Protocol` / `NetThread` / `Session.login` 的引用。
 - 当前仓库只有 `src/` 是活代码；旧的客户端/桥/私服/部署脚本留在 `legacy/`，**已 gitignore，不在构建和运行路径中，也绝不作为参考实现**。
 - 已实现功能：私聊/群聊文本、图片、收藏表情、JSR-135 语音发送与播放；输入栏 `+` 的图库/拍摄抽屉；消息提示音(默认关闭，设置里有 0–100 音量滑条)；历史回填和向上分页；撤回；群通知/戳一戳；会话列表 RMS 缓存、消息置顶/免打扰和冷启动近似未读；好友分组、群列表；群头像和群聊发言人；全屏看图；自带 TLS 1.0–1.3（含会话恢复和 0-RTT）；断线重连；后台保活设置；离线演示模式。
-- 唯一门禁是 `check.bat`（当前 401 项断言）；产物只通过 `build.bat` 生成：
+- 唯一门禁是 `check.bat`（当前 405 项断言）；产物只通过 `build.bat` 生成：
   - `bin/J2QQ.jar`：最终 jar；
   - `bin/J2QQ.jad`：含六条权限。
 - 仍然受限或未做的事项见 §12；不要因为“顺手”去补兜底逻辑。
@@ -303,7 +303,7 @@ j2qq/
 - 重连先 `get_login_info` 探活：self_id 没变就跳过列表/分组/版本，只恢复在线态。
 - WS 响应必须带请求的 `echo` 且完全相同；空 echo / 错 echo 都不能完成当前请求。WS 只发小动作，`data` 先物化再在 `finish` 中交付，不再边读边喂 Sink。
 - 没有 SSE。事件已经有 WS；不要为了“省一条连接”把读取动作塞回 WS。
-- **WS 大字段流式发送（基础设施，已实现但尚未接 Session/CameraScreen）**：`StreamPayload` 提供原始字节长度+按块读取；`Api.callStream(action, params, sink, payload)` 在 params 的文件字段放 `Api.streamRef()`（`base64://` + `STREAM_MARKER`），`Api` 照常排队/分配 echo，发送时把占位符替换成 `TextStream`（JSON 前后缀 + 现场 Base64 + 后缀）交给 `StreamSender`。`OneBotWs.sendTextStream` 调 `WsFrame.writeStreamFrame`：按 `TextStream.length()` 写单条 64 位长度文本帧，边读边掩码，只有 4KB 发送缓冲，不构造整段 base64 字符串。写入期间 `Api` 的响应超时暂停计时（`Pending.sending`），发送完成后重新计时。
+- **WS 大字段流式发送（基础设施，已实现但尚未接 Session/CameraScreen）**：`StreamPayload` 提供原始字节长度+按块读取；`Api.callStream(action, params, sink, payload)` 在 params 的文件字段放 `Api.streamRef()`（`base64://` + `STREAM_MARKER`），`Api` 照常排队/分配 echo，发送时把占位符替换成 `TextStream`（JSON 前后缀 + 现场 Base64 + 后缀）交给 `StreamSender`。`OneBotWs.sendTextStream` 调 `WsFrame.writeStreamFrame`：按 `TextStream.length()` 写单条 64 位长度文本帧，边读边掩码，只有 4KB 发送缓冲，不构造整段 base64 字符串。`TextStream` 用 `Base64.encode(byte[], off, len, dst, dstOff)` 直接写固定 4KB 输出缓冲，不经过 String/StringBuffer；`StreamPayload.close()` 定义源释放，`Api` 在发送完成、失败或放弃排队时负责关闭且只关一次；`OneBotWs.sendTextStream` 在帧中途写失败时会 `closeSocket()`，避免下一条请求落进残帧。写入期间 `Api` 的响应超时暂停计时（`Pending.sending`），发送完成后重新计时。
 
 ### 6.3 历史分页（容易改坏的细节）
 
@@ -382,12 +382,12 @@ j2qq/
 ### 9.1 命令
 
 ```bat
-check.bat    :: 语法检查 + 401 项离线断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP
+check.bat    :: 语法检查 + 405 项离线断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP
 build.bat    :: stubs -> 编译 -> jar -> ClassFixer -> 校验 -> jad
 ```
 
-- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 8 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言 401：
-  - Json 47、WsFrame 43、OneBot 153、Api 48、HttpApi 45、Conversation 15、Voice 18、GifSupport 4、TLS 28。
+- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 8 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言 405：
+  - Json 47、WsFrame 43、OneBot 153、Api 52、HttpApi 45、Conversation 15、Voice 18、GifSupport 4、TLS 28。
 - `build.bat` 七步：stubs → compile client → resources → ClassFixer/ClassCheck → jar + class fix → verify（无 `javax/microedition` + ClassCheck） → jad。
 - 成功标准：`check.bat` 退出 0；`build.bat` 退出 0；生成 `bin/J2QQ.jar` 和 `bin/J2QQ.jad`。
 - 手动复核：

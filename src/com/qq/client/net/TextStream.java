@@ -6,14 +6,17 @@ import java.io.IOException;
  * 一段 UTF-8 文本帧载荷的流式视图: prefix + Base64(payload) + suffix。
  *
  * 典型用途是 OneBot 的 base64:// 字段: JSON 的前后文很小,大字段由 payload
- * 从文件/内存源按块读出并现场编码成 Base64。TextStream 自身只保留一个
- * 3KB 原始块和对应的 4KB Base64 块,不保存整段数据。
+ * 从文件/内存源按块读出并现场编码成 Base64。TextStream 自身只保留固定的
+ * 3KB 原始块和 4KB Base64 块,不在堆里保存整段载荷;Base64 直接编码进字节
+ * 缓冲,不经过 String/StringBuffer。
  *
  * 只在单线程里顺序 read;不依赖 MIDP,可在桌面 JDK 上自测。
+ * close() 负责释放 payload;Api 在发送完成/失败/放弃时调用。
  */
 public final class TextStream {
 
     private static final int RAW_CHUNK = 3072; // 3 的倍数,非末尾块不会产生 padding
+    private static final int ENCODED_CHUNK = 4096;
 
     private final byte[] prefix;
     private final byte[] suffix;
@@ -22,12 +25,13 @@ public final class TextStream {
 
     private int prefixPos;
     private int suffixPos;
-    private boolean prefixDone;
 
     private final byte[] raw = new byte[RAW_CHUNK];
-    private byte[] encoded = new byte[0];
+    private final byte[] encoded = new byte[ENCODED_CHUNK];
     private int encodedPos;
+    private int encodedLen;
     private boolean payloadEof;
+    private boolean closed;
 
     public TextStream(String prefix, StreamPayload payload, String suffix) throws IOException {
         if (payload == null) {
@@ -50,52 +54,47 @@ public final class TextStream {
     }
 
     /**
-     * 按顺序读出字节。一次调用只返回当前阶段可给的字节,可能少于 len;
-     * 调用方循环读到 -1 为止。
+     * 顺序读出字节;会尽量填满 len,直到当前可用内容耗尽或读到 -1。
      */
     public int read(byte[] b, int off, int len) throws IOException {
         if (len == 0) {
             return 0;
         }
-        while (true) {
-            if (!prefixDone) {
-                int left = prefix.length - prefixPos;
-                if (left > 0) {
-                    return copy(prefix, prefixPos, b, off, len, left);
-                }
-                prefixDone = true;
+        int total = 0;
+        while (total < len) {
+            if (prefixPos < prefix.length) {
+                int n = copy(prefix, prefixPos, b, off + total, len - total);
+                prefixPos += n;
+                total += n;
+                continue;
             }
-
-            if (encodedPos < encoded.length) {
-                int left = encoded.length - encodedPos;
-                return copy(encoded, encodedPos, b, off, len, left);
-            }
-
-            if (!payloadEof) {
+            if (encodedPos >= encodedLen && !payloadEof) {
                 refillEncoded();
-                if (encoded.length > 0) {
-                    continue;
-                }
             }
-
-            int left = suffix.length - suffixPos;
-            if (left > 0) {
-                return copy(suffix, suffixPos, b, off, len, left);
+            if (encodedPos < encodedLen) {
+                int avail = encodedLen - encodedPos;
+                int max = len - total;
+                int n = max < avail ? max : avail;
+                System.arraycopy(encoded, encodedPos, b, off + total, n);
+                encodedPos += n;
+                total += n;
+                continue;
             }
-            return -1;
+            if (suffixPos < suffix.length) {
+                int n = copy(suffix, suffixPos, b, off + total, len - total);
+                suffixPos += n;
+                total += n;
+                continue;
+            }
+            break;
         }
+        return total == 0 ? -1 : total;
     }
 
-    private int copy(byte[] src, int pos, byte[] dst, int off, int len, int left) {
-        int n = len < left ? len : left;
-        System.arraycopy(src, pos, dst, off, n);
-        if (src == prefix) {
-            prefixPos += n;
-        } else if (src == suffix) {
-            suffixPos += n;
-        } else {
-            encodedPos += n;
-        }
+    private static int copy(byte[] src, int srcPos, byte[] dst, int dstOff, int max) {
+        int left = src.length - srcPos;
+        int n = max < left ? max : left;
+        System.arraycopy(src, srcPos, dst, dstOff, n);
         return n;
     }
 
@@ -114,13 +113,21 @@ public final class TextStream {
             n += got;
         }
         if (n == 0) {
-            encoded = new byte[0];
+            encodedLen = 0;
             encodedPos = 0;
             return;
         }
-        byte[] chunk = new byte[n];
-        System.arraycopy(raw, 0, chunk, 0, n);
-        encoded = Base64.encode(chunk).getBytes("US-ASCII");
+        encodedLen = Base64.encodedLength(n);
+        Base64.encode(raw, 0, n, encoded, 0);
         encodedPos = 0;
+    }
+
+    /** 释放 payload;可重复调用 */
+    public void close() throws IOException {
+        if (closed) {
+            return;
+        }
+        closed = true;
+        payload.close();
     }
 }

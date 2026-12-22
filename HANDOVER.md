@@ -45,7 +45,7 @@ J2ME 手机 ←OneBot 11 over WebSocket→ 协议端
 ### 2.2 构建
 
 ```bat
-check.bat    :: 语法检查 + 401 项离线断言
+check.bat    :: 语法检查 + 405 项离线断言
 build.bat    :: stubs -> 编译 -> jar -> 类文件后处理 -> 校验 -> jad
 ```
 
@@ -691,11 +691,11 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 ## 8.36 WS 大字段流式发送基础设施
 
 - 目标：把大文件字段（例如 `video` 的 `base64://`）从"先在内存里拼出整段 Base64 字符串，再 JSON.stringify 成整段 JSON"改成"算好帧长度、边读边编码、边掩码写出"，应用层不持有整段载荷。
-- 新增 `net/StreamPayload`（原始字节源：`length()` + 分块 `read()`）、`net/StreamSender`（`sendTextStream(TextStream)`）、`net/TextStream`（`prefix + Base64(payload) + suffix` 的单线程流式视图，一次只保留 3KB 原始块与 4KB Base64 块）。
-- `Api` 新增 `STREAM_MARKER` / `streamRef()` 与 `callStream(action, params, sink, payload)`（及 Result 重载）。调用方把 `Api.streamRef()` 放进文件字段，`Api` 仍按原串行队列、echo、Sink 规则走；pump 时 `Json.stringify(req)` 只生成带短占位符的小 JSON，再以占位符切成 prefix/suffix，交给 `StreamSender`。发送期间 `Pending.sending=true`，看门狗不计响应超时；发送完成才重置 `currentSince`。占位符缺失/重复/传输不支持流式时明确失败。
-- `WsFrame`：`header` 增加 long 长度重载（64 位长度完整写出）；新增 `writeStreamFrame(OutputStream, opcode, TextStream, maskKey)`，按 `TextStream.length()` 写一条 FIN=1 的文本帧，读一块掩码一块（4KB 缓冲），不再需要先准备整帧 byte[]。`OneBotWs` 实现 `StreamSender.sendTextStream`，与普通写帧共用同一把同步锁。
+- 新增 `net/StreamPayload`（原始字节源：`length()` + 分块 `read()` + 幂等 `close()`）、`net/StreamSender`（`sendTextStream(TextStream)`）、`net/TextStream`（`prefix + Base64(payload) + suffix` 的单线程流式视图，固定 3KB 原始块与 4KB Base64 输出缓冲，`Base64.encode(byte[],off,len,dst,dstOff)` 直接写 ASCII 字节，不经过 String/StringBuffer）。
+- `Api` 新增 `STREAM_MARKER` / `streamRef()` 与 `callStream(action, params, sink, payload)`（及 Result 重载）。调用方把 `Api.streamRef()` 放进文件字段，`Api` 仍按原串行队列、echo、Sink 规则走；pump 时 `Json.stringify(req)` 只生成带短占位符的小 JSON，再以占位符切成 prefix/suffix，交给 `StreamSender`。发送期间 `Pending.sending=true`，看门狗不计响应超时；发送完成才重置 `currentSince`。占位符缺失/重复/传输不支持流式时明确失败。`Api` 在发送完成/失败/取消排队时调用 `StreamPayload.close()` 且只关一次（`streamClosed` 标记）；`reset` 只在当前未处于 sending 时关闭它。
+- `WsFrame`：`header` 增加 long 长度重载（64 位长度完整写出）；新增 `writeStreamFrame(OutputStream, opcode, TextStream, maskKey)`，按 `TextStream.length()` 写一条 FIN=1 的文本帧，读一块掩码一块（4KB 缓冲），不再需要先准备整帧 byte[]。`OneBotWs` 实现 `StreamSender.sendTextStream`，与普通写帧共用同一把同步锁；流式帧中途写失败会立即 `closeSocket()`，不让下一条请求写进半截帧。
 - 顺带修复 `WsFrame.Payload` 的掩码解码偏移：旧实现用 `remaining - got` 反推偏移，分多次 read 的大掩码帧会整段错位；现在按当前帧内已读字节数 `consumed` 取 key 相位，并在续帧重置。这是测试 50KB 流式掩码帧时暴露的既有 bug。
-- 测试：`WsFrameSelfTest` 增加 50KB TextStream 流式帧 4 项（WsFrame 39→43）；`ApiSelfTest` 增加 callStream 走 StreamSender、占位符替换、Base64 完整、echo 回调 4 项（Api 44→48）；总断言 393→401。`check.bat` / `build.bat` 通过；jar 446677 bytes、248 个 class，均 ≤48，无 MethodParameters/CLDC 禁用引用/内置 javax/microedition。
+- 测试：`WsFrameSelfTest` 增加 50KB TextStream 流式帧 4 项（WsFrame 39→43）；`ApiSelfTest` 增加 callStream 走 StreamSender、占位符替换、Base64 完整、echo 回调、源关闭、缺占位符失败、非流式通道失败等 8 项（Api 44→52）；总断言 393→405。`check.bat` / `build.bat` 通过；jar 447488 bytes、248 个 class，均 ≤48，无 MethodParameters/CLDC 禁用引用/内置 javax/microedition。
 - 尚未接入生产发送：`Session.sendVideo` 仍先用 `Base64.encode(byte[])` 拼整段字符串，`CameraScreen` 仍用 `ByteArrayOutputStream` 录像；下一步需要文件源 `StreamPayload`、落盘录像/播放器和 Session 的流式调用。此基础设施已经可被这些步骤直接使用。
 
 ## 9. 合规

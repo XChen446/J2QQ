@@ -14,4 +14,7 @@ public interface StreamPayload {
 
     /** 读下一块;返回 -1 表示结束 */
     int read(byte[] b, int off, int len) throws IOException;
+
+    /** 释放源持有的文件/连接等资源;实现必须可重复调用 */
+    void close() throws IOException;
 }

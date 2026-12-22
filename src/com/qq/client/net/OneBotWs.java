@@ -498,7 +498,17 @@ public class OneBotWs implements Runnable, Sender, StreamSender {
             }
             byte[] key = new byte[4];
             rnd.nextBytes(key);
-            WsFrame.writeStreamFrame(o, OP_TEXT, text, key);
+            try {
+                WsFrame.writeStreamFrame(o, OP_TEXT, text, key);
+            } catch (Throwable t) {
+                // 可能已经写出半条帧;继续复用会让下一条 JSON 落进残帧里。
+                // 关掉连接,交给读循环/重连处理,绝不带病继续写。
+                closeSocket();
+                if (t instanceof IOException) {
+                    throw (IOException) t;
+                }
+                throw new IOException("流式帧写入失败: " + describe(t));
+            }
         }
     }
 

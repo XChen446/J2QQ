@@ -251,6 +251,9 @@ public class WsFrameSelfTest {
             pos += n;
             return n;
         }
+
+        public void close() {
+        }
     }
 
     // ---------------- 工具 ----------------

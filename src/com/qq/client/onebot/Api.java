@@ -82,6 +82,7 @@ public final class Api {
         boolean settled;
         StreamPayload stream;
         boolean sending;
+        boolean streamClosed;
     }
 
     public Api(Sender out) {
@@ -200,6 +201,7 @@ public final class Api {
             }
         }
         if (!accepted) {
+            closeStream(p);
             settle(p, false, "连接已关闭");
             return "";
         }
@@ -220,6 +222,23 @@ public final class Api {
         }
         if (p.sink != null) {
             p.sink.done(ok, why);
+        }
+    }
+
+    /** 关闭尚未交付给传输层/已放弃的流式源;重复调用只关一次 */
+    private void closeStream(Pending p) {
+        if (p == null || p.stream == null) {
+            return;
+        }
+        synchronized (lock) {
+            if (p.streamClosed) {
+                return;
+            }
+            p.streamClosed = true;
+        }
+        try {
+            p.stream.close();
+        } catch (Throwable ignored) {
         }
     }
 
@@ -250,6 +269,7 @@ public final class Api {
                 }
                 p.sending = false;
             }
+            closeStream(p);
             settle(p, false, "连接已关闭");
             return;
         }
@@ -270,6 +290,7 @@ public final class Api {
             } else {
                 out.sendText(Json.stringify(req));
             }
+            closeStream(p);
             synchronized (lock) {
                 if (current == p) {
                     p.sending = false;
@@ -284,6 +305,7 @@ public final class Api {
                     p.sending = false;
                 }
             }
+            closeStream(p);
             settle(p, false, "发送失败: " + lastError);
             if (running) {
                 pump();
@@ -410,15 +432,24 @@ public final class Api {
     public void reset(String why) {
         Pending cur;
         Vector rest = new Vector();
+        Vector toClose = new Vector();
         synchronized (lock) {
             cur = current;
             current = null;
+            if (cur != null && !cur.sending) {
+                toClose.addElement(cur);
+            }
             synchronized (queue) {
                 for (int i = 0; i < queue.size(); i++) {
-                    rest.addElement(queue.elementAt(i));
+                    Pending q = (Pending) queue.elementAt(i);
+                    rest.addElement(q);
+                    toClose.addElement(q);
                 }
                 queue.removeAllElements();
             }
+        }
+        for (int i = 0; i < toClose.size(); i++) {
+            closeStream((Pending) toClose.elementAt(i));
         }
         settle(cur, false, why);
         for (int i = 0; i < rest.size(); i++) {

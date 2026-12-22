@@ -195,6 +195,7 @@ public class ApiSelfTest {
     static final class BytesPayload implements StreamPayload {
         private final byte[] data;
         private int pos;
+        boolean closed;
 
         BytesPayload(byte[] data) {
             this.data = data;
@@ -213,6 +214,10 @@ public class ApiSelfTest {
             pos += n;
             return n;
         }
+
+        public void close() {
+            closed = true;
+        }
     }
 
     private static void testStreamSend() throws Exception {
@@ -228,12 +233,13 @@ public class ApiSelfTest {
         p.put("message", Segment.videoSegment(Api.streamRef()));
         final int[] done = { 0 };
         final boolean[] ok = { false };
+        BytesPayload payload = new BytesPayload(raw);
         api.callStream("send_private_msg", p, new Api.Result() {
             public void onResult(Object data, boolean okFlag, String message) {
                 done[0]++;
                 ok[0] = okFlag;
             }
-        }, new BytesPayload(raw));
+        }, payload);
         check("走了流式通道而不是 sendText", f.stream != null && f.text == null);
         check("占位符被替换", f.stream.indexOf(Api.STREAM_MARKER) < 0);
         check("包含完整 base64", f.stream.indexOf(Base64.encode(raw)) >= 0);
@@ -241,7 +247,45 @@ public class ApiSelfTest {
         feed(api, "{\"status\":\"ok\",\"retcode\":0,\"data\":{\"message_id\":123},\"echo\":\""
                 + echo + "\"}");
         check("响应回调成功", done[0] == 1 && ok[0]);
+        check("发送结束后关闭流式源", payload.closed);
         api.stop();
+
+        // 占位符缺失:不发送、明确失败、关闭源
+        StreamFake f2 = new StreamFake();
+        Api api2 = new Api(f2);
+        final String[] err = { "" };
+        final int[] calls = { 0 };
+        Hashtable bad = Api.params();
+        bad.put("message", Segment.videoSegment("base64://no-marker"));
+        BytesPayload badPayload = new BytesPayload(new byte[] { 1, 2, 3 });
+        api2.callStream("send_private_msg", bad, new Api.Result() {
+            public void onResult(Object data, boolean okFlag, String message) {
+                calls[0]++;
+                err[0] = message;
+            }
+        }, badPayload);
+        check("缺占位符明确失败且源被关闭", calls[0] == 1
+                && err[0].indexOf("占位符") >= 0 && badPayload.closed);
+        check("缺占位符没有发送", f2.stream == null && f2.text == null);
+        api2.stop();
+
+        // 传输不支持流式:同样失败且关闭源
+        Fake plain = new Fake();
+        Api api3 = new Api(plain);
+        final String[] err2 = { "" };
+        final int[] calls2 = { 0 };
+        Hashtable good = Api.params();
+        good.put("message", Segment.videoSegment(Api.streamRef()));
+        BytesPayload payload2 = new BytesPayload(new byte[] { 1, 2, 3 });
+        api3.callStream("send_private_msg", good, new Api.Result() {
+            public void onResult(Object data, boolean okFlag, String message) {
+                calls2[0]++;
+                err2[0] = message;
+            }
+        }, payload2);
+        check("非流式通道明确失败且源被关闭", calls2[0] == 1
+                && err2[0].indexOf("不支持流式") >= 0 && payload2.closed && plain.count() == 0);
+        api3.stop();
     }
 
     private static void check(String name, boolean cond) {

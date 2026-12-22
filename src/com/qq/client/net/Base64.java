@@ -15,6 +15,43 @@ public final class Base64 {
     private Base64() {
     }
 
+    /** 原始字节数对应的 Base64 输出字节数 */
+    public static int encodedLength(int rawLen) {
+        return ((rawLen + 2) / 3) * 4;
+    }
+
+    /**
+     * 把 src[off..off+len) 直接编码到 dst[dstOff..] 的 ASCII 字节里。
+     * 不创建 String/StringBuffer,供大字段流式发送复用固定输出缓冲。
+     */
+    public static void encode(byte[] src, int off, int len, byte[] dst, int dstOff) {
+        int i = off;
+        int end = off + len;
+        int o = dstOff;
+        while (i + 2 < end) {
+            int n = ((src[i] & 0xFF) << 16) | ((src[i + 1] & 0xFF) << 8) | (src[i + 2] & 0xFF);
+            dst[o++] = (byte) ALPHABET[(n >> 18) & 0x3F];
+            dst[o++] = (byte) ALPHABET[(n >> 12) & 0x3F];
+            dst[o++] = (byte) ALPHABET[(n >> 6) & 0x3F];
+            dst[o++] = (byte) ALPHABET[n & 0x3F];
+            i += 3;
+        }
+        int left = end - i;
+        if (left == 1) {
+            int n = (src[i] & 0xFF) << 16;
+            dst[o++] = (byte) ALPHABET[(n >> 18) & 0x3F];
+            dst[o++] = (byte) ALPHABET[(n >> 12) & 0x3F];
+            dst[o++] = (byte) '=';
+            dst[o++] = (byte) '=';
+        } else if (left == 2) {
+            int n = ((src[i] & 0xFF) << 16) | ((src[i + 1] & 0xFF) << 8);
+            dst[o++] = (byte) ALPHABET[(n >> 18) & 0x3F];
+            dst[o++] = (byte) ALPHABET[(n >> 12) & 0x3F];
+            dst[o++] = (byte) ALPHABET[(n >> 6) & 0x3F];
+            dst[o++] = (byte) '=';
+        }
+    }
+
     public static String encode(byte[] src) {
         if (src == null || src.length == 0) {
             return "";

@@ -9,7 +9,7 @@
 <img src="https://img.shields.io/badge/java-CLDC%201.1-f89820?style=flat-square" alt="java">
 <img src="https://img.shields.io/badge/protocol-OneBot%2011-7ee7ff?style=flat-square" alt="protocol">
 <img src="https://img.shields.io/badge/TLS-1.0%E2%80%931.3%20%2B%200--RTT-37e0a0?style=flat-square" alt="TLS">
-<img src="https://img.shields.io/badge/%E7%A6%BB%E7%BA%BF%E6%96%AD%E8%A8%80-401%20passed-success?style=flat-square" alt="401 assertions">
+<img src="https://img.shields.io/badge/%E7%A6%BB%E7%BA%BF%E6%96%AD%E8%A8%80-405%20passed-success?style=flat-square" alt="405 assertions">
 
 <a href="https://github.com/XChen446/J2QQ/stargazers"><img src="https://img.shields.io/github/stars/XChen446/J2QQ?style=flat-square&color=ffd166" alt="stars"></a>
 <a href="https://github.com/XChen446/J2QQ/commits/master"><img src="https://img.shields.io/github/last-commit/XChen446/J2QQ?style=flat-square&color=8fa6c8" alt="last commit"></a>
@@ -128,7 +128,7 @@ HTTP 侧还带 keep-alive 单连接、Bearer token、Content-Length / chunked、
 要 **JDK 24+**（`ClassFixer` / `ClassCheck` 用了 `java.lang.classfile`；本仓库在 25.0.3 验证过）。客户端源码仍按 `-source 8 -target 8` 编译——老 JDK 跑不完 `build.bat`。
 
 ```bat
-check.bat     :: 语法检查 + 401 项离线断言（0-RTT 那组需要 openssl，没有则 SKIP）
+check.bat     :: 语法检查 + 405 项离线断言（0-RTT 那组需要 openssl，没有则 SKIP）
 build.bat     :: 编译 → 打包 → ClassFixer → 校验 → 生成 jad
 ```
 
@@ -238,7 +238,7 @@ src/com/qq/client/
 
 <br>
 
-- 唯一门禁是 `check.bat`（401 项断言，退出码必须是 0）；产物只通过 `build.bat` 生成。
+- 唯一门禁是 `check.bat`（405 项断言，退出码必须是 0）；产物只通过 `build.bat` 生成。
 - 最终 jar 里**不能有** `javax/microedition` 的 class，class 文件版本必须 ≤ 48 且不能带 `MethodParameters`——`tools/ClassFixer.java` 负责修，`ClassCheck` 负责验。
 - 只用 CLDC 1.1 存在的 API：没有泛型、没有 `StringBuilder`、没有 `HashMap`、没有 `java.util.regex`。
 - `.bat` 必须 CRLF + 纯 ASCII。

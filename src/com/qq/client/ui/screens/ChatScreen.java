@@ -378,8 +378,26 @@ public class ChatScreen extends Screen {
             ui.alert("该媒体没有可用链接");
             return;
         }
-        boolean video = m.media == Message.MEDIA_VIDEO;
-        ui.push(new MediaPlayerScreen(video ? "视频" : "音频", url, video));
+        final boolean video = m.media == Message.MEDIA_VIDEO;
+        ui.push(new MediaPlayerScreen(video ? "视频" : "音频", url, video, m,
+                new MediaPlayerScreen.Callback() {
+                    public void onForward(Message msg) {
+                        if (!selectable(msg)) {
+                            ui.alert("该消息无法转发");
+                            return;
+                        }
+                        enterSelection(msg);
+                        startForward(FORWARD_SEQ);
+                    }
+
+                    public void onFavorite(Message msg) {
+                        session.createCollection(collectRawData(msg), collectBrief(msg));
+                    }
+
+                    public void onLocate(Message msg) {
+                        // 播放页已经返回聊天页
+                    }
+                }));
     }
 
     private void paintMediaCard(Graphics g, Message m, int bx, int contentTop, int bw, int bh) {

@@ -212,6 +212,67 @@ public final class FileUtil {
         }
     }
 
+    /** 把本地临时媒体流式复制到持久目录(视频 Videos / 音频 Music);成功返回保存路径 */
+    public static String copyToSaved(String sourceUrl, String ext, boolean video) {
+        if (sourceUrl == null) {
+            return null;
+        }
+        String[] dirs = video
+                ? new String[] { "file:///C:/Videos/", "file:///E:/Videos/", "file:///C:/Data/Videos/", "file:///C:/" }
+                : new String[] { "file:///C:/Music/", "file:///E:/Music/", "file:///C:/Data/Music/", "file:///C:/" };
+        for (int i = 0; i < dirs.length; i++) {
+            String saved = copyToDir(sourceUrl, dirs[i], ext);
+            if (saved != null) {
+                return saved;
+            }
+        }
+        return null;
+    }
+
+    private static String copyToDir(String sourceUrl, String dir, String ext) {
+        FileConnection src = null;
+        InputStream in = null;
+        FileConnection dst = null;
+        OutputStream out = null;
+        try {
+            src = (FileConnection) Connector.open(sourceUrl);
+            if (!src.exists() || src.isDirectory()) {
+                return null;
+            }
+            FileConnection d = (FileConnection) Connector.open(dir);
+            if (!d.exists()) {
+                d.mkdir();
+            }
+            d.close();
+            String name = "j2qq_" + System.currentTimeMillis() + "." + ext;
+            String url = dir + name;
+            dst = (FileConnection) Connector.open(url);
+            if (!dst.exists()) {
+                dst.create();
+            }
+            in = src.openInputStream();
+            out = dst.openOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf, 0, buf.length)) > 0) {
+                out.write(buf, 0, n);
+            }
+            out.flush();
+            return url;
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (in != null) {
+                try { in.close(); } catch (Exception ignored) {}
+            }
+            if (out != null) {
+                try { out.close(); } catch (Exception ignored) {}
+            }
+            close(src);
+            close(dst);
+        }
+    }
+
     /** 保存图片到手机;成功返回 URL,失败 null */
     public static String saveImage(byte[] data, String ext) {
         String[] dirs = { "file:///C:/Images/", "file:///E:/Images/", "file:///C:/Data/Images/" };

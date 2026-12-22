@@ -719,6 +719,13 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - 本地录像回放：`Session.sendVideoFile` 改为 `new FileStreamPayload(fileUrl, false)`，不再在发送后删除相机临时文件；本地气泡用该 url 直接播放。旧的全局临时文件清理策略尚未补，后续需要统一处理。
 - 测试与验证：`check.bat` 405 项全过；`build.bat` 通过；jar 467757 bytes、258 个 class，均 ≤48，无 MethodParameters/CLDC 禁用引用/内置 javax/microedition。KEmulator 实测：打开 XChen446 聊天可见视频卡片，点按可进入播放页（顶部「< 返回/视频」）；因 KEmulator 没有可写的 JSR-75 目录，页面显示「无法创建临时文件」，实际下载和播放路径未能在模拟器验证。`MediaDownloader` / `HttpFetch.httpsDownload` 只有代码与构建验证，未做真实 HTTP/HTTPS 媒体下载测试。
 
+## 8.39 播放页「···」抽屉与消息上下文
+
+- 上下文：`MediaPlayerScreen` 构造参数新增当前 `Message` 与 `Callback`（`onForward/onFavorite/onLocate`）；`ChatScreen.openMediaPlayer` 传入当前消息并实现回调：转发进入选择模式并打开 `ForwardPickerScreen`、收藏调用现有 `createCollection`、定位仅返回聊天页。
+- 菜单：播放页右上角「···」打开底部 2 列 × 3 行抽屉（转发给好友/群、收藏、保存到手机、其他应用打开、定位聊天、取消）。打开菜单时视频层隐藏，关闭后恢复；返回键先关菜单再退页。
+- 保存：`FileUtil.copyToSaved` 按 4KB 流式复制到 `C:/Videos/`、`E:/Videos/`、`C:/Data/Videos/` 或 `C:/Music/` 等持久目录；不整段进内存。`其他应用打开` 走 `platformRequest(原始链接)`；外部平台（QQ空间/微信/小红书等）不做假入口。
+- 验证：`check.bat` 405 项全过；`build.bat` 通过；jar 473969 bytes、262 个 class，均 ≤48，无 MethodParameters/CLDC 禁用引用/内置 javax/microedition。KEmulator 实测播放页显示右上角「···」，点击后抽屉正常铺开；点「转发给好友/群」能返回聊天页并进入 `转发到` 选择列表（XChen446 在列表中），证明消息上下文接通。KEmulator 无 JSR-75 可写目录，下载/播放/保存到手机仍不能完成任务；收藏/定位/其他应用打开未逐项点验。
+
 ## 9. 合规
 
 桥接版用第三方协议登录 QQ 有封号风险（链路已退役，但风险说明仍适用于协议端一侧），

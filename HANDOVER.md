@@ -780,6 +780,13 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - 操作：点条目弹「推 / 赞 / 关注 / 取消」，分别调 `set_qzone_public_upvote/like/follow`，raw feed 原样回传。
 - 验证：`check.bat` 422 项全过；`build.bat` 通过；jar 548035 bytes、323 class。真实推荐流仍受 QZone cookie 超时阻塞；主页完整动态 `get_qzone_home_feeds` 尚未接入。
 
+## 8.46 主页动态原始 feed 子集
+
+- 入口：「我的」新增「主页动态」→ `QzonePublicScreen(true)`。
+- 数据：`get_qzone_home_feeds` 分页；原始 feed 只解出 `cell_user_info.user.uin/nick` 与 `cell_common.union_id`，列表只展示作者与句柄；正文/图片字段未猜。
+- 分享：条目菜单「分享到聊天 / 取消」，用 raw feed 直接调 `get_qzone_share_ark`；requires_confirmation 时不发送；否则 `ForwardPickerScreen` + JSON 卡片。
+- 验证：`check.bat` 422 项全过；`build.bat` 通过；jar 553238 bytes、328 class。真实主页动态仍受 QZone cookie 超时阻塞。
+
 ## 9. 合规
 
 桥接版用第三方协议登录 QQ 有封号风险（链路已退役，但风险说明仍适用于协议端一侧），

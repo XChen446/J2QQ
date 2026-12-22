@@ -8,6 +8,7 @@ import javax.microedition.lcdui.Graphics;
 import com.qq.client.model.QzoneRawFeed;
 import com.qq.client.onebot.Api;
 import com.qq.client.onebot.QzoneParser;
+import com.qq.client.onebot.Segment;
 import com.qq.client.ui.Screen;
 import com.qq.client.ui.UI;
 import com.qq.client.ui.UIManager;
@@ -16,6 +17,7 @@ import com.qq.client.ui.UIManager;
 public class QzonePublicScreen extends Screen {
 
     private final Vector feeds = new Vector();
+    private final boolean homeMode;
     private boolean active;
     private boolean loading;
     private String error = "";
@@ -27,7 +29,12 @@ public class QzonePublicScreen extends Screen {
     private QzoneRawFeed menuFeed;
 
     public QzonePublicScreen() {
-        title = "空友爱看";
+        this(false);
+    }
+
+    public QzonePublicScreen(boolean homeMode) {
+        this.homeMode = homeMode;
+        title = homeMode ? "主页动态" : "空友爱看";
     }
 
     public void init(UIManager u) {
@@ -37,7 +44,11 @@ public class QzonePublicScreen extends Screen {
     public void onShow() {
         active = true;
         if (feeds.size() == 0 && !loading) {
-            loadCapabilities();
+            if (homeMode) {
+                loadFeeds(true);
+            } else {
+                loadCapabilities();
+            }
         }
     }
 
@@ -81,7 +92,7 @@ public class QzonePublicScreen extends Screen {
         if (!reset && cursor != null && cursor.length() > 0) {
             p.put("cursor", cursor);
         }
-        session.requestQzone("get_qzone_public_feeds", p, new Api.Result() {
+        session.requestQzone(homeMode ? "get_qzone_home_feeds" : "get_qzone_public_feeds", p, new Api.Result() {
             public void onResult(final Object data, final boolean ok, final String message) {
                 postUi(new Runnable() {
                     public void run() {
@@ -113,7 +124,8 @@ public class QzonePublicScreen extends Screen {
         int y = top - scrollPx;
         g.setFont(UI.F_SMALL);
         g.setColor(UI.C_DIM);
-        g.drawString("原始推荐 feed 子集:显示作者与句柄,操作由协议端判定权限", 14, y,
+        g.drawString(homeMode ? "主页原始 feed 子集:显示作者与句柄,可生成分享卡片"
+                : "原始推荐 feed 子集:显示作者与句柄,操作由协议端判定权限", 14, y,
                 Graphics.TOP | Graphics.LEFT);
         y += 22;
         for (int i = 0; i < feeds.size(); i++) {
@@ -160,7 +172,11 @@ public class QzonePublicScreen extends Screen {
         int index = (int) ((py - (UI.TITLE_H + 26) + scrollPx) / 50);
         if (index >= 0 && index < feeds.size()) {
             menuFeed = (QzoneRawFeed) feeds.elementAt(index);
-            openMenu(new String[] { "推", "赞", "关注", "取消" });
+            if (homeMode) {
+                openMenu(new String[] { "分享到聊天", "取消" });
+            } else {
+                openMenu(new String[] { "推", "赞", "关注", "取消" });
+            }
         }
     }
 
@@ -183,7 +199,18 @@ public class QzonePublicScreen extends Screen {
     }
 
     protected void menuSelected(int index, String label) {
-        if (menuFeed == null || index == 3) {
+        if (menuFeed == null) {
+            return;
+        }
+        if (homeMode) {
+            QzoneRawFeed f = menuFeed;
+            menuFeed = null;
+            if (index == 0) {
+                shareFeed(f);
+            }
+            return;
+        }
+        if (index == 3) {
             menuFeed = null;
             return;
         }
@@ -199,6 +226,53 @@ public class QzonePublicScreen extends Screen {
                 postUi(new Runnable() {
                     public void run() {
                         ui.alert(ok ? "操作成功" : (message == null ? "操作失败" : message));
+                    }
+                });
+            }
+        });
+    }
+
+    private void shareFeed(QzoneRawFeed feed) {
+        if (feed == null || feed.raw == null) {
+            return;
+        }
+        Hashtable p = Api.params();
+        p.put("feed", feed.raw);
+        session.requestQzone("get_qzone_share_ark", p, new Api.Result() {
+            public void onResult(final Object data, final boolean ok, final String message) {
+                postUi(new Runnable() {
+                    public void run() {
+                        if (!ok) {
+                            ui.alert(message == null ? "生成分享卡片失败" : message);
+                            return;
+                        }
+                        Hashtable h = com.qq.client.net.Json.map(data);
+                        final String ark = com.qq.client.net.Json.str(h, "ark");
+                        if (ark.length() == 0) {
+                            ui.alert("分享卡片为空");
+                            return;
+                        }
+                        if (Boolean.TRUE.equals(h.get("requires_confirmation"))) {
+                            String notice = com.qq.client.net.Json.str(h, "notice");
+                            ui.alert(notice.length() == 0 ? "协议端要求确认后才能分享" : notice);
+                            return;
+                        }
+                        ui.push(new ForwardPickerScreen(new ForwardPickerScreen.Listener() {
+                            public void onPick(String key) {
+                                session.sendRawSegments(key, Segment.jsonSegment(ark),
+                                        new Api.Result() {
+                                            public void onResult(Object sent, final boolean ok2,
+                                                    final String message2) {
+                                                postUi(new Runnable() {
+                                                    public void run() {
+                                                        ui.alert(ok2 ? "分享卡片已发送"
+                                                                : (message2 == null ? "发送失败" : message2));
+                                                    }
+                                                });
+                                            }
+                                        });
+                            }
+                        }));
                     }
                 });
             }

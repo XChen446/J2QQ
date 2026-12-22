@@ -681,10 +681,10 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 ## 8.35 相机页取景、拍照/录像确认与视频发送
 
 - 按用户纠正，移除了无预览 `CameraCapture` 直拍。现在 `+` →「拍摄」会 push `CameraScreen`：`capture://video` 创建 Player 并用 `VideoControl.USE_DIRECT_VIDEO` 在 UIManager Canvas 的 `TOP_BAR..h-BOTTOM_BAR` 区域实时取景；失败时退回 `capture://image` 并禁用录像（提示“本机不支持录像”）。未预先打开相机页前不会抓拍。
-- 交互：在取景区按下后，未满 350ms 松手 = `getSnapshot("encoding=jpeg&width=320&height=240")`；按住满 350ms = `RecordControl.setRecordStream` + `startRecord`，松手 `stopRecord` + `commit`；录像最长 15 秒、最大 512KB，超过则提示并回到取景，不自动发出。`onHide`/返回/离开会释放 Player、隐藏视频层并作废挂起的按压定时器。
-- 确认页：拍照后展示 JPEG，录像后用 Player + VideoControl `setLoopCount(-1)` 在取景区循环回放；两种确认页都是左上「< 返回」（回到相机取景，可重拍/重录）和右下「发送」。发送后返回聊天页；拍照走 `Session.sendImage`，录像走新增的 `Segment.videoSegment` + `Session.sendVideo`（`base64://`，512KB 上限），本地先插入 `[视频]` 发送中气泡。
+- 交互：在取景区按下后，未满 350ms 松手 = `getSnapshot("encoding=jpeg&width=320&height=240")`；按住满 350ms = `RecordControl.setRecordStream` + `startRecord`，松手 `stopRecord` + `commit`；录像最长 60 秒、不设体积上限（到 60 秒自动结束并进入确认页，不自动发送）。`onHide`/返回/离开会释放 Player、隐藏视频层并作废挂起的按压定时器。
+- 确认页：拍照后展示 JPEG，录像后用 Player + VideoControl `setLoopCount(-1)` 在取景区循环回放；两种确认页都是左上「< 返回」（回到相机取景，可重拍/重录）和右下「发送」。发送后返回聊天页；拍照走 `Session.sendImage`，录像走新增的 `Segment.videoSegment` + `Session.sendVideo`（`base64://`，不设体积上限），本地先插入 `[视频]` 发送中气泡。
 - JAD 权限维持六条（新增的 `javax.microedition.media.control.VideoControl.getSnapshot` 已在 8.34 加入）；`RecordControl` 同样用于视频录像。
-- 测试：`OneBotSelfTest` 增加 video 段 type/file 两项；OneBot 153，总 393；`check.bat` / `build.bat` 通过；jar 442221 bytes、245 个 class，均 ≤48，无 MethodParameters/CLDC 禁用引用/内置 javax/microedition。
+- 测试：`OneBotSelfTest` 增加 video 段 type/file 两项；OneBot 153，总 393；`check.bat` / `build.bat` 通过；jar 442195 bytes、245 个 class，均 ≤48，无 MethodParameters/CLDC 禁用引用/内置 javax/microedition。
 - KEmulator nnmod 2.22.1 实测：进入「拍摄」后显示相机页（顶部「< 返回」、底部提示）；本机 KEmulator 的摄像头执行器不可用，页面落到「相机不可用」错误态，点左上返回可正常回聊天，说明相机页生命周期和错误/返回路径可用。取景、拍照/录像确认、视频回放与 video 段发送仍未在 KEmulator 实测（摄像头不可用且避免采集/发送真实画面），需要真机或带可用 webcam 的环境验证；协议端是否接受 `video` 的 base64 段也待实测。
 
 ## 9. 合规

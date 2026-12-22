@@ -35,8 +35,7 @@ public class CameraScreen extends Screen {
     private static final int TOP_BAR = 36;
     private static final int BOTTOM_BAR = 64;
     private static final long LONG_PRESS_MS = 350;
-    private static final long MAX_VIDEO_MS = 15000;
-    private static final int MAX_VIDEO_BYTES = 512 * 1024;
+    private static final long MAX_VIDEO_MS = 60000;
 
     private final Listener listener;
 
@@ -293,11 +292,6 @@ public class CameraScreen extends Screen {
         stopCamera();
         if (data == null || data.length == 0) {
             ui.alert("录像为空");
-            startCamera();
-            return;
-        }
-        if (data.length > MAX_VIDEO_BYTES) {
-            ui.alert("录像过大\n(上限 512KB)");
             startCamera();
             return;
         }

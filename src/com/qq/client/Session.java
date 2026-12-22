@@ -103,8 +103,6 @@ public class Session implements OneBotWs.Listener {
     private static final int MAX_IMAGE_BYTES = 400 * 1024;
     /** 单条语音上限(与 VoiceRecorder 的录制上限一致)。 */
     private static final int MAX_VOICE_BYTES = 512 * 1024;
-    /** 单条视频上限:相机录像后 base64 发送,守住较紧的堆预算。 */
-    private static final int MAX_VIDEO_BYTES = 512 * 1024;
 
     private final QQMidlet midlet;
     private final Display display;
@@ -1066,9 +1064,6 @@ public class Session implements OneBotWs.Listener {
     /** 发一条视频(OneBot video 段,base64://)。相机录像/相册视频走这里。 */
     public boolean sendVideo(String key, byte[] data, String localId) {
         if (data == null || data.length == 0) {
-            return false;
-        }
-        if (data.length > MAX_VIDEO_BYTES) {
             return false;
         }
         Api a = api;

@@ -392,7 +392,7 @@ public class ChatScreen extends Screen {
     private void sendPickedVideo(byte[] data, String contentType) {
         String localId = newLocalId();
         if (!session.sendVideo(friend, data, localId)) {
-            ui.alert("视频过大或发送失败\n(上限 512KB)");
+            ui.alert("视频发送失败");
             return;
         }
         Message m = new Message("[视频]", true);

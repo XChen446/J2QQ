@@ -820,6 +820,17 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - 发布预算：选图总原始字节上限 2MB，避免 9 张大图生成数十 MiB Base64。
 - 验证：`check.bat` 425 项通过；`build.bat` 通过；jar 570006 bytes、335 class；真实空间读写和真机内存仍待验证。
 
+## 8.51 第三轮审查修复
+
+- 连接归属：新增 `BoundSender`；`OneBotWs` 每次物理连接分配 token，`Api` 在入队时绑定 token，实际写入前核对；流式发送捕获当次 `OutputStream`。重连后旧请求无法写入新连接，失败回执在提交前产生。
+- 后台恢复：`UIManager.dispatchEvent(EVT_BYE)` 通知整个界面栈；`QQMidlet.pauseApp` 主动断网后调用 `onConnectionLost()`。空间列表、发布、评论页在断线/代次变化时复位 loading/publishing/sending。
+- 分享：确认框只接受左软键/FIRE；方向键和按键重复不确认。分享请求、确认、选目标全部带 `detailSeq`，返回再打开同一动态也不会接收旧分享回执。
+- 评论：统一使用详情返回的 `comment_num`；空续页不再显示「已显示全部」，计数缺失时不显示 `-1`。
+- 后台提交：发布页在 UI 线程只做页面/代次校验，真正的 `requestQzoneAtEpoch` 与 JSON/UTF-8/网络写入放到工作线程。
+- 缩略图：缩放成功后才进入淘汰队列；缩放失败记入 `ImageLoader` 冷却，不重复重绘。
+- 提示手势：`UIManager.alert/confirm` 调用当前页 `onAlert()`；设置页在提示接管时保存当前音量并清空手势。
+- 验证：`check.bat` 425 项通过；`build.bat` 通过；jar 572751 bytes、337 class。
+
 ## 9. 合规
 
 桥接版用第三方协议登录 QQ 有封号风险（链路已退役，但风险说明仍适用于协议端一侧），

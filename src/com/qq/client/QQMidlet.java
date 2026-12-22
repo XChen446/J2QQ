@@ -107,6 +107,9 @@ public class QQMidlet extends MIDlet implements CommandListener {
             pausedDisconnect = true;
             session.flushChatsNow();
             session.disconnect();
+            if (ui != null) {
+                ui.onConnectionLost();
+            }
         }
     }
 

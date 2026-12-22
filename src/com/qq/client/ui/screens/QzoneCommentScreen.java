@@ -4,6 +4,7 @@ import java.util.Hashtable;
 
 import javax.microedition.lcdui.Graphics;
 
+import com.qq.client.Session;
 import com.qq.client.model.QzoneComment;
 import com.qq.client.model.QzoneFeed;
 import com.qq.client.onebot.Api;
@@ -58,6 +59,13 @@ public class QzoneCommentScreen extends Screen {
             sending = false;
         }
         repaint();
+    }
+
+    public void onEvent(int evt, Object data) {
+        if (evt == Session.EVT_BYE) {
+            sending = false;
+            repaint();
+        }
     }
 
     public void paint(Graphics g) {

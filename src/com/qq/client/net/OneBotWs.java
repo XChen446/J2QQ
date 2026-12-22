@@ -24,7 +24,7 @@ import com.qq.client.tls.TlsConnection;
  *     几百 KB,整棵树进 CLDC 的几百 KB 堆会直接炸。所以 onMessage 拿到的是一个
  *     绑定在帧上的 Reader,调用方一边解析一边丢。
  */
-public class OneBotWs implements Runnable, Sender, StreamSender {
+public class OneBotWs implements Runnable, BoundSender {
 
     // 操作码的别名:调用方不必再引一层 WsFrame
     public static final int OP_TEXT = WsFrame.OP_TEXT;
@@ -69,6 +69,8 @@ public class OneBotWs implements Runnable, Sender, StreamSender {
     private volatile boolean hbAlive;
     /** 正在发送一条分片消息;期间只允许控制帧插入 */
     private boolean fragmentedSend;
+    /** 每次物理连接一个令牌;旧 Api 请求持有旧令牌，重连后不能再写入新流 */
+    private volatile Object connToken = new Object();
 
     /** 诊断:最后一次异常/断线原因 */
     public String lastError = "";
@@ -171,8 +173,9 @@ public class OneBotWs implements Runnable, Sender, StreamSender {
         return wantOpen && handshaked && conn != null;
     }
 
-    private void closeSocket() {
+    private synchronized void closeSocket() {
         handshaked = false;
+        connToken = new Object();
         SocketConnection c = conn;
         conn = null;
         if (c != null) {
@@ -264,6 +267,11 @@ public class OneBotWs implements Runnable, Sender, StreamSender {
             out = t.outputStream();
         }
         handshake();
+        connToken = new Object();
+    }
+
+    public Object connectionToken() {
+        return connToken;
     }
 
     // ---------------- 握手 ----------------
@@ -478,11 +486,20 @@ public class OneBotWs implements Runnable, Sender, StreamSender {
 
     /** 发送一条文本消息 */
     public void sendText(String text) throws IOException {
+        sendTextAt(text, connToken);
+    }
+
+    public void sendTextAt(String text, Object token) throws IOException {
         if (text == null) {
             return;
         }
         byte[] data = text.getBytes("UTF-8");
-        writeFrame(OP_TEXT, data, 0, data.length, true);
+        synchronized (this) {
+            if (token != connToken) {
+                throw new IOException("连接已变更");
+            }
+            writeFrameLocked(OP_TEXT, true, data, 0, data.length, true);
+        }
     }
 
     private static final int STREAM_FRAGMENT_BYTES = 32768;
@@ -493,17 +510,23 @@ public class OneBotWs implements Runnable, Sender, StreamSender {
      * 32KB 分片缓冲,不把整段 JSON/Base64 放进堆。
      */
     public void sendTextStream(TextStream text) throws IOException {
+        sendTextStreamAt(text, connToken);
+    }
+
+    public void sendTextStreamAt(TextStream text, Object token) throws IOException {
         if (text == null) {
             return;
         }
+        OutputStream streamOut;
         synchronized (this) {
-            if (out == null) {
-                throw new IOException("连接未建立");
+            if (token != connToken || out == null) {
+                throw new IOException("连接已变更");
             }
             if (fragmentedSend) {
                 throw new IOException("已有流式消息在发送");
             }
             fragmentedSend = true;
+            streamOut = out;
         }
         try {
             long total = text.length();
@@ -521,13 +544,9 @@ public class OneBotWs implements Runnable, Sender, StreamSender {
                 boolean last = pos + n >= total;
                 int opcode = first ? OP_TEXT : OP_CONTINUATION;
                 synchronized (this) {
-                    OutputStream o = out;
-                    if (o == null) {
-                        throw new IOException("连接未建立");
-                    }
                     byte[] key = new byte[4];
                     rnd.nextBytes(key);
-                    WsFrame.writeFragment(o, last, opcode, buf, 0, n, key);
+                    WsFrame.writeFragment(streamOut, last, opcode, buf, 0, n, key);
                 }
                 pos += n;
                 first = false;
@@ -540,13 +559,9 @@ public class OneBotWs implements Runnable, Sender, StreamSender {
                     throw new IOException("流式帧长度不符: 0/" + total);
                 }
                 synchronized (this) {
-                    OutputStream o = out;
-                    if (o == null) {
-                        throw new IOException("连接未建立");
-                    }
                     byte[] key = new byte[4];
                     rnd.nextBytes(key);
-                    WsFrame.writeFragment(o, true, OP_TEXT, new byte[0], 0, 0, key);
+                    WsFrame.writeFragment(streamOut, true, OP_TEXT, new byte[0], 0, 0, key);
                 }
             } else if (pos != total) {
                 throw new IOException("流式帧长度不符: " + pos + "/" + total);

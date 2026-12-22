@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.util.Hashtable;
 import java.util.Vector;
 
+import com.qq.client.net.BoundSender;
 import com.qq.client.net.Json;
 import com.qq.client.net.Sender;
 import com.qq.client.net.StreamPayload;
@@ -81,6 +82,7 @@ public final class Api {
         String echo;
         boolean settled;
         StreamPayload stream;
+        Object boundToken;
         boolean sending;
         boolean streamClosed;
     }
@@ -186,6 +188,8 @@ public final class Api {
         p.params = params;
         p.sink = sink;
         p.stream = stream;
+        p.boundToken = out instanceof BoundSender
+                ? ((BoundSender) out).connectionToken() : null;
         boolean accepted = false;
         synchronized (lock) {
             if (running) {
@@ -286,9 +290,18 @@ public final class Api {
                 }
                 TextStream text = new TextStream(json.substring(0, at), p.stream,
                         json.substring(at + STREAM_MARKER.length()));
-                ((StreamSender) out).sendTextStream(text);
+                if (p.boundToken != null && out instanceof BoundSender) {
+                    ((BoundSender) out).sendTextStreamAt(text, p.boundToken);
+                } else {
+                    ((StreamSender) out).sendTextStream(text);
+                }
             } else {
-                out.sendText(Json.stringify(req));
+                String json = Json.stringify(req);
+                if (p.boundToken != null && out instanceof BoundSender) {
+                    ((BoundSender) out).sendTextAt(json, p.boundToken);
+                } else {
+                    out.sendText(json);
+                }
             }
             closeStream(p);
             synchronized (lock) {

@@ -295,17 +295,22 @@ public class QzoneOwnScreen extends Screen {
                             return;
                         }
                         if (img != null) {
+                            Image scaled = null;
                             try {
+                                scaled = scaleNearest(img, THUMB, THUMB);
+                            } catch (Throwable t) {
+                                ImageLoader.markFailed(url);
+                            }
+                            if (scaled != null) {
                                 if (!images.containsKey(url)) {
                                     thumbOrder.addElement(url);
                                 }
-                                images.put(url, scaleNearest(img, THUMB, THUMB));
+                                images.put(url, scaled);
                                 while (thumbOrder.size() > MAX_THUMBS) {
                                     String old = (String) thumbOrder.elementAt(0);
                                     thumbOrder.removeElementAt(0);
                                     images.remove(old);
                                 }
-                            } catch (Throwable ignored) {
                             }
                         }
                         repaint();

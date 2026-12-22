@@ -5,6 +5,7 @@ import java.util.Vector;
 
 import javax.microedition.lcdui.Graphics;
 
+import com.qq.client.Session;
 import com.qq.client.net.Base64;
 import com.qq.client.onebot.Api;
 import com.qq.client.ui.Field;
@@ -62,6 +63,13 @@ public class QzoneComposeScreen extends Screen {
         }
         setFocus(content);
         repaint();
+    }
+
+    public void onEvent(int evt, Object data) {
+        if (evt == Session.EVT_BYE) {
+            publishing = false;
+            repaint();
+        }
     }
 
     public void paint(Graphics g) {
@@ -208,32 +216,39 @@ public class QzoneComposeScreen extends Screen {
                             publishing = false;
                             return;
                         }
-                        session.requestQzoneAtEpoch("send_qzone_msg", p, epoch,
-                                new Api.Result() {
-                            public void onResult(final Object data, final boolean ok,
-                                    final String message) {
-                                postUi(new Runnable() {
-                                    public void run() {
-                                        if (epoch != session.connectionEpoch()
-                                                || !ui.containsScreen(QzoneComposeScreen.this)) {
-                                            return;
-                                        }
-                                        publishing = false;
-                                        if (!ok) {
-                                            status = message == null ? "发布失败" : message;
-                                            repaint();
-                                            return;
-                                        }
-                                        if (listener != null) {
-                                            listener.onPosted();
-                                        }
-                                        if (ui.isCurrent(QzoneComposeScreen.this)) {
-                                            ui.back();
-                                        }
+                        // 真正的入队/JSON 序列化/写网络在后台线程；UI 线程只做页面校验。
+                        new Thread(new Runnable() {
+                            public void run() {
+                                session.requestQzoneAtEpoch("send_qzone_msg", p, epoch,
+                                        new Api.Result() {
+                                    public void onResult(final Object data, final boolean ok,
+                                            final String message) {
+                                        postUi(new Runnable() {
+                                            public void run() {
+                                                if (epoch != session.connectionEpoch()
+                                                        || !ui.containsScreen(
+                                                                QzoneComposeScreen.this)) {
+                                                    return;
+                                                }
+                                                publishing = false;
+                                                if (!ok) {
+                                                    status = message == null
+                                                            ? "发布失败" : message;
+                                                    repaint();
+                                                    return;
+                                                }
+                                                if (listener != null) {
+                                                    listener.onPosted();
+                                                }
+                                                if (ui.isCurrent(QzoneComposeScreen.this)) {
+                                                    ui.back();
+                                                }
+                                            }
+                                        });
                                     }
                                 });
                             }
-                        });
+                        }).start();
                     }
                 });
             }

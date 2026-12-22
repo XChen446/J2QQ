@@ -31,6 +31,7 @@ public class UIManager extends Canvas {
     private boolean alertHasCancel;
     private int alertButtonTop = -1;
     private boolean swallowPointerRelease;
+    private boolean swallowKeyRepeat;
 
     // 原生编辑器回写目标
     private Object editorTag = null;
@@ -134,11 +135,21 @@ public class UIManager extends Canvas {
         return current == screen;
     }
 
+    /** 主动断网(例如切后台)时通知栈内页面，避免保留旧 busy 状态。 */
+    public void onConnectionLost() {
+        for (int i = 0; i < stack.size(); i++) {
+            ((Screen) stack.elementAt(i)).onEvent(Session.EVT_BYE, "后台断开");
+        }
+        repaint();
+    }
+
     /** 会话事件:先通知所有聊天窗口,再通知当前界面 */
     public void dispatchEvent(int evt, Object data) {
         if (evt == Session.EVT_BYE) {
-            // 断线:只提示,不弹栈。OneBotWs 会自动重连,把用户踢回登录页
-            // 反而会让他以为要重新配置。
+            // 断线:通知栈内所有页面结算忙状态，只提示、不弹栈。
+            for (int i = 0; i < stack.size(); i++) {
+                ((Screen) stack.elementAt(i)).onEvent(evt, data);
+            }
             alert("连接断开\n" + (data == null ? "" : String.valueOf(data))
                     + "\n正在自动重连…");
             repaint();
@@ -218,7 +229,12 @@ public class UIManager extends Canvas {
 
     protected void keyPressed(int keyCode) {
         if (alertText != null) {
-            dismissAlert(keyCode != -7);
+            if (keyCode == -7) {
+                dismissAlert(false);
+            } else if (keyCode == -6 || getGameAction(keyCode) == Canvas.FIRE) {
+                swallowKeyRepeat = true;
+                dismissAlert(true);
+            }
             return;
         }
         if (current != null) {
@@ -227,6 +243,10 @@ public class UIManager extends Canvas {
     }
 
     protected void keyRepeated(int keyCode) {
+        if (swallowKeyRepeat) {
+            swallowKeyRepeat = false;
+            return;
+        }
         keyPressed(keyCode);
     }
 
@@ -288,6 +308,9 @@ public class UIManager extends Canvas {
     // ---------------- 其他 ----------------
 
     public void alert(String text) {
+        if (current != null) {
+            current.onAlert();
+        }
         alertText = text;
         alertConfirm = null;
         alertCancel = null;
@@ -298,6 +321,9 @@ public class UIManager extends Canvas {
 
     /** 带确认/取消的提示框；取消或返回键走 onCancel。 */
     public void confirm(String text, Runnable onConfirm, Runnable onCancel) {
+        if (current != null) {
+            current.onAlert();
+        }
         alertText = text;
         alertConfirm = onConfirm;
         alertCancel = onCancel;

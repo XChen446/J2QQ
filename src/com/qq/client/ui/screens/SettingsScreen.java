@@ -198,6 +198,15 @@ public class SettingsScreen extends Screen {
         }
     }
 
+    public void onAlert() {
+        if (sliderDragging) {
+            Settings.save();
+        }
+        sliderDragging = false;
+        pressIndex = -1;
+        pressY = -1;
+    }
+
     public void pointerDragged(int px, int py) {
         if (sliderDragging) {
             updateVolumeFromX(px);

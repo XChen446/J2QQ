@@ -1,8 +1,10 @@
 package com.qq.client.ui.screens;
 
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
 
+import javax.microedition.io.Connector;
+import javax.microedition.io.file.FileConnection;
 import javax.microedition.lcdui.Graphics;
 import javax.microedition.lcdui.Image;
 import javax.microedition.media.Manager;
@@ -10,6 +12,7 @@ import javax.microedition.media.Player;
 import javax.microedition.media.control.RecordControl;
 import javax.microedition.media.control.VideoControl;
 
+import com.qq.client.net.FileUtil;
 import com.qq.client.ui.Screen;
 import com.qq.client.ui.UI;
 import com.qq.client.ui.UIManager;
@@ -23,7 +26,8 @@ public class CameraScreen extends Screen {
 
     public interface Listener {
         void onPhoto(byte[] data);
-        void onVideo(byte[] data, String contentType);
+        /** 录像临时文件 URL;所有权交给 ChatScreen/Session,由发送层关闭并删除 */
+        void onVideo(String fileUrl, String contentType);
     }
 
     private static final int STATE_LOADING = 0;
@@ -55,11 +59,15 @@ public class CameraScreen extends Screen {
 
     private Player confirmPlayer;
     private VideoControl confirmVideo;
+    private FileConnection confirmFc;
+    private InputStream confirmIn;
 
-    private ByteArrayOutputStream recordOut;
+    private FileConnection recordFc;
+    private OutputStream recordOut;
+    private String recordUrl;
     private byte[] photoData;
     private Image photoImg;
-    private byte[] videoData;
+    private String videoUrl;
     private String videoType;
     private String videoPlaybackError;
     private boolean longPressFired;
@@ -84,11 +92,14 @@ public class CameraScreen extends Screen {
     public void onHide() {
         active = false;
         pressed = false;
-        recording = false;
         pressToken++;
         recordToken++;
         stopConfirmPlayback();
+        if (recording) {
+            abortRecording();
+        }
         stopCamera();
+        discardVideoFile();
     }
 
     private int previewHeight() {
@@ -104,8 +115,7 @@ public class CameraScreen extends Screen {
         error = null;
         photoData = null;
         photoImg = null;
-        videoData = null;
-        videoType = null;
+        discardVideoFile();
         videoPlaybackError = null;
         recording = false;
         pressed = false;
@@ -238,9 +248,18 @@ public class CameraScreen extends Screen {
             ui.alert("本机不支持录像");
             return;
         }
+        String url = null;
         try {
-            recordOut = new ByteArrayOutputStream();
-            cameraRecord.setRecordStream(recordOut);
+            url = FileUtil.createTempFile("j2qq_", "3gp");
+            if (url == null) {
+                throw new RuntimeException("无法创建临时文件");
+            }
+            FileConnection fc = (FileConnection) Connector.open(url);
+            OutputStream os = fc.openOutputStream();
+            recordUrl = url;
+            recordFc = fc;
+            recordOut = os;
+            cameraRecord.setRecordStream(os);
             cameraRecord.startRecord();
             recording = true;
             final int token = ++recordToken;
@@ -263,9 +282,52 @@ public class CameraScreen extends Screen {
             repaint();
         } catch (Throwable t) {
             recording = false;
-            recordOut = null;
+            closeRecordStream();
+            recordUrl = null;
+            if (url != null) {
+                FileUtil.deleteQuietly(url);
+            }
             ui.alert("录像失败\n" + describe(t));
         }
+    }
+
+    private void closeRecordStream() {
+        if (recordOut != null) {
+            try {
+                recordOut.close();
+            } catch (Throwable ignored) {
+            }
+            recordOut = null;
+        }
+        if (recordFc != null) {
+            try {
+                recordFc.close();
+            } catch (Throwable ignored) {
+            }
+            recordFc = null;
+        }
+    }
+
+    private void discardRecordFile() {
+        String url = recordUrl;
+        recordUrl = null;
+        if (url != null) {
+            FileUtil.deleteQuietly(url);
+        }
+    }
+
+    /** 丢弃正在录制的文件(离页/返回时用),不进入确认页 */
+    private void abortRecording() {
+        recording = false;
+        recordToken++;
+        if (cameraRecord != null) {
+            try {
+                cameraRecord.stopRecord();
+            } catch (Throwable ignored) {
+            }
+        }
+        closeRecordStream();
+        discardRecordFile();
     }
 
     private void stopRecording() {
@@ -276,26 +338,51 @@ public class CameraScreen extends Screen {
         recordToken++;
         pressed = false;
         pressToken++;
-        byte[] data = null;
         String type = "";
         try {
             cameraRecord.stopRecord();
             cameraRecord.commit();
             type = cameraRecord.getContentType();
-            if (recordOut != null) {
-                data = recordOut.toByteArray();
-            }
         } catch (Throwable t) {
             ui.alert("录像失败\n" + describe(t));
+            closeRecordStream();
+            discardRecordFile();
+            stopCamera();
+            startCamera();
+            return;
         }
-        recordOut = null;
+        closeRecordStream();
         stopCamera();
-        if (data == null || data.length == 0) {
+        String url = recordUrl;
+        recordUrl = null;
+        if (url == null) {
             ui.alert("录像为空");
             startCamera();
             return;
         }
-        videoData = data;
+        long size = 0;
+        FileConnection fc = null;
+        try {
+            fc = (FileConnection) Connector.open(url);
+            if (fc.exists() && !fc.isDirectory()) {
+                size = fc.fileSize();
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (fc != null) {
+                try {
+                    fc.close();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        if (size <= 0) {
+            ui.alert("录像为空");
+            FileUtil.deleteQuietly(url);
+            startCamera();
+            return;
+        }
+        videoUrl = url;
         videoType = (type == null || type.length() == 0) ? "video/3gpp" : type;
         state = STATE_VIDEO_CONFIRM;
         startVideoPlayback();
@@ -304,13 +391,20 @@ public class CameraScreen extends Screen {
     private void startVideoPlayback() {
         stopConfirmPlayback();
         videoPlaybackError = null;
-        if (videoData == null) {
+        if (videoUrl == null) {
             return;
         }
         Player p = null;
         VideoControl vc = null;
+        FileConnection fc = null;
+        InputStream in = null;
         try {
-            p = Manager.createPlayer(new ByteArrayInputStream(videoData), videoType);
+            fc = (FileConnection) Connector.open(videoUrl);
+            if (!fc.exists() || fc.isDirectory()) {
+                throw new RuntimeException("录像文件不存在");
+            }
+            in = fc.openInputStream();
+            p = Manager.createPlayer(in, videoType);
             p.realize();
             vc = (VideoControl) p.getControl("VideoControl");
             if (vc == null) {
@@ -324,24 +418,57 @@ public class CameraScreen extends Screen {
             vc.setVisible(true);
             confirmPlayer = p;
             confirmVideo = vc;
+            confirmFc = fc;
+            confirmIn = in;
         } catch (Throwable t) {
             closePlayer(p, vc);
+            closeQuietly(in, fc);
             confirmPlayer = null;
             confirmVideo = null;
+            confirmFc = null;
+            confirmIn = null;
             videoPlaybackError = "本机不支持视频回放";
         }
         repaint();
+    }
+
+    private static void closeQuietly(InputStream in, FileConnection fc) {
+        if (in != null) {
+            try {
+                in.close();
+            } catch (Throwable ignored) {
+            }
+        }
+        if (fc != null) {
+            try {
+                fc.close();
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     private void stopConfirmPlayback() {
         closePlayer(confirmPlayer, confirmVideo);
         confirmPlayer = null;
         confirmVideo = null;
+        closeQuietly(confirmIn, confirmFc);
+        confirmIn = null;
+        confirmFc = null;
     }
 
     private void returnToPreview() {
         stopConfirmPlayback();
+        discardVideoFile();
         startCamera();
+    }
+
+    private void discardVideoFile() {
+        String url = videoUrl;
+        videoUrl = null;
+        videoType = null;
+        if (url != null) {
+            FileUtil.deleteQuietly(url);
+        }
     }
 
     private void sendAndFinish() {
@@ -353,14 +480,16 @@ public class CameraScreen extends Screen {
             if (listener != null) {
                 listener.onPhoto(data);
             }
-        } else if (state == STATE_VIDEO_CONFIRM && videoData != null) {
-            byte[] data = videoData;
+        } else if (state == STATE_VIDEO_CONFIRM && videoUrl != null) {
+            String url = videoUrl;
             String type = videoType;
+            videoUrl = null;
+            videoType = null;
             stopConfirmPlayback();
             stopCamera();
             ui.back();
             if (listener != null) {
-                listener.onVideo(data, type);
+                listener.onVideo(url, type);
             }
         }
     }
@@ -579,11 +708,9 @@ public class CameraScreen extends Screen {
             return true;
         }
         if (state == STATE_PREVIEW && recording) {
-            recording = false;
             pressed = false;
             pressToken++;
-            recordToken++;
-            recordOut = null;
+            abortRecording();
             stopCamera();
             return false;
         }

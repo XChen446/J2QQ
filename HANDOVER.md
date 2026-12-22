@@ -690,6 +690,8 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 
 ## 8.36 WS 大字段流式发送基础设施
 
+> 8.37 已把发送改成 32KB 分片并接入文件型录像；以下保留 8.36 的基础设施记录。
+
 - 目标：把大文件字段（例如 `video` 的 `base64://`）从"先在内存里拼出整段 Base64 字符串，再 JSON.stringify 成整段 JSON"改成"算好帧长度、边读边编码、边掩码写出"，应用层不持有整段载荷。
 - 新增 `net/StreamPayload`（原始字节源：`length()` + 分块 `read()` + 幂等 `close()`）、`net/StreamSender`（`sendTextStream(TextStream)`）、`net/TextStream`（`prefix + Base64(payload) + suffix` 的单线程流式视图，固定 3KB 原始块与 4KB Base64 输出缓冲，`Base64.encode(byte[],off,len,dst,dstOff)` 直接写 ASCII 字节，不经过 String/StringBuffer）。
 - `Api` 新增 `STREAM_MARKER` / `streamRef()` 与 `callStream(action, params, sink, payload)`（及 Result 重载）。调用方把 `Api.streamRef()` 放进文件字段，`Api` 仍按原串行队列、echo、Sink 规则走；pump 时 `Json.stringify(req)` 只生成带短占位符的小 JSON，再以占位符切成 prefix/suffix，交给 `StreamSender`。发送期间 `Pending.sending=true`，看门狗不计响应超时；发送完成才重置 `currentSince`。占位符缺失/重复/传输不支持流式时明确失败。`Api` 在发送完成/失败/取消排队时调用 `StreamPayload.close()` 且只关一次（`streamClosed` 标记）；`reset` 只在当前未处于 sending 时关闭它。
@@ -697,6 +699,15 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - 顺带修复 `WsFrame.Payload` 的掩码解码偏移：旧实现用 `remaining - got` 反推偏移，分多次 read 的大掩码帧会整段错位；现在按当前帧内已读字节数 `consumed` 取 key 相位，并在续帧重置。这是测试 50KB 流式掩码帧时暴露的既有 bug。
 - 测试：`WsFrameSelfTest` 增加 50KB TextStream 流式帧 4 项（WsFrame 39→43）；`ApiSelfTest` 增加 callStream 走 StreamSender、占位符替换、Base64 完整、echo 回调、源关闭、缺占位符失败、非流式通道失败等 8 项（Api 44→52）；总断言 393→405。`check.bat` / `build.bat` 通过；jar 447488 bytes、248 个 class，均 ≤48，无 MethodParameters/CLDC 禁用引用/内置 javax/microedition。
 - 尚未接入生产发送：`Session.sendVideo` 仍先用 `Base64.encode(byte[])` 拼整段字符串，`CameraScreen` 仍用 `ByteArrayOutputStream` 录像；下一步需要文件源 `StreamPayload`、落盘录像/播放器和 Session 的流式调用。此基础设施已经可被这些步骤直接使用。
+
+## 8.37 客户端 WS 分片发送与录像落盘
+
+- **WS 分片**：`WsFrame.writeFragment` 按 FIN/opcode 写单个分片；`OneBotWs.sendTextStream` 把 `TextStream` 切成 32KB 分片（首帧 TEXT FIN=0、续帧 CONTINUATION、末帧 FIN=1），每片独立掩码；分片之间释放对象锁，心跳/Pong 控制帧可在分片间通过 `writeFrame` 插入；`fragmentedSend` 期间禁止插入普通数据帧。分片中途失败会 `closeSocket()`，不留下半截消息让后续请求复用。
+- **心跳实验**：真实 `OneBotWs` + 慢 OutputStream（每 4KB 等 10ms）发送 1MB 原始载荷（TextStream 1,333,383 bytes）。改动前 `sendTextStream` 3509ms，期间另一线程的 `writeFrame(OP_PING)` 在 501ms 发起后被堵 3029ms；改成 32KB 分片后发送 3935ms，Ping 在 503ms 发起只被堵 105ms，并在发送结束前 3327ms 完成。分片策略有效。
+- **录像落盘**：`CameraScreen` 不再用 `ByteArrayOutputStream`：`RecordControl.setRecordStream` 直接接 `FileUtil.createTempFile("j2qq_", "3gp")` 打开的 `FileConnection.openOutputStream()`；确认页用 `FileConnection` 的 `InputStream` 创建 Player 循环回放；取消/返回/离页/录制异常都会停止并删除临时文件。发送时把文件 URL 交给 `ChatScreen` → `Session.sendVideoFile` → `FileStreamPayload`（按块读、关闭删除）→ `Api.callStream` → `OneBotWs` 分片发送。旧 `Session.sendVideo(byte[])` 保留为兼容入口，相机路径不再使用。
+- **API 配套**：`Api.sendPrivateStream/sendGroupStream`；`FileStreamPayload` 实现 `StreamPayload`（JSR-75 `FileConnection`，`length()` 取自 `fileSize()`，`close()` 幂等并删除临时文件）；`FileUtil.createTempFile/deleteQuietly`。录像临时文件默认放在 `C:/Data/Others/`、`E:/Data/Others/`、`C:/`、`E:/` 中第一个可写目录；无 JSR-75 可写目录时录像明确失败，不退回内存。
+- **真实协议端**：SnowLuma 2.4.2 接受分片；已用 Python 客户端把同一视频截出的 2 秒片段（1,068,841 bytes，Base64 1,425,124 bytes，拆 43 个分片）发送给 2085564820，返回 `message_id=595497121`。把 `maxPayloadBytes` 提到 2GiB 后重发完整 1.3GB 视频，SnowLuma 仍在入站动作阶段报 `Cannot create a string longer than 0x1fffffe8 characters`（V8 单字符串上限），说明分片和配置都不是最终瓶颈；该限制不属于客户端实现。
+- **验证**：`check.bat` 405 项全过（WsFrame 43、Api 52）；`build.bat` 通过；jar 451599 bytes、249 个 class，均 ≤48，无 MethodParameters/CLDC 禁用引用/内置 javax/microedition。KEmulator 摄像头不可用，文件型录像/回放尚未真机实测；WS 分片与心跳穿插在桌面主线程实验中验证，未在 KEmulator 相机上执行。
 
 ## 9. 合规
 

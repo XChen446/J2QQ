@@ -67,6 +67,8 @@ public class OneBotWs implements Runnable, Sender, StreamSender {
     private Thread thread;
     private Thread heartbeat;
     private volatile boolean hbAlive;
+    /** 正在发送一条分片消息;期间只允许控制帧插入 */
+    private boolean fragmentedSend;
 
     /** 诊断:最后一次异常/断线原因 */
     public String lastError = "";
@@ -483,41 +485,103 @@ public class OneBotWs implements Runnable, Sender, StreamSender {
         writeFrame(OP_TEXT, data, 0, data.length, true);
     }
 
+    private static final int STREAM_FRAGMENT_BYTES = 32768;
+
     /**
-     * 发送一条流式文本消息(大 base64 字段):由 WsFrame.writeStreamFrame
-     * 计算帧长度、边读 TextStream 边掩码写出,不把整段 JSON/Base64 放进堆。
+     * 发送一条流式文本消息(大 base64 字段):切成 WebSocket 分片,每个分片单独
+     * 掩码;分片之间释放锁,让心跳/Pong 控制帧能插入。整个过程中只保留一个
+     * 32KB 分片缓冲,不把整段 JSON/Base64 放进堆。
      */
     public void sendTextStream(TextStream text) throws IOException {
         if (text == null) {
             return;
         }
         synchronized (this) {
-            OutputStream o = out;
-            if (o == null) {
+            if (out == null) {
                 throw new IOException("连接未建立");
             }
-            byte[] key = new byte[4];
-            rnd.nextBytes(key);
-            try {
-                WsFrame.writeStreamFrame(o, OP_TEXT, text, key);
-            } catch (Throwable t) {
-                // 可能已经写出半条帧;继续复用会让下一条 JSON 落进残帧里。
-                // 关掉连接,交给读循环/重连处理,绝不带病继续写。
-                closeSocket();
-                if (t instanceof IOException) {
-                    throw (IOException) t;
+            if (fragmentedSend) {
+                throw new IOException("已有流式消息在发送");
+            }
+            fragmentedSend = true;
+        }
+        try {
+            long total = text.length();
+            long pos = 0;
+            boolean first = true;
+            byte[] buf = new byte[STREAM_FRAGMENT_BYTES];
+            while (true) {
+                int n = text.read(buf, 0, buf.length);
+                if (n < 0) {
+                    break;
                 }
-                throw new IOException("流式帧写入失败: " + describe(t));
+                if (n == 0) {
+                    continue;
+                }
+                boolean last = pos + n >= total;
+                int opcode = first ? OP_TEXT : OP_CONTINUATION;
+                synchronized (this) {
+                    OutputStream o = out;
+                    if (o == null) {
+                        throw new IOException("连接未建立");
+                    }
+                    byte[] key = new byte[4];
+                    rnd.nextBytes(key);
+                    WsFrame.writeFragment(o, last, opcode, buf, 0, n, key);
+                }
+                pos += n;
+                first = false;
+                if (last) {
+                    break;
+                }
+            }
+            if (first) {
+                if (total != 0) {
+                    throw new IOException("流式帧长度不符: 0/" + total);
+                }
+                synchronized (this) {
+                    OutputStream o = out;
+                    if (o == null) {
+                        throw new IOException("连接未建立");
+                    }
+                    byte[] key = new byte[4];
+                    rnd.nextBytes(key);
+                    WsFrame.writeFragment(o, true, OP_TEXT, new byte[0], 0, 0, key);
+                }
+            } else if (pos != total) {
+                throw new IOException("流式帧长度不符: " + pos + "/" + total);
+            }
+        } catch (Throwable t) {
+            synchronized (this) {
+                // 可能已经写出半条分片消息;继续复用会让下一条 JSON 落进残帧里。
+                closeSocket();
+                fragmentedSend = false;
+            }
+            if (t instanceof IOException) {
+                throw (IOException) t;
+            }
+            throw new IOException("流式帧写入失败: " + describe(t));
+        } finally {
+            synchronized (this) {
+                fragmentedSend = false;
             }
         }
     }
 
     /**
-     * 写一帧。头部由 WsFrame.header 构造(与自测共用同一份逻辑),
-     * 载荷按 4KB 窗口边掩码边写 —— 大图片不额外复制一份。
+     * 写一帧。控制帧(心跳/Pong/Close)可以在分片消息发送期间插入;数据帧不允许。
      */
     public synchronized void writeFrame(int opcode, byte[] data, int off, int len, boolean mask)
             throws IOException {
+        if (fragmentedSend
+                && (opcode == OP_TEXT || opcode == OP_BINARY || opcode == OP_CONTINUATION)) {
+            throw new IOException("分片消息发送中，不能插入数据帧");
+        }
+        writeFrameLocked(opcode, true, data, off, len, mask);
+    }
+
+    private void writeFrameLocked(int opcode, boolean fin, byte[] data, int off, int len,
+            boolean mask) throws IOException {
         OutputStream o = out;
         if (o == null) {
             throw new IOException("连接未建立");
@@ -527,28 +591,7 @@ public class OneBotWs implements Runnable, Sender, StreamSender {
             key = new byte[4];
             rnd.nextBytes(key);
         }
-        byte[] head = WsFrame.header(opcode, len, key);
-        o.write(head, 0, head.length);
-
-        int pos = 0;
-        int chunkSize = len < 4096 ? (len == 0 ? 1 : len) : 4096;
-        byte[] chunk = new byte[chunkSize];
-        while (pos < len) {
-            int n = len - pos;
-            if (n > chunk.length) {
-                n = chunk.length;
-            }
-            for (int i = 0; i < n; i++) {
-                byte v = data[off + pos + i];
-                if (mask) {
-                    v = (byte) (v ^ key[(pos + i) & 3]);
-                }
-                chunk[i] = v;
-            }
-            o.write(chunk, 0, n);
-            pos += n;
-        }
-        o.flush();
+        WsFrame.writeFragment(o, fin, opcode, data, off, len, key);
     }
 
     /** 统一的异常描述(诊断用;跨包调用,所以是 public) */

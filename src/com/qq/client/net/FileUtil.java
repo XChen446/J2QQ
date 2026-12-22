@@ -46,6 +46,60 @@ public final class FileUtil {
         }
     }
 
+    /** 录像临时文件候选目录(按顺序尝试) */
+    private static final String[] TEMP_DIRS = {
+            "file:///C:/Data/Others/",
+            "file:///E:/Data/Others/",
+            "file:///C:/",
+            "file:///E:/"
+    };
+
+    /** 在可写目录创建唯一临时文件;成功返回 URL,失败 null */
+    public static String createTempFile(String prefix, String ext) {
+        String name = prefix + System.currentTimeMillis() + "." + ext;
+        for (int i = 0; i < TEMP_DIRS.length; i++) {
+            String dir = TEMP_DIRS[i];
+            FileConnection d = null;
+            FileConnection fc = null;
+            try {
+                d = (FileConnection) Connector.open(dir);
+                if (!d.exists()) {
+                    d.mkdir();
+                }
+                d.close();
+                d = null;
+                String url = dir + name;
+                fc = (FileConnection) Connector.open(url);
+                if (!fc.exists()) {
+                    fc.create();
+                }
+                fc.close();
+                return url;
+            } catch (Exception e) {
+                close(fc);
+                close(d);
+            }
+        }
+        return null;
+    }
+
+    /** 删除文件(忽略错误) */
+    public static void deleteQuietly(String url) {
+        if (url == null || url.length() == 0) {
+            return;
+        }
+        FileConnection fc = null;
+        try {
+            fc = (FileConnection) Connector.open(url);
+            if (fc.exists() && !fc.isDirectory()) {
+                fc.delete();
+            }
+        } catch (Exception ignored) {
+        } finally {
+            close(fc);
+        }
+    }
+
     public static boolean isImage(String name) {
         String n = name.toLowerCase();
         return n.endsWith(".jpg") || n.endsWith(".jpeg") || n.endsWith(".png")

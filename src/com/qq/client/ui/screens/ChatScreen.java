@@ -365,8 +365,8 @@ public class ChatScreen extends Screen {
                 sendPickedImage(data, "camera.jpg");
             }
 
-            public void onVideo(byte[] data, String contentType) {
-                sendPickedVideo(data, contentType);
+            public void onVideo(String fileUrl, String contentType) {
+                sendPickedVideoFile(fileUrl, contentType);
             }
         }));
     }
@@ -389,9 +389,10 @@ public class ChatScreen extends Screen {
         addLocalImage(data, localId);
     }
 
-    private void sendPickedVideo(byte[] data, String contentType) {
+    private void sendPickedVideoFile(String fileUrl, String contentType) {
         String localId = newLocalId();
-        if (!session.sendVideo(friend, data, localId)) {
+        if (!session.sendVideoFile(friend, fileUrl, localId)) {
+            FileUtil.deleteQuietly(fileUrl);
             ui.alert("视频发送失败");
             return;
         }

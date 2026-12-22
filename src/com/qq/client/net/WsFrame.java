@@ -30,22 +30,26 @@ public final class WsFrame {
     }
 
     /**
-     * 构造帧头(maskKey 为 null 表示不掩码)。
-     * 长度按 7 / 16 / 64 位三档编码。单帧不可能到 4GB,
-     * 所以 64 位那档高 4 字节恒写 0。
+     * 构造帧头(maskKey 为 null 表示不掩码)。FIN=1。
+     * 长度按 7 / 16 / 64 位三档编码。
      */
     public static byte[] header(int opcode, int len, byte[] maskKey) {
-        return header(opcode, (long) len, maskKey);
+        return header(true, opcode, (long) len, maskKey);
     }
 
-    /** long 长度版本:大视频/大文件的流式文本帧长度可能超过 2GB 的 int 语义 */
+    /** long 长度、FIN=1 版本 */
     public static byte[] header(int opcode, long len, byte[] maskKey) {
+        return header(true, opcode, len, maskKey);
+    }
+
+    /** 完整版本:分片第一帧/续帧需要 FIN=0 */
+    public static byte[] header(boolean fin, int opcode, long len, byte[] maskKey) {
         if (len < 0) {
             throw new IllegalArgumentException("negative frame length");
         }
         byte[] head = new byte[14];
         int hl = 0;
-        head[hl++] = (byte) (0x80 | (opcode & 0x0F)); // FIN=1(客户端不发分片)
+        head[hl++] = (byte) ((fin ? 0x80 : 0) | (opcode & 0x0F));
         int maskBit = maskKey != null ? 0x80 : 0;
         if (len < 126) {
             head[hl++] = (byte) (maskBit | (int) len);
@@ -89,33 +93,35 @@ public final class WsFrame {
     }
 
     /**
-     * 把 TextStream 作为一条完整的文本帧写出,边读边掩码。帧长度由 TextStream
-     * 预先算好,所以不需要分片;整个过程只用一个 4KB 缓冲。
+     * 写一个 WebSocket 分片(或单帧):FIN/opcode 由调用方决定,载荷边掩码边写。
+     * 调用方(OneBotWs)负责在分片之间释放锁,让 Ping/Pong 控制帧能穿插。
      */
-    public static void writeStreamFrame(OutputStream out, int opcode, TextStream text,
-            byte[] maskKey) throws IOException {
-        if (text == null) {
-            return;
+    public static void writeFragment(OutputStream out, boolean fin, int opcode,
+            byte[] data, int off, int len, byte[] maskKey) throws IOException {
+        if (data == null || len < 0 || off < 0 || off + len > data.length) {
+            throw new IllegalArgumentException("invalid fragment range");
         }
-        long len = text.length();
-        byte[] head = header(opcode, len, maskKey);
+        byte[] head = header(fin, opcode, len, maskKey);
         out.write(head, 0, head.length);
-        byte[] buf = new byte[4096];
-        long pos = 0;
-        int n;
-        while ((n = text.read(buf, 0, buf.length)) > 0) {
-            if (maskKey != null) {
-                for (int i = 0; i < n; i++) {
-                    buf[i] = (byte) (buf[i] ^ maskKey[(int) ((pos + i) & 3)]);
-                }
+        int chunkSize = len < 4096 ? (len == 0 ? 1 : len) : 4096;
+        byte[] chunk = new byte[chunkSize];
+        int pos = 0;
+        while (pos < len) {
+            int n = len - pos;
+            if (n > chunk.length) {
+                n = chunk.length;
             }
-            out.write(buf, 0, n);
+            for (int i = 0; i < n; i++) {
+                byte v = data[off + pos + i];
+                if (maskKey != null) {
+                    v = (byte) (v ^ maskKey[(pos + i) & 3]);
+                }
+                chunk[i] = v;
+            }
+            out.write(chunk, 0, n);
             pos += n;
         }
         out.flush();
-        if (pos != len) {
-            throw new IOException("流式帧长度不符: " + pos + "/" + len);
-        }
     }
 
     /** 一帧 */

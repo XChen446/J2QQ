@@ -147,6 +147,7 @@ j2qq/
 │  │  ├─ NotifyTone.java    MMAPI playTone 提示音(两音,300ms 节流)
 │  │  ├─ VoicePlayer.java   JSR-135 播放(AMR/WAV/MP3 + PlayerListener)
 │  │  ├─ VoiceRecorder.java JSR-135 录音线程与生命周期
+│  │  ├─ FileStreamPayload.java 本地文件型 StreamPayload(按块读/关闭删除)
 │  │  └─ FileUtil.java     本地文件（保存媒体等）
 │  ├─ onebot/
 │  │  ├─ Api.java          WS 动作/echo 匹配/Sink/Result；发送与撤回
@@ -303,7 +304,8 @@ j2qq/
 - 重连先 `get_login_info` 探活：self_id 没变就跳过列表/分组/版本，只恢复在线态。
 - WS 响应必须带请求的 `echo` 且完全相同；空 echo / 错 echo 都不能完成当前请求。WS 只发小动作，`data` 先物化再在 `finish` 中交付，不再边读边喂 Sink。
 - 没有 SSE。事件已经有 WS；不要为了“省一条连接”把读取动作塞回 WS。
-- **WS 大字段流式发送（基础设施，已实现但尚未接 Session/CameraScreen）**：`StreamPayload` 提供原始字节长度+按块读取；`Api.callStream(action, params, sink, payload)` 在 params 的文件字段放 `Api.streamRef()`（`base64://` + `STREAM_MARKER`），`Api` 照常排队/分配 echo，发送时把占位符替换成 `TextStream`（JSON 前后缀 + 现场 Base64 + 后缀）交给 `StreamSender`。`OneBotWs.sendTextStream` 调 `WsFrame.writeStreamFrame`：按 `TextStream.length()` 写单条 64 位长度文本帧，边读边掩码，只有 4KB 发送缓冲，不构造整段 base64 字符串。`TextStream` 用 `Base64.encode(byte[], off, len, dst, dstOff)` 直接写固定 4KB 输出缓冲，不经过 String/StringBuffer；`StreamPayload.close()` 定义源释放，`Api` 在发送完成、失败或放弃排队时负责关闭且只关一次；`OneBotWs.sendTextStream` 在帧中途写失败时会 `closeSocket()`，避免下一条请求落进残帧。写入期间 `Api` 的响应超时暂停计时（`Pending.sending`），发送完成后重新计时。
+- **WS 大字段流式发送（分片 + 文件源，已接入录像发送）**：`StreamPayload` 提供原始字节长度+按块读取+幂等关闭；`Api.callStream(action, params, sink, payload)` 在 params 的文件字段放 `Api.streamRef()`（`base64://` + `STREAM_MARKER`），`Api` 照常排队/分配 echo，发送时把占位符替换成 `TextStream`（JSON 前后缀 + 现场 Base64 + 后缀）交给 `StreamSender`。`OneBotWs.sendTextStream` 把文本流切成 32KB 的 WebSocket 分片（首帧 TEXT FIN=0、续帧 CONTINUATION、末帧 FIN=1），每片独立掩码；**分片之间释放对象锁**，因此心跳/Pong 控制帧可在分片间插入，读取/掩码与锁只覆盖单个分片。分片期间禁止插入数据帧（TEXT/BINARY/CONTINUATION），控制帧放行。`TextStream` 用 `Base64.encode(byte[], off, len, dst, dstOff)` 直接写固定 4KB 输出缓冲，不经过 String/StringBuffer；`StreamPayload.close()` 定义源释放，`Api` 在发送完成、失败或放弃排队时关闭且只关一次；`OneBotWs.sendTextStream` 在分片中途写失败时 `closeSocket()`，避免下一条请求落进残帧。写入期间 `Api` 的响应超时暂停计时（`Pending.sending`），发送完成后重新计时。
+- **文件型录像发送**：`FileStreamPayload` 用 JSR-75 `FileConnection` 按块读临时文件（`length()` 来自 `fileSize()`），关闭时删除临时文件；`Api.sendPrivateStream/sendGroupStream` 封装流式发送动作；`Session.sendVideoFile(key, fileUrl, localId)` 打开 payload 并构造 `Segment.videoSegment(Api.streamRef())`；`CameraScreen` 的 `RecordControl` 直接写 `FileUtil.createTempFile("j2qq_", "3gp")` 的 `OutputStream`，确认页从同一文件回放，发送时交给 `sendVideoFile`，不再用 `ByteArrayOutputStream`/`byte[]` 持有整段录像（旧 `Session.sendVideo(byte[])` 仅保留兼容入口）。
 
 ### 6.3 历史分页（容易改坏的细节）
 
@@ -360,7 +362,7 @@ j2qq/
   - 点图片全屏看原图（黑底、等比缩放、不放大、再点/按键退出，原图未缓存时异步升级）；若是 GIF，气泡左下角显示半透明灰底 `GIF` 小角标；优先尝试 MMAPI `image/gif` + `VideoControl` 原生播放，不支持就在全屏底部黑条灰字提示“本机不支持 GIF 动画，显示首帧”并保留静态首帧；聊天列表里的 GIF 不自动播。别人撤回显示灰字。
   - 图片/文件可从长按通用菜单保存，`MEDIA_FILE` 点按走外部/保存；`MEDIA_VOICE` 画成语音条（播放/停止图标 + 波形 +「语音/加载中/播放中」），点按播放，播放中再点停止；优先 `get_record` 转码，失败退回直链，SILK 明确提示不支持。
   - 发送区左侧是自绘**麦克风按钮**：**短按 <500ms** 进语音模式（输入框→「按住 说话」），**长按 ≥500ms** 打开图片选择；发送按钮右边有 **+**，点开后在输入栏上方弹出小抽屉：第一行 **图库**（打开 `PickerScreen`，只列图片），第二行 **拍摄**（push `CameraScreen`）。点抽屉外、按返回或进入语音模式都会关闭；语音模式下 `+` 随输入栏隐藏。语音模式下左侧按钮显示「键盘」，点它或返回键退出语音模式。
-  - `CameraScreen`：用 `capture://video` + `VideoControl.USE_DIRECT_VIDEO` 在 UIManager Canvas 上取景（失败退 `capture://image` 且禁用录像）；轻点拍一张（`getSnapshot`），按住超过 350ms 用 `RecordControl` 录像、松手 stop+commit；录像最长 60 秒、不设体积上限。拍照确认页展示 JPEG，录像确认页用 Player + VideoControl `setLoopCount(-1)` 循环回放；取景页顶部只显示「拍摄」；底部左侧是 X 取消（回聊天）、中间是圆形快门（点按照片/长按录像/松手停止）、上方一行提示（轻点拍照 · 长按录像 / 录制中 / 不支持录像），取景区域本身轻点/长按也可触发。确认页才有左上「< 返回」回取景与右下「发送」。JSR-135 不提供通用的闪光灯/画面比例/美颜/切换摄像头 API，所以这些按钮不显示也不做假开关。返回键在确认页也回取景；离页释放 Player。拍照走 `Session.sendImage`，录像走 `Session.sendVideo`（`Segment.videoSegment`，base64://，不设体积上限），本地气泡显示 `[视频]`。KEmulator 本机摄像头执行器不可用时会显示「相机不可用」，真机/可用 webcam 才能验证真正取景/录像。
+  - `CameraScreen`：用 `capture://video` + `VideoControl.USE_DIRECT_VIDEO` 在 UIManager Canvas 上取景（失败退 `capture://image` 且禁用录像）；轻点拍一张（`getSnapshot`），按住超过 350ms 用 `RecordControl` 录像、松手 stop+commit；录像最长 60 秒、不设体积上限。拍照确认页展示 JPEG，录像确认页用 Player + VideoControl `setLoopCount(-1)` 循环回放；取景页顶部只显示「拍摄」；底部左侧是 X 取消（回聊天）、中间是圆形快门（点按照片/长按录像/松手停止）、上方一行提示（轻点拍照 · 长按录像 / 录制中 / 不支持录像），取景区域本身轻点/长按也可触发。确认页才有左上「< 返回」回取景与右下「发送」。JSR-135 不提供通用的闪光灯/画面比例/美颜/切换摄像头 API，所以这些按钮不显示也不做假开关。返回键在确认页也回取景；离页释放 Player。拍照走 `Session.sendImage`，录像直接写 JSR-75 临时文件（`FileUtil.createTempFile`），确认页用 `FileConnection` 的 `InputStream` 循环回放；发送走 `Session.sendVideoFile` → `FileStreamPayload` → `Api.callStream` → `OneBotWs` 分片流，发送完成后由 `FileStreamPayload.close()` 删除临时文件。取消录像/返回/离页都会中止并删除临时文件；不再有不限大小的 `ByteArrayOutputStream` 录像。本地气泡仍显示 `[视频]`。KEmulator 本机摄像头执行器不可用时会显示「相机不可用」，真机/可用 webcam 才能验证真正取景/录像。
   - 语音模式：按住语音条录音，松手发送；上滑 >40px 显示「松开 取消」并取消；最长 60s；上限 512KB；录音失败弹「录音失败/不支持」文案；退出页面/隐藏会取消并丢弃迟到回调。
   - 语音模式下 `+` 随输入框/发送按钮一起隐藏；选择模式使用底部选择栏，不绘制输入栏。
   - 焦点：发送后、表情/收藏后、点消息区后要把焦点回输入框（语音模式不要抢按钮焦点），否则键盘输入不进去。
@@ -457,6 +459,7 @@ type bin\J2QQ.jad                       :: 应含 MIDlet-Permissions(socket/http
 31. 清库前无标记、或先删 self 后删 chats，都会有掉电窗口：会丢旧 self 后无法识别残留聊天。当前顺序 + `j2qq_invalid` 标记不要改回去。
 32. 500 条窗口满时必须停止历史分页；不要沿用“前插后再从头部裁掉”的循环。
 33. WS 掩码解码的偏移不能用 `remaining - got` 反推：读大帧分多次 read 时它会变成错误相位，导致整段字节错位；`WsFrame.Payload` 现在用当前帧内已读字节数 `consumed` 做掩码偏移，并在续帧重置。`WsFrameSelfTest` 的 50KB 流式掩码帧用例覆盖此路径。
+34. 流式文本帧不能在一把锁里整段写完：`OneBotWs.sendTextStream` 必须按 32KB 分片，每片写完释放锁，心跳/Pong 才能插入；分片期间 `fragmentedSend` 拒绝普通数据帧。若把整段写回一个锁，1MB/慢网就能把 `writeFrame(OP_PING)` 堵到整个发送结束（实测 3029ms → 分片后 105ms）。
 
 ## 11. 修改流程和完成判据
 
@@ -486,7 +489,8 @@ type bin\J2QQ.jad                       :: 应含 MIDlet-Permissions(socket/http
 - 图片发送进度/上限提示：现在超过 400KB 直接失败；每会话最多保留 500 条消息（到顶后不能继续翻更早页）、ChatScreen 缓存目标 24 个（界面栈里和有待发消息的页面不逐出，极端情况下可超过 24），`ImageLoader` 缓存按 2MB/2MB 上限淘汰。
 - 语音播放依赖 JSR-135 与设备音频解码器：优先 `get_record` 转码；协议端不支持时只能直链播放 AMR/WAV/MP3，SILK 无法在客户端解码。录音只在真机上可验证（KEmulator 无 `capture://audio`）。
 - 消息提示音只控制 J2QQ 自己的 `playTone` 音量，不改系统铃声音量，也无法可靠检测手机是否静音/振动；设备没有 JSR-135 tone 时静默不响。
-- WS 大字段流式发送基础设施已完成（`StreamPayload`/`TextStream`/`StreamSender`/`Api.callStream`/`WsFrame.writeStreamFrame`），但 `Session.sendVideo`、CameraScreen 的录像仍走旧的内存 `byte[]`/`base64` 路径，尚未切换；下一步才是文件源和播放器接入。
+- WS 分片流式发送和录像落盘已接入（`StreamPayload`/`FileStreamPayload`/`TextStream`/`StreamSender`/`Api.callStream`/`WsFrame.writeFragment`/`Session.sendVideoFile`/`CameraScreen`）；`Session.sendVideo(byte[])` 仍保留旧的内存 Base64 入口但相机路径不再使用。
+- 真实协议端实测（SnowLuma 2.4.2）：WebSocket 分片可被接受；2 秒测试视频（约 1MB）已成功发送（message_id=595497121）。1.3GB 原始视频（Base64 约 1.82G 字符）在 `maxPayloadBytes=2GiB` 下仍于 SnowLuma 的 JS 入站动作处理阶段失败（V8 单字符串上限 `0x1fffffe8`≈512M 字符）；当前单条 Base64 JSON 发送的原始视频上限约 384MiB。接收事件/媒体下载不受该字符串上限约束。
 - 相机页（`CameraScreen`）实时取景、点按照片、长按录像，拍照/录像确认页均支持左上返回、右下发送；依赖设备 MMAPI 摄像头与 JAD 的 `VideoControl.getSnapshot` 授权。KEmulator 本机摄像头执行器不可用（显示「相机不可用」），取景/录像/确认页/视频发送链路只做了代码与构建验证，真机/可用 webcam 待验；视频发送依赖协议端接受 `video` 的 base64 段。
 - 接收到的 `at` 段仍只显示 `@QQ号`，没有解析群成员昵称；发送端长按头像已可组装真正的 `at` 段（输入框里显示 `@昵称 `）。
 - GIF 不支持聊天列表自动播放。全屏看图会尝试设备 MMAPI 的 `image/gif` 原生播放（源码 `NativeGifPlayer`）；设备不支持时只显示首帧并提示。KEmulator 的 MMAPI 不支持 `image/gif`。

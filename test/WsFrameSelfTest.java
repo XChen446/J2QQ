@@ -219,15 +219,35 @@ public class WsFrameSelfTest {
 
         byte[] key = { 0x11, 0x22, 0x33, 0x44 };
         ByteArrayOutputStream bo = new ByteArrayOutputStream();
-        WsFrame.writeStreamFrame(bo, WsFrame.OP_TEXT, ts, key);
+        byte[] buf = new byte[10000];
+        long pos = 0;
+        boolean first = true;
+        while (true) {
+            int n = ts.read(buf, 0, buf.length);
+            if (n < 0) {
+                break;
+            }
+            if (n == 0) {
+                continue;
+            }
+            boolean last = pos + n >= ts.length();
+            WsFrame.writeFragment(bo, last, first ? WsFrame.OP_TEXT : WsFrame.OP_CONTINUATION,
+                    buf, 0, n, key);
+            pos += n;
+            first = false;
+            if (last) {
+                break;
+            }
+        }
         WsFrame.FrameReader fr = new WsFrame.FrameReader(
                 new ByteArrayInputStream(bo.toByteArray()));
         WsFrame.Frame f = fr.next();
-        check("流式帧声明 64 位长度", f.length == expectedBytes.length);
+        check("分片首帧 FIN=0 / opcode=TEXT",
+                !f.fin && f.opcode == WsFrame.OP_TEXT);
         byte[] back = readAll(f.payload);
-        check("流式帧载荷逐字节等于 prefix+Base64+suffix",
+        check("多分片重组的载荷逐字节等于 prefix+Base64+suffix",
                 java.util.Arrays.equals(expectedBytes, back));
-        check("流式帧后无多余帧", fr.next() == null);
+        check("分片消息后无多余帧", fr.next() == null);
     }
 
     private static final class BytesPayload implements StreamPayload {

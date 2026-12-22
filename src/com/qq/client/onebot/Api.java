@@ -517,6 +517,22 @@ public final class Api {
         return call("send_group_msg", p, sink);
     }
 
+    public String sendPrivateStream(long userId, Vector message, Sink sink,
+            StreamPayload payload) {
+        Hashtable p = params();
+        putLong(p, "user_id", userId);
+        p.put("message", message);
+        return callStream("send_private_msg", p, sink, payload);
+    }
+
+    public String sendGroupStream(long groupId, Vector message, Sink sink,
+            StreamPayload payload) {
+        Hashtable p = params();
+        putLong(p, "group_id", groupId);
+        p.put("message", message);
+        return callStream("send_group_msg", p, sink, payload);
+    }
+
     public String deleteMsg(long messageId, Result cb) {
         Hashtable p = params();
         putLong(p, "message_id", messageId);

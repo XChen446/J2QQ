@@ -13,9 +13,11 @@ import com.qq.client.model.GroupMember;
 import com.qq.client.model.Message;
 import com.qq.client.model.Presence;
 import com.qq.client.net.Base64;
+import com.qq.client.net.FileStreamPayload;
 import com.qq.client.net.Json;
 import com.qq.client.net.NotifyTone;
 import com.qq.client.net.OneBotWs;
+import com.qq.client.net.StreamPayload;
 import com.qq.client.onebot.Api;
 import com.qq.client.onebot.EventParser;
 import com.qq.client.onebot.HttpApi;
@@ -1077,10 +1079,41 @@ public class Session implements OneBotWs.Listener {
         return true;
     }
 
+    /**
+     * 从本地临时文件发视频:payload 交给 Api/OneBotWs 按块读并分片发送,
+     * 不在客户端构造整段 Base64 字符串。发送完成/失败后由 Api 关闭源(并删除临时文件)。
+     */
+    public boolean sendVideoFile(String key, String fileUrl, String localId) {
+        if (fileUrl == null || fileUrl.length() == 0) {
+            return false;
+        }
+        Api a = api;
+        if (a == null || !selfVerified) {
+            postEvent(EVT_SEND_FAIL, new String[] { localId,
+                    a == null ? "未连接" : "尚未确认账号" });
+            return false;
+        }
+        FileStreamPayload payload;
+        try {
+            payload = new FileStreamPayload(fileUrl, true);
+        } catch (Throwable t) {
+            postEvent(EVT_SEND_FAIL, new String[] { localId, "打开视频失败" });
+            return false;
+        }
+        sendVia(a, key, Segment.videoSegment(Api.streamRef()), localId, payload);
+        return true;
+    }
+
     private void sendVia(Api a, final String key, Vector segs, final String localId) {
+        sendVia(a, key, segs, localId, null);
+    }
+
+    private void sendVia(Api a, final String key, Vector segs, final String localId,
+            StreamPayload payload) {
         final int epoch = dataEpoch;
         long id = Friend.idOf(key);
         if (id <= 0L) {
+            closePayload(payload);
             postEvent(EVT_SEND_FAIL, new String[] { localId, "无效会话" });
             return;
         }
@@ -1106,9 +1139,26 @@ public class Session implements OneBotWs.Listener {
             }
         });
         if (isGroup(key)) {
-            a.sendGroup(id, segs, sink);
+            if (payload != null) {
+                a.sendGroupStream(id, segs, sink, payload);
+            } else {
+                a.sendGroup(id, segs, sink);
+            }
         } else {
-            a.sendPrivate(id, segs, sink);
+            if (payload != null) {
+                a.sendPrivateStream(id, segs, sink, payload);
+            } else {
+                a.sendPrivate(id, segs, sink);
+            }
+        }
+    }
+
+    private static void closePayload(StreamPayload payload) {
+        if (payload != null) {
+            try {
+                payload.close();
+            } catch (Throwable ignored) {
+            }
         }
     }
 

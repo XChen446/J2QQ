@@ -51,6 +51,7 @@ public class QzoneScreen extends Screen {
     private boolean commentsMore;
     private boolean commentPaging;
     private int commentTotal = -1;
+    private boolean commentNoProgress;
     private String commentError = "";
     private boolean pressDetailMore;
     private int detailMoreTop = -1;
@@ -176,6 +177,7 @@ public class QzoneScreen extends Screen {
         commentsMore = false;
         commentPaging = false;
         commentTotal = -1;
+        commentNoProgress = false;
         commentError = "";
         detailError = "";
         title = "空间详情";
@@ -229,6 +231,7 @@ public class QzoneScreen extends Screen {
                         QzoneDetail d = QzoneParser.parseDetail(data);
                         commentError = "";
                         commentTotal = d.commentNum;
+                        commentNoProgress = !reset && d.comments.size() == 0;
                         if (reset) {
                             comments.removeAllElements();
                         }
@@ -398,6 +401,13 @@ public class QzoneScreen extends Screen {
         } else if (detailError != null && detailError.length() > 0) {
             g.setColor(UI.C_RED);
             g.drawString(UI.cut(detailError, 30), 14, y, Graphics.TOP | Graphics.LEFT);
+        } else if (comments.size() == 0 && commentTotal > 0) {
+            detailMoreTop = y;
+            g.setFont(UI.F_SMALL);
+            g.setColor(UI.C_ACCENT);
+            g.drawString("加载评论（0 / " + commentTotal + "）", 14, y + 8,
+                    Graphics.TOP | Graphics.LEFT);
+            y += 26;
         } else if (comments.size() == 0) {
             g.setColor(UI.C_DIM);
             g.drawString("还没有评论", 14, y, Graphics.TOP | Graphics.LEFT);
@@ -431,7 +441,9 @@ public class QzoneScreen extends Screen {
             detailMoreTop = y;
             g.setFont(UI.F_SMALL);
             g.setColor(UI.C_ACCENT);
-            g.drawString("加载更多评论（已显示 " + comments.size() + " / "
+            g.drawString(commentNoProgress
+                    ? "本页没有新评论，点按重试"
+                    : "加载更多评论（已显示 " + comments.size() + " / "
                     + (commentTotal < 0 ? "?" : Integer.toString(commentTotal)) + "）",
                     14, y + 8, Graphics.TOP | Graphics.LEFT);
             y += 26;
@@ -505,7 +517,7 @@ public class QzoneScreen extends Screen {
                 h0 += 26;
             }
         } else {
-            h0 += 22;
+            h0 += commentTotal > 0 ? 26 : 22;
         }
         return h0;
     }
@@ -937,7 +949,7 @@ public class QzoneScreen extends Screen {
                 pressComment = (QzoneComment) commentOwners.elementAt(ci);
                 return;
             }
-            if (commentsMore && !commentPaging && comments.size() > 0
+            if (commentsMore && !commentPaging
                     && detailMoreTop >= 0 && py >= detailMoreTop && py < detailMoreTop + 44) {
                 pressDetailMore = true;
             }

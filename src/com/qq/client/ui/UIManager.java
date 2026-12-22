@@ -31,7 +31,7 @@ public class UIManager extends Canvas {
     private boolean alertHasCancel;
     private int alertButtonTop = -1;
     private boolean swallowPointerRelease;
-    private boolean swallowKeyRepeat;
+    private int swallowKeyCode = Integer.MIN_VALUE;
 
     // 原生编辑器回写目标
     private Object editorTag = null;
@@ -232,7 +232,7 @@ public class UIManager extends Canvas {
             if (keyCode == -7) {
                 dismissAlert(false);
             } else if (keyCode == -6 || getGameAction(keyCode) == Canvas.FIRE) {
-                swallowKeyRepeat = true;
+                swallowKeyCode = keyCode;
                 dismissAlert(true);
             }
             return;
@@ -243,11 +243,16 @@ public class UIManager extends Canvas {
     }
 
     protected void keyRepeated(int keyCode) {
-        if (swallowKeyRepeat) {
-            swallowKeyRepeat = false;
+        if (swallowKeyCode != Integer.MIN_VALUE) {
             return;
         }
         keyPressed(keyCode);
+    }
+
+    protected void keyReleased(int keyCode) {
+        if (keyCode == swallowKeyCode) {
+            swallowKeyCode = Integer.MIN_VALUE;
+        }
     }
 
     protected void pointerPressed(int x, int y) {

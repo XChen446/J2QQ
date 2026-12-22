@@ -160,7 +160,7 @@ public class OneBotWs implements Runnable, BoundSender {
     public void stop() {
         wantOpen = false;
         hbAlive = false;
-        closeSocket();
+        abortConnection();
         Thread t = heartbeat;
         if (t != null) {
             t.interrupt();
@@ -171,6 +171,28 @@ public class OneBotWs implements Runnable, BoundSender {
     /** 握手完成且 socket 还活着 */
     public boolean ready() {
         return wantOpen && handshaked && conn != null;
+    }
+
+    /** 主动断网不能等正在阻塞的写锁；先摘连接并关闭旧 socket。 */
+    private void abortConnection() {
+        handshaked = false;
+        connToken = new Object();
+        SocketConnection c = conn;
+        conn = null;
+        if (c != null) {
+            try {
+                c.close();
+            } catch (Throwable ignored) {
+            }
+        }
+        in = null;
+        out = null;
+    }
+
+    private synchronized void closeSocketFor(Object token) {
+        if (token == connToken) {
+            closeSocket();
+        }
     }
 
     private synchronized void closeSocket() {
@@ -568,8 +590,8 @@ public class OneBotWs implements Runnable, BoundSender {
             }
         } catch (Throwable t) {
             synchronized (this) {
-                // 可能已经写出半条分片消息;继续复用会让下一条 JSON 落进残帧里。
-                closeSocket();
+                // 可能已经写出半条分片消息;只处理原连接，不能误关新连接。
+                closeSocketFor(token);
                 fragmentedSend = false;
             }
             if (t instanceof IOException) {

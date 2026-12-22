@@ -182,14 +182,28 @@ public final class Api {
         return callStream(action, params, cb == null ? null : collect(cb), stream);
     }
 
+    public Object connectionToken() {
+        return out instanceof BoundSender ? ((BoundSender) out).connectionToken() : null;
+    }
+
+    /** 使用调用方在点击时绑定的物理连接令牌入队。 */
+    public String callBound(String action, Hashtable params, Result cb, Object token) {
+        return enqueue(action, params, cb == null ? null : collect(cb), null, token);
+    }
+
     private String enqueue(String action, Hashtable params, Sink sink, StreamPayload stream) {
+        return enqueue(action, params, sink, stream, null);
+    }
+
+    private String enqueue(String action, Hashtable params, Sink sink, StreamPayload stream,
+            Object explicitToken) {
         Pending p = new Pending();
         p.action = action;
         p.params = params;
         p.sink = sink;
         p.stream = stream;
-        p.boundToken = out instanceof BoundSender
-                ? ((BoundSender) out).connectionToken() : null;
+        p.boundToken = explicitToken != null ? explicitToken
+                : (out instanceof BoundSender ? ((BoundSender) out).connectionToken() : null);
         boolean accepted = false;
         synchronized (lock) {
             if (running) {

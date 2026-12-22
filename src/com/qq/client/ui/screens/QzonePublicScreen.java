@@ -30,6 +30,7 @@ public class QzonePublicScreen extends Screen {
     private int pressScroll;
     private int pressIndex = -1;
     private boolean pressMore;
+    private boolean pressRetry;
     private boolean dragged;
     private String responseError = "";
     private QzoneRawFeed menuFeed;
@@ -70,6 +71,9 @@ public class QzonePublicScreen extends Screen {
     public void onEvent(int evt, Object data) {
         if (evt == Session.EVT_BYE) {
             loading = false;
+            if (feeds.size() == 0) {
+                error = "连接已断开，点按重试";
+            }
             repaint();
         }
     }
@@ -190,7 +194,8 @@ public class QzonePublicScreen extends Screen {
         } else if (error.length() > 0) {
             g.setColor(UI.C_RED);
             g.setFont(UI.F_SMALL);
-            g.drawString(UI.cut(error, 30), w / 2, y + 6, Graphics.TOP | Graphics.HCENTER);
+            g.drawString(UI.cut(error, 26) + "  点按重试", w / 2, y + 6,
+                    Graphics.TOP | Graphics.HCENTER);
         } else if (hasMore) {
             g.setColor(UI.C_ACCENT);
             g.setFont(UI.F_SMALL);
@@ -214,6 +219,7 @@ public class QzonePublicScreen extends Screen {
         pressScroll = scrollPx;
         pressIndex = -1;
         pressMore = false;
+        pressRetry = false;
         dragged = false;
         if (py < UI.TITLE_H) {
             if (px < 30) {
@@ -221,6 +227,10 @@ public class QzonePublicScreen extends Screen {
                     ui.back();
                 }
             }
+            return;
+        }
+        if (feeds.size() == 0 && error.length() > 0 && py >= h - 40) {
+            pressRetry = true;
             return;
         }
         int top = UI.TITLE_H + 4;
@@ -269,7 +279,13 @@ public class QzonePublicScreen extends Screen {
             return;
         }
         if (!dragged) {
-            if (pressMore) {
+            if (pressRetry) {
+                if (homeMode) {
+                    loadFeeds(true);
+                } else {
+                    loadCapabilities();
+                }
+            } else if (pressMore) {
                 loadFeeds(false);
             } else if (pressIndex >= 0 && pressIndex < feeds.size()) {
                 menuFeed = (QzoneRawFeed) feeds.elementAt(pressIndex);
@@ -283,6 +299,7 @@ public class QzonePublicScreen extends Screen {
         pressY = -1;
         pressIndex = -1;
         pressMore = false;
+        pressRetry = false;
     }
 
     protected void menuSelected(int index, String label) {

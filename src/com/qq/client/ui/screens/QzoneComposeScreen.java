@@ -175,6 +175,7 @@ public class QzoneComposeScreen extends Screen {
         status = "";
         repaint();
         final int epoch = session.connectionEpoch();
+        final Object connToken = session.qzoneConnectionToken();
         final String textFinal = text;
         final int rightFinal = RIGHTS[privacyIndex];
         // 图片编码移到工作线程，避免在 UI 线程整批 Base64。
@@ -219,7 +220,7 @@ public class QzoneComposeScreen extends Screen {
                         // 真正的入队/JSON 序列化/写网络在后台线程；UI 线程只做页面校验。
                         new Thread(new Runnable() {
                             public void run() {
-                                session.requestQzoneAtEpoch("send_qzone_msg", p, epoch,
+                                session.requestQzoneBound("send_qzone_msg", p, connToken, epoch,
                                         new Api.Result() {
                                     public void onResult(final Object data, final boolean ok,
                                             final String message) {

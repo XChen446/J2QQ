@@ -831,6 +831,17 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - 提示手势：`UIManager.alert/confirm` 调用当前页 `onAlert()`；设置页在提示接管时保存当前音量并清空手势。
 - 验证：`check.bat` 425 项通过；`build.bat` 通过；jar 572751 bytes、337 class。
 
+## 8.52 第四轮审查修复
+
+- 长按确认键：确认框确认后记录 keyCode，`keyRepeated` 在该键释放前全部吞掉；`keyReleased` 清理。方向键仍忽略。
+- 发布绑定：点击发布时保存 `qzoneConnectionToken` 和代次；编码完成后用 `requestQzoneBound` 按原 token 入队；自动重连会递增 `dataEpoch`，旧草稿无法拿新 token。
+- 断网不阻塞：`OneBotWs.stop()` 改为 `abortConnection()`，先摘 socket 并关闭，不等待写锁；流式失败清理用 `closeSocketFor(token)`，只处理原连接。
+- 后台首页：`QzonePublicScreen.onEvent(EVT_BYE)` 在空列表时给“连接已断开，点按重试”，底部触摸可重新发能力/首页请求。
+- 评论空页：首批为空但 `comment_num>0` 时页脚显示「加载评论（0 / n）」并可点；空续页显示「本页没有新评论，点按重试」，计数统一使用详情 `comment_num`。
+- 发布线程：编码完成后的入队/序列化/网络写入放到工作线程，UI 线程只校验页面和代次。
+- 提示手势：`onAlert()` 保存设置页当前音量并清空滑条状态。
+- 验证：`check.bat` 425 项通过；`build.bat` 通过；jar 573827 bytes、337 class。
+
 ## 9. 合规
 
 桥接版用第三方协议登录 QQ 有封号风险（链路已退役，但风险说明仍适用于协议端一侧），

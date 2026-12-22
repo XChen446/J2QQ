@@ -440,6 +440,7 @@ public class Session implements OneBotWs.Listener {
     public void onClose(String reason) {
         connecting = false;
         selfVerified = false;
+        dataEpoch++;
         Api a = api;
         if (a != null) {
             a.reset("连接已断开");
@@ -1396,6 +1397,31 @@ public class Session implements OneBotWs.Listener {
             return "";
         }
         return a.call(action, params, cb);
+    }
+
+    /** 当前物理连接的发送令牌；没有连接时为 null。 */
+    public Object qzoneConnectionToken() {
+        Api a = api;
+        return a == null ? null : a.connectionToken();
+    }
+
+    /** 点击发布时绑定的连接令牌；编码完成后按这个令牌入队。 */
+    public String requestQzoneBound(String action, Hashtable params, Object token, int expectedEpoch,
+            Api.Result cb) {
+        Api a = api;
+        if (a == null || !selfVerified) {
+            if (cb != null) {
+                cb.onResult(null, false, a == null ? "未连接" : "尚未确认账号");
+            }
+            return "";
+        }
+        if (expectedEpoch != dataEpoch || token == null) {
+            if (cb != null) {
+                cb.onResult(null, false, "连接已变更，请重试");
+            }
+            return "";
+        }
+        return a.callBound(action, params, cb, token);
     }
 
     /** 只在发起请求时的连接代次仍然有效时入队；换号/重连后旧草稿不能落到新连接。 */

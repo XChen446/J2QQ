@@ -736,7 +736,7 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 
 ## 8.41 空间动态只读阶段
 
-- 入口：「我的」→「空间动态」，`MeTab.ROWS` 新增一行，打开 `QzoneScreen`。
+- 入口：当时为「我的」→「空间动态」；§8.47 起已统一为底部「空间」标签 →「空间动态」，`MeTab` 不再保留 QZone 行。打开 `QzoneScreen`。
 - 数据：`Session.requestQzone(action, params, Api.Result)` 统一转发 QZone 扩展 action；`QzoneParser` 把 `get_qzone_feeds` 转成 `QzoneFeedPage/QzoneFeed`，从 `get_qzone_msg_detail` 转成 `QzoneDetail/QzoneComment`。
 - UI：好友动态每页 5 条，卡片显示头像/昵称/时间/正文/图片/点赞评论数；点卡片进详情，详情显示正文、图片和一级评论；忽略上游预渲染 HTML。`like_count/comment_count` 缺失显示「—」，无 `tid` 不请求详情。
 - 测试：新增 `QzoneSelfTest` 16 项 schema fixture 断言（feeds、detail、msg_list、profile）；`check.bat` 总断言 421；jar 498560 bytes、280 个 class，均 ≤48，无 MethodParameters/CLDC 禁用引用/内置 javax/microedition。
@@ -744,7 +744,7 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 
 ## 8.42 我的空间与发说说阶段
 
-- 入口：「我的」新增「我的空间」→ `QzoneOwnScreen`。
+- 入口：当时为「我的」→「我的空间」；§8.47 起为底部「空间」→「我的空间」→ `QzoneOwnScreen`。
 - 资料/列表：`get_qzone_profile` 显示 name/description（无访客量）；`get_qzone_msg_list` 每页 5 条自己的说说，显示正文/图片/时间/评论数/仅自己可见；空列表有明确空状态。
 - 操作：点说说弹菜单「删除这条说说 / 改为所有人可见或仅自己可见 / 取消」，调用 `delete_qzone_msg` / `set_qzone_msg_right`（1/64），成功刷新。
 - 发说说：`QzoneComposeScreen` 用 `Field` + 原生 TextBox 输入正文；`PickerScreen` 最多 9 张图，以 `base64://` 放进 `send_qzone_msg.images`；可见范围 1/4/64；空正文拒绝；成功后返回并刷新。
@@ -766,15 +766,7 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 
 ## 8.45 空友爱看推荐流可用子集
 
-- 入口：「我的」新增「空友爱看」→ `QzonePublicScreen`。
-- 能力：`get_qzone_public_capabilities` 失败时显示明确错误；成功则 `get_qzone_public_feeds` cursor 分页。
-- 数据：原始 cell feed 只解出作者 uin/nick 和 feed_id；不猜正文/图片，列表只展示作者与句柄。
-- 操作：点条目弹「推 / 赞 / 关注 / 取消」，调用 `set_qzone_public_upvote/like/follow`，raw feed 原样回传。
-- 验证：`check.bat` 422 项全过；`build.bat` 通过；jar 548035 bytes、323 class。真实推荐流仍受 QZone cookie 超时阻塞；主页完整动态 `get_qzone_home_feeds` 尚未接入。
-
-## 8.45 空友爱看推荐流可用子集
-
-- 入口：「我的」新增「空友爱看」→ `QzonePublicScreen`。
+- 入口：当时为「我的」→「空友爱看」；§8.47 起为底部「空间」→「空友爱看」→ `QzonePublicScreen`。
 - 能力：`get_qzone_public_capabilities` 失败时明确报错；成功则 `get_qzone_public_feeds` cursor 分页。
 - 数据：原始 cell feed 只解出 `cell_user_info.user.uin/nick` 与 `cell_common.union_id.feed_id`，不猜正文/图片；列表只显示作者和 feed 句柄。
 - 操作：点条目弹「推 / 赞 / 关注 / 取消」，分别调 `set_qzone_public_upvote/like/follow`，raw feed 原样回传。
@@ -782,7 +774,7 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 
 ## 8.46 主页动态原始 feed 子集
 
-- 入口：「我的」新增「主页动态」→ `QzonePublicScreen(true)`。
+- 入口：当时为「我的」→「主页动态」；§8.47 起为底部「空间」→「主页动态」→ `QzonePublicScreen(true)`。
 - 数据：`get_qzone_home_feeds` 分页；原始 feed 只解出 `cell_user_info.user.uin/nick` 与 `cell_common.union_id`，列表只展示作者与句柄；正文/图片字段未猜。
 - 分享：条目菜单「分享到聊天 / 取消」，用 raw feed 直接调 `get_qzone_share_ark`；requires_confirmation 时不发送；否则 `ForwardPickerScreen` + JSON 卡片。
 - 验证：`check.bat` 422 项全过；`build.bat` 通过；jar 553238 bytes、328 class。真实主页动态仍受 QZone cookie 超时阻塞。
@@ -808,6 +800,13 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - 发说说：图片 Base64 编码移到工作线程；发布中锁住选图与可见范围切换。
 - 测试：`QzoneSelfTest` 增加 raw feed 透传断言，总断言 423；`check.bat` / `build.bat` 通过；jar 563177 bytes、330 class。
 - 仍未验证：真实 cookie 下的读写、真机小屏触控和内存峰值、分享确认后的真实发送。
+
+## 8.49 评论分页追加
+
+- `QzoneScreen` 详情新增 `requestDetail(feed, pos, reset)`；首批 20 条后若 `comments.size() < commentCount` 且返回满页，页脚显示「加载更多评论（已显示 x / y）」。
+- 点击页脚调用 `get_qzone_msg_detail` 的 `pos=comments.size()`，结果追加到评论列表；`loading/commentPaging` 防重入，`detailSeq` 与 `connectionEpoch` 继续拦截迟到回执。
+- 页脚命中矩形由绘制时记录的 `detailMoreTop` 决定，不再按屏幕底部猜测；未加载时显示「已显示全部评论（n）」。
+- 验证：`check.bat` 423 项通过；`build.bat` 通过；jar 563707 bytes、330 class；真实评论翻页需 cookie 环境。
 
 ## 9. 合规
 

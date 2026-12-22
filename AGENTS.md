@@ -371,6 +371,7 @@ j2qq/
 - 空间动态（阶段 1，只读）：「空间」→「空间动态」打开 `QzoneScreen`；`get_qzone_feeds` 每页 5 条，卡片显示头像/昵称/时间/正文/图片/点赞评论数；点卡片用 `get_qzone_msg_detail` 拉一级评论。`QzoneParser` 只取结构化字段、忽略 `html`；`like_count/comment_count` 为 null 显示「—」，`tid` 为空不请求详情。`Session.requestQzone` 是通用扩展 action 入口，回调在 WS 线程，页面自己切回 UI。
 - 我的空间（阶段 2）：「空间」→「我的空间」→ `QzoneOwnScreen`；`get_qzone_profile` 显示名称/说明，`get_qzone_msg_list` 每页 5 条自己的说说；点说说弹菜单删除（`delete_qzone_msg`）或公开/仅自己（`set_qzone_msg_right`，1/64）。「发说说」→ `QzoneComposeScreen`：`Field` + 原生 TextBox，`PickerScreen` 选图最多 9 张以 `base64://` 放进 `send_qzone_msg.images`，可见范围 1/4/64；成功后刷新。视频说说没有 action，不做。
 - 空间互动（阶段 3）：详情底部固定「赞 / 评论」；`like_qzone` 带 tid/target_uin/abstime，点赞成功本地加一（仅反馈）；「评论」→ `QzoneCommentScreen` 用 `comment_qzone` 发一级评论；点评论弹菜单「回复 / 拉黑此人 / 取消」，回复二级评论用 parent_comment_id/parent_comment_uin + reply_uin/reply_name，拉黑调 `set_qzone_ban(target_uin, enable=true)`。`QzoneComment` 增加 parent 字段。
+- 评论分页：详情首批 20 条；返回满页且未达 `comment_num` 时页脚显示「加载更多评论」，点击以 `pos=comments.size()` 续取并追加；`commentPaging` 防重入，`detailSeq/connectionEpoch` 绑定迟到回执。
 - 分享卡片（阶段 4）：详情底部第三键「分享」→ `get_qzone_feed_detail(tid)` 取原始 feed → `get_qzone_share_ark(feed)` 生成 `ark`；若 `requires_confirmation=true` 只显示 notice 不发送；否则用 `ForwardPickerScreen` 选会话，把 `Segment.jsonSegment(ark)` 交给 `Session.sendRawSegments` 发送。主页完整动态/空友爱看推荐流仍待阶段 5。
 - 空友爱看（阶段 5）：「空间」→「空友爱看」→ `QzonePublicScreen`；先 `get_qzone_public_capabilities`，再 `get_qzone_public_feeds` 分页；原始 cell feed 只解析 `cell_user_info.user.uin/nick` 与 `cell_common.union_id.feed_id`，不猜正文/图片；点条目弹「推 / 赞 / 关注 / 取消」，raw feed 原样回传对应 action。主页完整动态尚未接。
 - 主页动态（阶段 6）：「空间」→「主页动态」→ `QzonePublicScreen(true)`；`get_qzone_home_feeds` 分页，解析原始 feed 的作者/feed_id，只展示句柄；点条目弹「分享到聊天 / 取消」，直接用原始 feed 调 `get_qzone_share_ark`，再走 `ForwardPickerScreen` + `Segment.jsonSegment`。原始正文/图片没有稳定结构化 schema，不猜内容。
@@ -416,7 +417,7 @@ check.bat    :: 语法检查 + 423 项离线断言；0-RTT 用例需要环境里
 build.bat    :: stubs -> 编译 -> jar -> ClassFixer -> 校验 -> jad
 ```
 
-- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 8 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言 423：
+- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 9 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言 423：
   - Json 47、WsFrame 43、OneBot 153、Api 52、HttpApi 45、Conversation 15、Voice 18、GifSupport 4、Qzone 20、TLS 28。
 - `build.bat` 七步：stubs → compile client → resources → ClassFixer/ClassCheck → jar + class fix → verify（无 `javax/microedition` + ClassCheck） → jad。
 - 成功标准：`check.bat` 退出 0；`build.bat` 退出 0；生成 `bin/J2QQ.jar` 和 `bin/J2QQ.jad`。

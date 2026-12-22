@@ -45,6 +45,10 @@ public class QzoneScreen extends Screen {
     private boolean hasMore;
     private boolean detailMode;
     private boolean detailLoading;
+    private boolean commentsMore;
+    private boolean commentPaging;
+    private boolean pressDetailMore;
+    private int detailMoreTop = -1;
     private int detailSeq;
     private String nextCursor;
     private String error = "";
@@ -148,21 +152,34 @@ public class QzoneScreen extends Screen {
         detailMode = true;
         detailScroll = 0;
         comments.removeAllElements();
+        commentsMore = false;
+        commentPaging = false;
         detailError = "";
         title = "空间详情";
+        detailSeq++;
         repaint();
         if (!feed.hasTid()) {
             detailError = "这条动态没有可用的说说编号";
             repaint();
             return;
         }
-        detailLoading = true;
-        final int mine = ++detailSeq;
+        requestDetail(feed, 0, true);
+    }
+
+    private void requestDetail(final QzoneFeed feed, final int pos, final boolean reset) {
+        if (!reset && (commentPaging || !commentsMore || !feed.hasTid())) {
+            return;
+        }
+        detailLoading = reset;
+        if (!reset) {
+            commentPaging = true;
+        }
+        final int mine = detailSeq;
         final int epoch = session.connectionEpoch();
         Hashtable p = Api.params();
         p.put("tid", feed.tid);
         p.put("target_uin", new Long(feed.uin));
-        p.put("pos", new Integer(0));
+        p.put("pos", new Integer(pos));
         p.put("num", new Integer(20));
         session.requestQzone("get_qzone_msg_detail", p, new Api.Result() {
             public void onResult(final Object data, final boolean ok, final String message) {
@@ -173,17 +190,21 @@ public class QzoneScreen extends Screen {
                             return;
                         }
                         detailLoading = false;
+                        commentPaging = false;
                         if (!ok) {
                             detailError = message == null ? "评论加载失败" : message;
                             repaint();
                             return;
                         }
                         QzoneDetail d = QzoneParser.parseDetail(data);
-                        comments.removeAllElements();
+                        if (reset) {
+                            comments.removeAllElements();
+                        }
                         for (int i = 0; i < d.comments.size(); i++) {
                             comments.addElement(d.comments.elementAt(i));
                         }
-                        if (d.content != null && d.content.length() > 0
+                        commentsMore = d.comments.size() >= 20 && comments.size() < d.commentNum;
+                        if (reset && d.content != null && d.content.length() > 0
                                 && (feed.content == null || feed.content.length() == 0
                                 || !feed.contentComplete)) {
                             feed.content = d.content;
@@ -306,6 +327,7 @@ public class QzoneScreen extends Screen {
         commentTops.removeAllElements();
         commentHeights.removeAllElements();
         commentOwners.removeAllElements();
+        detailMoreTop = -1;
         if (selected == null) {
             return;
         }
@@ -357,11 +379,23 @@ public class QzoneScreen extends Screen {
                 }
             }
         }
-        if (comments.size() > 0 && selected.commentCount > comments.size()) {
+        if (commentPaging) {
             g.setFont(UI.F_SMALL);
             g.setColor(UI.C_DIM);
-            g.drawString("仅显示首批评论（总数 " + selected.commentCount + "）",
-                    14, y + 8, Graphics.TOP | Graphics.LEFT);
+            g.drawString("评论加载中…", 14, y + 8, Graphics.TOP | Graphics.LEFT);
+            y += 26;
+        } else if (commentsMore) {
+            detailMoreTop = y;
+            g.setFont(UI.F_SMALL);
+            g.setColor(UI.C_ACCENT);
+            g.drawString("加载更多评论（已显示 " + comments.size() + " / "
+                    + selected.commentCount + "）", 14, y + 8, Graphics.TOP | Graphics.LEFT);
+            y += 26;
+        } else if (comments.size() > 0) {
+            g.setFont(UI.F_SMALL);
+            g.setColor(UI.C_DIM);
+            g.drawString("已显示全部评论（" + comments.size() + "）", 14, y + 8,
+                    Graphics.TOP | Graphics.LEFT);
             y += 26;
         }
         g.setClip(0, 0, w, h);
@@ -416,7 +450,9 @@ public class QzoneScreen extends Screen {
                     h0 += commentBlockHeight((QzoneComment) c.replies.elementAt(j), 30);
                 }
             }
-            if (selected.commentCount > comments.size()) {
+            if (commentsMore || commentPaging) {
+                h0 += 26;
+            } else {
                 h0 += 26;
             }
         } else {
@@ -796,6 +832,7 @@ public class QzoneScreen extends Screen {
         pressMore = false;
         pressAction = -1;
         pressComment = null;
+        pressDetailMore = false;
         dragged = false;
         if (py < UI.TITLE_H) {
             if (px < 30) {
@@ -824,6 +861,11 @@ public class QzoneScreen extends Screen {
             int ci = hitComment(py);
             if (ci >= 0 && ci < commentOwners.size()) {
                 pressComment = (QzoneComment) commentOwners.elementAt(ci);
+                return;
+            }
+            if (commentsMore && !commentPaging && comments.size() > 0
+                    && detailMoreTop >= 0 && py >= detailMoreTop && py < detailMoreTop + 44) {
+                pressDetailMore = true;
             }
             return;
         }
@@ -875,7 +917,10 @@ public class QzoneScreen extends Screen {
         if (!dragged) {
             if (pressRefresh) {
                 if (detailMode) {
-                    openDetail(selected);
+                    commentsMore = false;
+                    comments.removeAllElements();
+                    detailSeq++;
+                    requestDetail(selected, 0, true);
                 } else {
                     loadPage(true);
                 }
@@ -893,6 +938,8 @@ public class QzoneScreen extends Screen {
                     } else {
                         openMenu(new String[] { "回复", "拉黑此人", "取消" });
                     }
+                } else if (pressDetailMore) {
+                    requestDetail(selected, comments.size(), false);
                 }
             } else if (pressIndex >= 0 && pressIndex < feeds.size()) {
                 openDetail((QzoneFeed) feeds.elementAt(pressIndex));
@@ -906,6 +953,7 @@ public class QzoneScreen extends Screen {
         pressMore = false;
         pressAction = -1;
         pressComment = null;
+        pressDetailMore = false;
     }
 
     private void postUi(final Runnable r) {

@@ -33,6 +33,9 @@ public class QzoneScreen extends Screen {
     private final Hashtable images = new Hashtable();
     private final Hashtable imagePending = new Hashtable();
     private final Vector comments = new Vector();
+    private final Vector commentTops = new Vector();
+    private final Vector commentHeights = new Vector();
+    private QzoneComment menuComment;
 
     private boolean active;
     private boolean loading;
@@ -280,6 +283,8 @@ public class QzoneScreen extends Screen {
         int top = UI.TITLE_H + 4;
         int bottom = h - 4;
         int y = top - detailScroll;
+        commentTops.removeAllElements();
+        commentHeights.removeAllElements();
         if (selected == null) {
             return;
         }
@@ -325,6 +330,7 @@ public class QzoneScreen extends Screen {
                 QzoneComment c = (QzoneComment) comments.elementAt(i);
                 Vector cl = wrap(c.content, UI.F_SMALL, w - 28, 8);
                 int ch = 18 + cl.size() * (UI.F_SMALL.getHeight() + 1) + 8;
+                int ctop = y;
                 g.setColor(UI.C_LINE);
                 g.drawLine(14, y, w - 14, y);
                 y += 4;
@@ -341,8 +347,107 @@ public class QzoneScreen extends Screen {
                             Graphics.TOP | Graphics.LEFT);
                 }
                 y += ch;
+                commentTops.addElement(new Integer(ctop));
+                commentHeights.addElement(new Integer(y - ctop));
             }
         }
+        drawDetailActions(g);
+    }
+
+    private void drawDetailActions(Graphics g) {
+        int top = h - 44;
+        g.setColor(0xF5F7FA);
+        g.fillRect(0, top, w, 44);
+        g.setColor(UI.C_LINE);
+        g.drawLine(0, top, w, top);
+        g.setColor(UI.C_ACCENT);
+        g.fillRoundRect(12, top + 7, (w - 36) / 2, 30, 7, 7);
+        g.setFont(UI.F_SMALL);
+        g.setColor(0xFFFFFF);
+        g.drawString("赞", 12 + (w - 36) / 4, top + 7 + (30 - UI.F_SMALL.getHeight()) / 2,
+                Graphics.TOP | Graphics.HCENTER);
+        g.setColor(0xE8EDF3);
+        g.fillRoundRect(w / 2 + 6, top + 7, (w - 36) / 2, 30, 7, 7);
+        g.setColor(UI.C_TEXT);
+        g.drawString("评论", w / 2 + 6 + (w - 36) / 4,
+                top + 7 + (30 - UI.F_SMALL.getHeight()) / 2, Graphics.TOP | Graphics.HCENTER);
+    }
+
+    private void likeSelected() {
+        if (selected == null || !selected.hasTid()) {
+            ui.alert("这条动态没有可用编号");
+            return;
+        }
+        Hashtable p = Api.params();
+        p.put("tid", selected.tid);
+        p.put("target_uin", new Long(selected.uin));
+        p.put("abstime", new Long(selected.time));
+        session.requestQzone("like_qzone", p, new Api.Result() {
+            public void onResult(final Object data, final boolean ok, final String message) {
+                postUi(new Runnable() {
+                    public void run() {
+                        if (ok) {
+                            if (selected.likeCount >= 0) {
+                                selected.likeCount++;
+                            }
+                            ui.alert("已点赞");
+                            repaint();
+                        } else {
+                            ui.alert(message == null ? "点赞失败" : message);
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    private void openComment(QzoneComment parent) {
+        ui.push(new QzoneCommentScreen(selected, parent, new QzoneCommentScreen.Listener() {
+            public void onCommented() {
+                openDetail(selected);
+            }
+        }));
+    }
+
+    private int hitComment(int py) {
+        for (int i = 0; i < commentTops.size(); i++) {
+            int top = ((Integer) commentTops.elementAt(i)).intValue();
+            int h0 = ((Integer) commentHeights.elementAt(i)).intValue();
+            if (py >= top && py < top + h0) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    protected void menuSelected(int index, String label) {
+        if (menuComment == null) {
+            return;
+        }
+        if ("回复".equals(label)) {
+            openComment(menuComment);
+        } else if ("拉黑此人".equals(label)) {
+            ban(menuComment);
+        }
+        menuComment = null;
+    }
+
+    private void ban(QzoneComment c) {
+        if (c == null || c.uin <= 0) {
+            return;
+        }
+        Hashtable p = Api.params();
+        p.put("target_uin", new Long(c.uin));
+        p.put("enable", Boolean.TRUE);
+        session.requestQzone("set_qzone_ban", p, new Api.Result() {
+            public void onResult(final Object data, final boolean ok, final String message) {
+                postUi(new Runnable() {
+                    public void run() {
+                        ui.alert(ok ? "已拉黑该用户" : (message == null ? "操作失败" : message));
+                    }
+                });
+            }
+        });
     }
 
     private int cardHeight(QzoneFeed f) {
@@ -513,6 +618,23 @@ public class QzoneScreen extends Screen {
             return;
         }
         if (detailMode) {
+            if (py >= h - 44) {
+                if (px < w / 2) {
+                    likeSelected();
+                } else {
+                    openComment(null);
+                }
+                return;
+            }
+            int ci = hitComment(py);
+            if (ci >= 0 && ci < comments.size()) {
+                menuComment = (QzoneComment) comments.elementAt(ci);
+                if (menuComment.uin > 0 && menuComment.uin == session.qq) {
+                    openMenu(new String[] { "回复", "取消" });
+                } else {
+                    openMenu(new String[] { "回复", "拉黑此人", "取消" });
+                }
+            }
             return;
         }
         int top = UI.TITLE_H + 4;

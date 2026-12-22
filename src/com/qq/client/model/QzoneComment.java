@@ -9,5 +9,8 @@ public class QzoneComment {
     public long time;
     public String content = "";
     public String commentId = "";
+    /** 二级回复所属一级评论；一级评论为空 */
+    public String parentCommentId = "";
+    public long parentCommentUin;
     public Vector replies = new Vector();
 }

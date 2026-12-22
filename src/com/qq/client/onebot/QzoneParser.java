@@ -73,6 +73,8 @@ public final class QzoneParser {
         c.time = Json.lng(h, "time", 0);
         c.content = Json.str(h, "content");
         c.commentId = Json.str(h, "comment_id");
+        c.parentCommentId = Json.str(h, "parent_comment_id");
+        c.parentCommentUin = Json.lng(h, "parent_comment_uin", 0);
         c.replies = comments(Json.vec(h, "replies"));
         return c;
     }

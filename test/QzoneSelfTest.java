@@ -79,6 +79,8 @@ public class QzoneSelfTest {
         check("评论字段", c.uin == 10001L && "A".equals(c.name)
                 && "first".equals(c.content) && "c1".equals(c.commentId));
         check("内联回复 1 条", c.replies.size() == 1);
+        QzoneComment r = (QzoneComment) c.replies.elementAt(0);
+        check("回复 parent 字段", "c1".equals(r.parentCommentId) && r.parentCommentUin == 10001L);
     }
 
     private static void testPostsAndProfile() throws Exception {

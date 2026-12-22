@@ -28,7 +28,7 @@
   3. `src/` 下不存在对 `Protocol` / `NetThread` / `Session.login` 的引用。
 - 当前仓库只有 `src/` 是活代码；旧的客户端/桥/私服/部署脚本留在 `legacy/`，**已 gitignore，不在构建和运行路径中，也绝不作为参考实现**。
 - 已实现功能：私聊/群聊文本、图片、收藏表情、JSR-135 语音发送与播放；输入栏 `+` 的图库/拍摄抽屉；消息提示音(默认关闭，设置里有 0–100 音量滑条)；历史回填和向上分页；撤回；群通知/戳一戳；会话列表 RMS 缓存、消息置顶/免打扰和冷启动近似未读；好友分组、群列表；群头像和群聊发言人；全屏看图；自带 TLS 1.0–1.3（含会话恢复和 0-RTT）；断线重连；后台保活设置；离线演示模式。
-- 唯一门禁是 `check.bat`（当前 421 项断言）；产物只通过 `build.bat` 生成：
+- 唯一门禁是 `check.bat`（当前 422 项断言）；产物只通过 `build.bat` 生成：
   - `bin/J2QQ.jar`：最终 jar；
   - `bin/J2QQ.jad`：含六条权限。
 - 仍然受限或未做的事项见 §12；不要因为“顺手”去补兜底逻辑。
@@ -367,6 +367,7 @@ j2qq/
 - `SettingsScreen`：新增「消息提示音」开关（默认关）与「提示音音量」滑条（0–100，触屏按下/拖动/松开，松开即 `Settings.save()`）；两行都在 `j2qq_upstream` 的末尾两列持久化。旧版本地配置缺列时保持默认关闭/60%。
 - 空间动态（阶段 1，只读）：「我的」→「空间动态」打开 `QzoneScreen`；`get_qzone_feeds` 每页 5 条，卡片显示头像/昵称/时间/正文/图片/点赞评论数；点卡片用 `get_qzone_msg_detail` 拉一级评论。`QzoneParser` 只取结构化字段、忽略 `html`；`like_count/comment_count` 为 null 显示「—」，`tid` 为空不请求详情。`Session.requestQzone` 是通用扩展 action 入口，回调在 WS 线程，页面自己切回 UI。
 - 我的空间（阶段 2）：`MeTab` 新增「我的空间」→ `QzoneOwnScreen`；`get_qzone_profile` 显示名称/说明，`get_qzone_msg_list` 每页 5 条自己的说说；点说说弹菜单删除（`delete_qzone_msg`）或公开/仅自己（`set_qzone_msg_right`，1/64）。「发说说」→ `QzoneComposeScreen`：`Field` + 原生 TextBox，`PickerScreen` 选图最多 9 张以 `base64://` 放进 `send_qzone_msg.images`，可见范围 1/4/64；成功后刷新。视频说说没有 action，不做。
+- 空间互动（阶段 3）：详情底部固定「赞 / 评论」；`like_qzone` 带 tid/target_uin/abstime，点赞成功本地加一（仅反馈）；「评论」→ `QzoneCommentScreen` 用 `comment_qzone` 发一级评论；点评论弹菜单「回复 / 拉黑此人 / 取消」，回复二级评论用 parent_comment_id/parent_comment_uin + reply_uin/reply_name，拉黑调 `set_qzone_ban(target_uin, enable=true)`。`QzoneComment` 增加 parent 字段。
 - QZone 实测阻塞：`get_qzone_profile` / `get_qzone_msg_list` / `get_qzone_feeds` 在 SnowLuma 3000/3002 端口均 25~90 秒超时。源码 `QzoneApi` 先 `getCookies("qzone.qq.com")`，需要被 hook 的 PC QQ 有空间 cookie；手机 QQ 打开空间不解决。真实 feeds 字节数/字段值仍待 cookie 就绪后验证，当前解析测试用 schema fixture。
 - 消息列表：长按会话行(500ms)弹「置顶聊天/消息免打扰」菜单。置顶会话排在最前、行背景略深；免打扰会话保留 `unread`，但行内红点/数字降为灰点且不计入底部 tab 总未读，取消免打扰后恢复。两者都是本地会话设置（无 OneBot 动作、不跨设备同步），随 `Conversation` 写 RMS。
 - `ProfileScreen`：浅蓝渐变封面 + 身份卡（96/80px 头像、昵称、QQ/群号胶囊）。内容在标题栏与底部按钮之间滚动（触摸拖动/上下键）；个人资料显示 QQ 号 / QID / 名片赞 / 性别 / 年龄 / 等级 / 会员 / 个性签名 / 状态 / 注册时间；群资料显示群号 / 成员进度 / 群备注 / 群公告(`group_memo`) / 群简介 / 建群时间 / 群等级 / 全员禁言 / 群文件统计，以及最多 15 个成员头像宫格。从群聊进入成员资料会补群角色 / 群名片 / 群头衔 / 群等级 / 入群时间；点宫格里的成员可继续打开其资料。缺失字段不生成假行。
@@ -405,12 +406,12 @@ j2qq/
 ### 9.1 命令
 
 ```bat
-check.bat    :: 语法检查 + 421 项离线断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP
+check.bat    :: 语法检查 + 422 项离线断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP
 build.bat    :: stubs -> 编译 -> jar -> ClassFixer -> 校验 -> jad
 ```
 
-- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 8 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言 421：
-  - Json 47、WsFrame 43、OneBot 153、Api 52、HttpApi 45、Conversation 15、Voice 18、GifSupport 4、Qzone 16、TLS 28。
+- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 8 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言 422：
+  - Json 47、WsFrame 43、OneBot 153、Api 52、HttpApi 45、Conversation 15、Voice 18、GifSupport 4、Qzone 17、TLS 28。
 - `build.bat` 七步：stubs → compile client → resources → ClassFixer/ClassCheck → jar + class fix → verify（无 `javax/microedition` + ClassCheck） → jad。
 - 成功标准：`check.bat` 退出 0；`build.bat` 退出 0；生成 `bin/J2QQ.jar` 和 `bin/J2QQ.jad`。
 - 手动复核：

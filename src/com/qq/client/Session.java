@@ -127,6 +127,8 @@ public class Session implements OneBotWs.Listener {
     private String boundUpstream = "";
     /** 账号/连接数据代次:旧 HTTP/WS 回调与异步发送结果不得写入新代次 */
     private volatile int dataEpoch;
+    /** HTTP 账号代次：自动重连不清空，换号/主动断网才递增。 */
+    private volatile int httpEpoch;
     /** 收到 get_login_info 并确认 self_id 后才允许发送/认为已登录 */
     private volatile boolean selfVerified;
     /** 首次登录 self_id 与 RMS 缓存一致时,经 UI 线程恢复缓存 */
@@ -272,6 +274,7 @@ public class Session implements OneBotWs.Listener {
 
     public void disconnect() {
         dataEpoch++;
+        httpEpoch++;
         selfVerified = false;
         connecting = false;
         favoritesLoading = false;
@@ -373,7 +376,7 @@ public class Session implements OneBotWs.Listener {
             return;
         }
         if (!ok) {
-            postEvent(EVT_LOGIN_FAIL, "get_login_info 失败: " + message);
+            postEventAt(EVT_LOGIN_FAIL, "get_login_info 失败: " + message, epoch);
             return;
         }
         Hashtable d = Json.map(data);
@@ -391,20 +394,23 @@ public class Session implements OneBotWs.Listener {
                 cachedSelf = ((Long) self[0]).longValue();
             }
         }
+        int resultEpoch = epoch;
         boolean changed = (knownSelfId != 0 && id != knownSelfId)
                 || (first && cachedSelf != 0 && id != cachedSelf)
                 || (first && cachedSelf == 0 && Rms.hasAccountData());
         if (changed) {
             // 同一 Session 换了协议端账号:旧聊天/会话缓存不能混进新账号。
             dataEpoch++; // 丢弃旧连接已经排队的回调/UI 事件
+            httpEpoch++;
+            resultEpoch = dataEpoch;
             selfVerified = false;
             restoreCacheOnLogin = false;
-            postEvent(EVT_ACCOUNT_RESET, null);
+            postEventAt(EVT_ACCOUNT_RESET, null, resultEpoch);
         } else if (first && cachedSelf != 0 && cachedSelf == id) {
             restoreCacheOnLogin = true; // 账号确认后才恢复 RMS 缓存
         }
         knownSelfId = id;
-        postEvent(EVT_LOGIN_OK, new Object[] { new Long(id), nick });
+        postEventAt(EVT_LOGIN_OK, new Object[] { new Long(id), nick }, resultEpoch);
         if (same) {
             // 账号没变:列表/分组/版本沿用内存/RMS,不重复请求
             return;
@@ -1536,7 +1542,7 @@ public class Session implements OneBotWs.Listener {
 
     public int requestHistory(final String key, int count) {
         final int ticket = nextRequestTicket();
-        final int epoch = dataEpoch;
+        final int epoch = httpEpoch;
         long id = Friend.idOf(key);
         HttpApi a = http;
         if (a == null || id <= 0L) {
@@ -1580,7 +1586,7 @@ public class Session implements OneBotWs.Listener {
     public int requestHistoryBefore(final String key, final int count,
                                      String beforeId, long beforeSeq) {
         final int ticket = nextRequestTicket();
-        final int epoch = dataEpoch;
+        final int epoch = httpEpoch;
         final HttpApi a = http;
         if (a == null) {
             postEvent(EVT_HISTORY_OLDER, new Object[] {
@@ -1722,11 +1728,15 @@ public class Session implements OneBotWs.Listener {
     }
 
     void postEvent(final int evt, final Object data) {
-        final int epoch = dataEpoch; // 入队时的数据代次;旧连接的回调到 UI 时自动作废
+        postEventAt(evt, data, dataEpoch);
+    }
+
+    /** 用发起请求时的代次投递；不能使用调用时的当前代次。 */
+    void postEventAt(final int evt, final Object data, final int expectedEpoch) {
         try {
             display.callSerially(new Runnable() {
                 public void run() {
-                    if (epoch != dataEpoch) {
+                    if (expectedEpoch != dataEpoch) {
                         return;
                     }
                     try {
@@ -2022,7 +2032,7 @@ public class Session implements OneBotWs.Listener {
         if (a == null) {
             return;
         }
-        final int epoch = dataEpoch;
+        final int epoch = httpEpoch;
         favoritesLoading = true;
         final Vector acc = new Vector();
         a.fetchCustomFace(50, new Api.Sink() {

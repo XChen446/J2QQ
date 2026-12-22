@@ -31,6 +31,7 @@ public class QzonePublicScreen extends Screen {
     private int pressIndex = -1;
     private boolean pressMore;
     private boolean pressRetry;
+    private int retryTop = -1;
     private boolean dragged;
     private String responseError = "";
     private QzoneRawFeed menuFeed;
@@ -166,6 +167,7 @@ public class QzonePublicScreen extends Screen {
         int top = UI.TITLE_H + 4;
         int bottom = h - 4;
         int y = top - scrollPx;
+        retryTop = -1;
         g.clipRect(2, top, w - 4, bottom - top);
         g.setFont(UI.F_SMALL);
         g.setColor(UI.C_DIM);
@@ -192,6 +194,7 @@ public class QzonePublicScreen extends Screen {
             g.setFont(UI.F_SMALL);
             g.drawString("加载中…", w / 2, y + 6, Graphics.TOP | Graphics.HCENTER);
         } else if (error.length() > 0) {
+            retryTop = y;
             g.setColor(UI.C_RED);
             g.setFont(UI.F_SMALL);
             g.drawString(UI.cut(error, 26) + "  点按重试", w / 2, y + 6,
@@ -229,7 +232,8 @@ public class QzonePublicScreen extends Screen {
             }
             return;
         }
-        if (feeds.size() == 0 && error.length() > 0 && py >= h - 40) {
+        if (feeds.size() == 0 && retryTop >= 0 && py >= retryTop
+                && py < retryTop + 40) {
             pressRetry = true;
             return;
         }

@@ -29,6 +29,7 @@ public class QzoneComposeScreen extends Screen {
     private Field content;
     private int privacyIndex = 2;
     private boolean publishing;
+    private int publishSeq;
     private int seenEpoch;
     private String status = "";
 
@@ -175,6 +176,7 @@ public class QzoneComposeScreen extends Screen {
         status = "";
         repaint();
         final int epoch = session.connectionEpoch();
+        final int mine = ++publishSeq;
         final Object connToken = session.qzoneConnectionToken();
         final String textFinal = text;
         final int rightFinal = RIGHTS[privacyIndex];
@@ -201,7 +203,8 @@ public class QzoneComposeScreen extends Screen {
                 } catch (Throwable t) {
                     postUi(new Runnable() {
                         public void run() {
-                            if (ui.containsScreen(QzoneComposeScreen.this)) {
+                            if (mine == publishSeq
+                                    && ui.containsScreen(QzoneComposeScreen.this)) {
                                 publishing = false;
                                 status = "图片编码失败，请减少图片后重试";
                                 repaint();
@@ -212,6 +215,9 @@ public class QzoneComposeScreen extends Screen {
                 }
                 postUi(new Runnable() {
                     public void run() {
+                        if (mine != publishSeq) {
+                            return;
+                        }
                         if (epoch != session.connectionEpoch()
                                 || !ui.containsScreen(QzoneComposeScreen.this)) {
                             publishing = false;
@@ -226,7 +232,8 @@ public class QzoneComposeScreen extends Screen {
                                             final String message) {
                                         postUi(new Runnable() {
                                             public void run() {
-                                                if (epoch != session.connectionEpoch()
+                                                if (mine != publishSeq
+                                                        || epoch != session.connectionEpoch()
                                                         || !ui.containsScreen(
                                                                 QzoneComposeScreen.this)) {
                                                     return;

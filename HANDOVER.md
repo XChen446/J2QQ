@@ -842,6 +842,16 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - 提示手势：`onAlert()` 保存设置页当前音量并清空滑条状态。
 - 验证：`check.bat` 425 项通过；`build.bat` 通过；jar 573827 bytes、337 class。
 
+## 8.53 第五轮审查修复
+
+- 登录回执：`postEventAt(evt,data,epoch)` 用请求发起时的代次投递；`handleLogin` 的 `EVT_LOGIN_OK`/`EVT_LOGIN_FAIL`/`EVT_ACCOUNT_RESET` 不再用投递时的当前代次。旧登录回执无法在新一代连接上置 `selfVerified=true`。
+- 被动断线：`OneBotWs` 主循环 finally 改为 `abortConnection()`，与主动 `stop()` 共用写锁外的关闭路径；阻塞写不会再卡住关闭。
+- HTTP 账号代次：新增 `httpEpoch`，自动 WS 重连不递增；换号/主动断网才递增。聊天历史（首批与向上翻页）及收藏表情改用 `httpEpoch`，自动重连后能正常结算 loading，换号仍会丢弃旧响应。
+- 主页/推荐重试：重试热区记录绘制时的 `retryTop`，不再固定在屏幕底部。
+- 评论空首屏：只绘制一处「加载评论（0 / n）」页脚，后续分支只在已有评论时绘制，避免两条提示只有下面能点。
+- 发布回调：新增 `publishSeq`，旧操作的回执不能清掉新发布的 `publishing`。
+- 验证：`check.bat` 425 项通过；`build.bat` 通过；jar 574239 bytes、337 class。
+
 ## 9. 合规
 
 桥接版用第三方协议登录 QQ 有封号风险（链路已退役，但风险说明仍适用于协议端一侧），

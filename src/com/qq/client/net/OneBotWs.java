@@ -244,7 +244,7 @@ public class OneBotWs implements Runnable, BoundSender {
                     hb.interrupt();
                 }
                 heartbeat = null;
-                closeSocket();
+                abortConnection();
             }
             if (!wantOpen) {
                 break;

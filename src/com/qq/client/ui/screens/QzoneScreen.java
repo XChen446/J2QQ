@@ -437,7 +437,7 @@ public class QzoneScreen extends Screen {
                 g.drawString("重试加载更多评论", 14, y + 6, Graphics.TOP | Graphics.LEFT);
                 y += 26;
             }
-        } else if (commentsMore) {
+        } else if (commentsMore && comments.size() > 0) {
             detailMoreTop = y;
             g.setFont(UI.F_SMALL);
             g.setColor(UI.C_ACCENT);

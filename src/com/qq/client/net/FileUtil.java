@@ -51,7 +51,12 @@ public final class FileUtil {
             "file:///C:/Data/Others/",
             "file:///E:/Data/Others/",
             "file:///C:/",
-            "file:///E:/"
+            "file:///E:/",
+            // 部分运行时(如 KEmulator)对盘符大小写敏感
+            "file:///c:/Data/Others/",
+            "file:///e:/Data/Others/",
+            "file:///c:/",
+            "file:///e:/"
     };
 
     /** 在可写目录创建唯一临时文件;成功返回 URL,失败 null */
@@ -218,8 +223,10 @@ public final class FileUtil {
             return null;
         }
         String[] dirs = video
-                ? new String[] { "file:///C:/Videos/", "file:///E:/Videos/", "file:///C:/Data/Videos/", "file:///C:/" }
-                : new String[] { "file:///C:/Music/", "file:///E:/Music/", "file:///C:/Data/Music/", "file:///C:/" };
+                ? new String[] { "file:///C:/Videos/", "file:///E:/Videos/", "file:///C:/Data/Videos/", "file:///C:/",
+                        "file:///c:/Videos/", "file:///e:/Videos/", "file:///c:/" }
+                : new String[] { "file:///C:/Music/", "file:///E:/Music/", "file:///C:/Data/Music/", "file:///C:/",
+                        "file:///c:/Music/", "file:///e:/Music/", "file:///c:/" };
         for (int i = 0; i < dirs.length; i++) {
             String saved = copyToDir(sourceUrl, dirs[i], ext);
             if (saved != null) {

@@ -70,6 +70,18 @@ public class Manager {
         public void removePlayerListener(PlayerListener listener) {
         }
 
+        public long getDuration() {
+            return 0;
+        }
+
+        public long getMediaTime() {
+            return 0;
+        }
+
+        public long setMediaTime(long now) {
+            return now;
+        }
+
         public Control getControl(String controlType) {
             return "RecordControl".equals(controlType) ? record : null;
         }

@@ -30,4 +30,10 @@ public interface Player extends Controllable {
     void addPlayerListener(PlayerListener listener);
 
     void removePlayerListener(PlayerListener listener);
+
+    long getDuration();
+
+    long getMediaTime();
+
+    long setMediaTime(long now) throws MediaException;
 }

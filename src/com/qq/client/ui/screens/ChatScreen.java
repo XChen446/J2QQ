@@ -378,8 +378,24 @@ public class ChatScreen extends Screen {
             ui.alert("该媒体没有可用链接");
             return;
         }
-        final boolean video = m.media == Message.MEDIA_VIDEO;
-        ui.push(new MediaPlayerScreen(video ? "视频" : "音频", url, video, m,
+        Vector playlist = new Vector();
+        int index = -1;
+        for (int i = 0; i < msgs.size(); i++) {
+            Message x = (Message) msgs.elementAt(i);
+            if ((x.media == Message.MEDIA_VIDEO || x.media == Message.MEDIA_AUDIO)
+                    && x.mediaUrl != null && x.mediaUrl.length() > 0) {
+                if (x == m) {
+                    index = playlist.size();
+                }
+                playlist.addElement(x);
+            }
+        }
+        if (index < 0) {
+            playlist.removeAllElements();
+            playlist.addElement(m);
+            index = 0;
+        }
+        ui.push(new MediaPlayerScreen(playlist, index,
                 new MediaPlayerScreen.Callback() {
                     public void onForward(Message msg) {
                         if (!selectable(msg)) {

@@ -726,6 +726,14 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - 保存：`FileUtil.copyToSaved` 按 4KB 流式复制到 `C:/Videos/`、`E:/Videos/`、`C:/Data/Videos/` 或 `C:/Music/` 等持久目录；不整段进内存。`其他应用打开` 走 `platformRequest(原始链接)`；外部平台（QQ空间/微信/小红书等）不做假入口。
 - 验证：`check.bat` 405 项全过；`build.bat` 通过；jar 473969 bytes、262 个 class，均 ≤48，无 MethodParameters/CLDC 禁用引用/内置 javax/microedition。KEmulator 实测播放页显示右上角「···」，点击后抽屉正常铺开；点「转发给好友/群」能返回聊天页并进入 `转发到` 选择列表（XChen446 在列表中），证明消息上下文接通。KEmulator 无 JSR-75 可写目录，下载/播放/保存到手机仍不能完成任务；收藏/定位/其他应用打开未逐项点验。
 
+## 8.40 播放进度、上一/下一与倍速
+
+- 进度：`MediaPlayerScreen` 底部新增时间显示 + 进度条；播放时每 200ms 用 `Player.getDuration()` / `getMediaTime()` 刷新；触摸/拖动进度条更新 `position`，松手用 `setMediaTime()` seek（设备不支持时提示「当前位置不支持跳转」）。停止时记录当前位置，恢复播放从该位置继续；播完置为 0 供重播。
+- 播放列表：`ChatScreen.openMediaPlayer` 把当前会话里所有 `MEDIA_VIDEO`/`MEDIA_AUDIO` 且有 `mediaUrl` 的消息按原顺序收集成 `Vector`，把当前下标交给播放页；底部「上一/下一」按列表切换，切换时关闭旧 Player、删除旧临时文件、递增 `sourceSeq` 使旧下载回调失效，再开始新媒体。
+- 倍速：从 `Player.getControl("RateControl")` 取得可选控制，支持时显示倍速按钮并循环 0.5x/1x/1.5x/2x；调用 `setRate()` 失败或设备无此控制时隐藏按钮并提示，不伪造。`RateControl` 已加入 `tools/stubs` 供编译。
+- 文件系统：`FileUtil` 临时/保存目录补小写盘符兜底 `file:///c:/...`、`file:///e:/...`；KEmulator 的 JSR-75 盘符大小写敏感，补后 `createTempFile` 可用。HTTP 流式下载实测把 2 秒视频写入 1,068,841 bytes 临时文件（与源文件一致）。
+- 验证：`check.bat` 405 项全过；`build.bat` 通过；jar 479282 bytes、264 个 class，均 ≤48，无 MethodParameters/CLDC 禁用引用/内置 javax/microedition。KEmulator 视频下载成功后，MMAPI 对该 MP4 播放失败，错误页显示进度条与「上一/播放/下一」；因此 seek、上一/下一实际切换、倍速的真实播放效果仍只能待真机验证；无 RateControl 时倍速按钮不显示。
+
 ## 9. 合规
 
 桥接版用第三方协议登录 QQ 有封号风险（链路已退役，但风险说明仍适用于协议端一侧），

@@ -1,6 +1,7 @@
 package com.qq.client.ui.screens;
 
 import java.io.InputStream;
+import java.util.Vector;
 
 import javax.microedition.io.Connector;
 import javax.microedition.io.file.FileConnection;
@@ -8,6 +9,7 @@ import javax.microedition.lcdui.Graphics;
 import javax.microedition.media.Manager;
 import javax.microedition.media.Player;
 import javax.microedition.media.PlayerListener;
+import javax.microedition.media.control.RateControl;
 import javax.microedition.media.control.VideoControl;
 
 import com.qq.client.model.Message;
@@ -38,14 +40,20 @@ public class MediaPlayerScreen extends Screen implements PlayerListener {
     private static final int STATE_ERROR = 4;
 
     private static final int TOP_BAR = 36;
-    private static final int BOTTOM_BAR = 64;
+    private static final int BOTTOM_BAR = 112;
+    private static final int[] RATE_OPTIONS = { 50000, 100000, 150000, 200000 };
+    private static final String[] RATE_LABELS = { "0.5x", "1x", "1.5x", "2x" };
 
-    private final String sourceUrl;
-    private final boolean videoHint;
-    private final Message context;
+    private final Vector playlist;
     private final Callback callback;
+    private int currentIndex;
+    private String title;
+    private String sourceUrl;
+    private boolean videoHint;
+    private Message context;
 
     private volatile boolean active;
+    private volatile int sourceSeq;
     private boolean menuOpen;
     private int state = STATE_LOADING;
     private String error;
@@ -54,16 +62,28 @@ public class MediaPlayerScreen extends Screen implements PlayerListener {
 
     private Player player;
     private VideoControl video;
+    private RateControl rateControl;
+    private int rateIndex = 1;
+    private int rateMilli = 100000;
+    private long duration = -1;
+    private long position;
+    private long pendingSeekMs = -1;
+    private boolean dragging;
+    private Thread progressThread;
     private FileConnection fileFc;
     private InputStream fileIn;
 
-    public MediaPlayerScreen(String title, String sourceUrl, boolean videoHint,
-            Message context, Callback callback) {
-        this.sourceUrl = sourceUrl;
-        this.videoHint = videoHint;
-        this.context = context;
+    public MediaPlayerScreen(Vector playlist, int index, Callback callback) {
+        this.playlist = playlist;
+        this.currentIndex = index;
         this.callback = callback;
-        this.title = title == null || title.length() == 0 ? (videoHint ? "视频" : "音频") : title;
+        if (playlist != null && index >= 0 && index < playlist.size()) {
+            Message m = (Message) playlist.elementAt(index);
+            this.context = m;
+            this.videoHint = m.media == Message.MEDIA_VIDEO;
+            this.sourceUrl = m.mediaUrl;
+            this.title = this.videoHint ? "视频" : "音频";
+        }
     }
 
     public void init(UIManager u) {
@@ -73,14 +93,61 @@ public class MediaPlayerScreen extends Screen implements PlayerListener {
     public void onShow() {
         active = true;
         menuOpen = false;
+        startProgressThread();
         startSource();
     }
 
     public void onHide() {
         active = false;
+        sourceSeq++;
         menuOpen = false;
+        dragging = false;
         closePlayback();
         deleteIfOwned();
+    }
+
+    private void startProgressThread() {
+        if (progressThread != null && progressThread.isAlive()) {
+            return;
+        }
+        progressThread = new Thread(new Runnable() {
+            public void run() {
+                while (active) {
+                    try {
+                        Thread.sleep(200);
+                    } catch (Throwable t) {
+                        return;
+                    }
+                    if (!active) {
+                        return;
+                    }
+                    postUi(new Runnable() {
+                        public void run() {
+                            pollProgress();
+                        }
+                    });
+                }
+            }
+        });
+        progressThread.start();
+    }
+
+    private void pollProgress() {
+        if (player == null || dragging) {
+            return;
+        }
+        try {
+            long d = player.getDuration();
+            if (d > 0) {
+                duration = d;
+            }
+            long p = player.getMediaTime();
+            if (p >= 0) {
+                position = p;
+            }
+            repaint();
+        } catch (Throwable ignored) {
+        }
     }
 
     private int previewHeight() {
@@ -95,14 +162,23 @@ public class MediaPlayerScreen extends Screen implements PlayerListener {
     private void startSource() {
         state = STATE_LOADING;
         error = null;
+        duration = -1;
+        position = 0;
+        pendingSeekMs = -1;
+        dragging = false;
         repaint();
+        if (sourceUrl == null || sourceUrl.length() == 0) {
+            showError("没有可播放的链接");
+            return;
+        }
         if (isLocalFile()) {
             fileUrl = sourceUrl;
             ownedTemp = false;
             startPlayback();
             return;
         }
-        final String temp = FileUtil.createTempFile("j2qq_media_", "bin");
+        final int seq = ++sourceSeq;
+        final String temp = FileUtil.createTempFile("j2qq_media_" + seq + "_", "bin");
         if (temp == null) {
             showError("无法创建临时文件");
             return;
@@ -113,7 +189,7 @@ public class MediaPlayerScreen extends Screen implements PlayerListener {
             public void run() {
                 try {
                     long n = MediaDownloader.downloadToFile(sourceUrl, temp);
-                    if (!active) {
+                    if (!active || seq != sourceSeq) {
                         FileUtil.deleteQuietly(temp);
                         return;
                     }
@@ -122,7 +198,7 @@ public class MediaPlayerScreen extends Screen implements PlayerListener {
                     }
                     postUi(new Runnable() {
                         public void run() {
-                            if (active) {
+                            if (active && seq == sourceSeq) {
                                 startPlayback();
                             }
                         }
@@ -132,7 +208,7 @@ public class MediaPlayerScreen extends Screen implements PlayerListener {
                     final String why = describe(t);
                     postUi(new Runnable() {
                         public void run() {
-                            if (active) {
+                            if (active && seq == sourceSeq) {
                                 showError("下载失败\n" + why);
                             }
                         }
@@ -160,6 +236,8 @@ public class MediaPlayerScreen extends Screen implements PlayerListener {
         InputStream in = null;
         Player p = null;
         VideoControl vc = null;
+        long seek = pendingSeekMs >= 0 ? pendingSeekMs : 0;
+        pendingSeekMs = -1;
         try {
             fc = (FileConnection) Connector.open(fileUrl);
             if (!fc.exists() || fc.isDirectory()) {
@@ -168,6 +246,35 @@ public class MediaPlayerScreen extends Screen implements PlayerListener {
             in = fc.openInputStream();
             p = Manager.createPlayer(in, type);
             p.realize();
+            try {
+                long d = p.getDuration();
+                if (d > 0) {
+                    duration = d;
+                }
+            } catch (Throwable ignored) {
+            }
+            try {
+                Object c = p.getControl("RateControl");
+                if (c instanceof RateControl) {
+                    rateControl = (RateControl) c;
+                    try {
+                        rateControl.setRate(rateMilli);
+                    } catch (Throwable rt) {
+                        rateControl = null;
+                    }
+                } else {
+                    rateControl = null;
+                }
+            } catch (Throwable ignored) {
+                rateControl = null;
+            }
+            if (seek > 0) {
+                try {
+                    p.setMediaTime(seek);
+                    position = seek;
+                } catch (Throwable ignored) {
+                }
+            }
             if (videoHint) {
                 vc = (VideoControl) p.getControl("VideoControl");
                 if (vc == null) {
@@ -193,6 +300,7 @@ public class MediaPlayerScreen extends Screen implements PlayerListener {
             closeStreams(in, fc);
             player = null;
             video = null;
+            rateControl = null;
             fileFc = null;
             fileIn = null;
             showError("无法播放\n" + describe(t));
@@ -206,6 +314,16 @@ public class MediaPlayerScreen extends Screen implements PlayerListener {
     }
 
     private void stopPlayback() {
+        if (player != null) {
+            try {
+                long pos = player.getMediaTime();
+                if (pos >= 0) {
+                    position = pos;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        pendingSeekMs = position;
         closePlayback();
         if (state == STATE_PLAYING) {
             state = STATE_STOPPED;
@@ -217,6 +335,7 @@ public class MediaPlayerScreen extends Screen implements PlayerListener {
         closePlayer(player, video);
         player = null;
         video = null;
+        rateControl = null;
         closeStreams(fileIn, fileFc);
         fileIn = null;
         fileFc = null;
@@ -257,6 +376,10 @@ public class MediaPlayerScreen extends Screen implements PlayerListener {
                     if (!active || player == null) {
                         return;
                     }
+                    if (duration > 0) {
+                        position = duration;
+                    }
+                    pendingSeekMs = 0;
                     closePlayback();
                     state = STATE_ENDED;
                     repaint();
@@ -322,26 +445,189 @@ public class MediaPlayerScreen extends Screen implements PlayerListener {
                     Graphics.TOP | Graphics.HCENTER);
         }
 
-        if (state == STATE_PLAYING || state == STATE_STOPPED || state == STATE_ENDED) {
-            drawControl(g);
+        if (state == STATE_PLAYING || state == STATE_STOPPED
+                || state == STATE_ENDED || state == STATE_ERROR) {
+            drawBottom(g);
         }
         if (menuOpen) {
             drawMenu(g);
         }
     }
 
-    private void drawControl(Graphics g) {
-        int bw = 76;
-        int bh = 34;
-        int bx = w / 2 - bw / 2;
-        int by = h - bh - 15;
-        g.setColor(UI.C_ACCENT);
-        g.fillRoundRect(bx, by, bw, bh, 8, 8);
-        String label = state == STATE_PLAYING ? "停止" : (state == STATE_ENDED ? "重播" : "播放");
-        g.setFont(UI.F_MED);
-        g.setColor(0xFFFFFF);
-        g.drawString(label, bx + bw / 2, by + (bh - UI.F_MED.getHeight()) / 2,
+    private int bottomTop() {
+        return h - BOTTOM_BAR;
+    }
+
+    private int sliderLeft() {
+        return 20;
+    }
+
+    private int sliderRight() {
+        return w - 20;
+    }
+
+    private int sliderY() {
+        return bottomTop() + 34;
+    }
+
+    private int playButtonY() {
+        return bottomTop() + 52;
+    }
+
+    private void drawBottom(Graphics g) {
+        int top = bottomTop();
+        int sy = sliderY();
+        g.setFont(UI.F_SMALL);
+        g.setColor(0xDDDDDD);
+        g.drawString(formatTime(position), sliderLeft(), top + 4, Graphics.TOP | Graphics.LEFT);
+        g.drawString(duration > 0 ? formatTime(duration) : "--:--",
+                sliderRight(), top + 4, Graphics.TOP | Graphics.RIGHT);
+        g.setColor(0x3A4654);
+        g.fillRect(sliderLeft(), sy, sliderRight() - sliderLeft(), 4);
+        if (duration > 0) {
+            long p = position < 0 ? 0 : position;
+            if (p > duration) {
+                p = duration;
+            }
+            int sw = (int) ((sliderRight() - sliderLeft()) * p / duration);
+            g.setColor(UI.C_ACCENT);
+            g.fillRect(sliderLeft(), sy, sw, 4);
+            int tx = sliderLeft() + sw;
+            g.fillArc(tx - 7, sy - 5, 14, 14, 0, 360);
+        }
+        int by = playButtonY();
+        drawSmallButton(g, w * 15 / 100, by, "上一", hasPrev());
+        String playLabel = state == STATE_PLAYING ? "停止"
+                : (state == STATE_ENDED ? "重播" : "播放");
+        drawSmallButton(g, w * 38 / 100, by, playLabel, state != STATE_ERROR);
+        drawSmallButton(g, w * 62 / 100, by, "下一", hasNext());
+        if (rateControl != null && player != null) {
+            drawSmallButton(g, w * 85 / 100, by, RATE_LABELS[rateIndex], true);
+        }
+    }
+
+    private void drawSmallButton(Graphics g, int cx, int y, String label, boolean enabled) {
+        int bw = 62;
+        int bh = 38;
+        int bx = cx - bw / 2;
+        g.setColor(state == STATE_PLAYING && "停止".equals(label) ? UI.C_ACCENT : 0x263442);
+        g.fillRoundRect(bx, y, bw, bh, 7, 7);
+        g.setFont(UI.F_SMALL);
+        g.setColor(enabled ? 0xFFFFFF : 0x6B7785);
+        g.drawString(label, cx, y + (bh - UI.F_SMALL.getHeight()) / 2,
                 Graphics.TOP | Graphics.HCENTER);
+    }
+
+    private static String formatTime(long ms) {
+        if (ms < 0) {
+            return "--:--";
+        }
+        long sec = ms / 1000;
+        long m = sec / 60;
+        long s = sec % 60;
+        StringBuffer sb = new StringBuffer();
+        sb.append(m);
+        sb.append(':');
+        if (s < 10) {
+            sb.append('0');
+        }
+        sb.append(s);
+        return sb.toString();
+    }
+
+    private boolean hasPrev() {
+        return playlist != null && currentIndex > 0;
+    }
+
+    private boolean hasNext() {
+        return playlist != null && currentIndex + 1 < playlist.size();
+    }
+
+    private void prevMedia() {
+        if (hasPrev()) {
+            switchTo(currentIndex - 1);
+        }
+    }
+
+    private void nextMedia() {
+        if (hasNext()) {
+            switchTo(currentIndex + 1);
+        }
+    }
+
+    private void switchTo(int index) {
+        if (playlist == null || index < 0 || index >= playlist.size()) {
+            return;
+        }
+        sourceSeq++;
+        closePlayback();
+        deleteIfOwned();
+        duration = -1;
+        position = 0;
+        pendingSeekMs = -1;
+        dragging = false;
+        currentIndex = index;
+        Message m = (Message) playlist.elementAt(index);
+        context = m;
+        videoHint = m.media == Message.MEDIA_VIDEO;
+        sourceUrl = m.mediaUrl;
+        title = videoHint ? "视频" : "音频";
+        menuOpen = false;
+        startSource();
+    }
+
+    private void cycleRate() {
+        if (rateControl == null) {
+            return;
+        }
+        int next = (rateIndex + 1) % RATE_OPTIONS.length;
+        try {
+            rateControl.setRate(RATE_OPTIONS[next]);
+            rateIndex = next;
+            rateMilli = RATE_OPTIONS[next];
+        } catch (Throwable t) {
+            rateControl = null;
+            ui.alert("本机不支持倍速");
+        }
+        repaint();
+    }
+
+    private void updateDrag(int px) {
+        if (duration <= 0) {
+            return;
+        }
+        int left = sliderLeft();
+        int right = sliderRight();
+        if (px < left) {
+            px = left;
+        }
+        if (px > right) {
+            px = right;
+        }
+        position = (long) (right - left == 0 ? 0 : (px - left)) * duration / (right - left);
+        repaint();
+    }
+
+    private void seekTo(long ms) {
+        if (duration > 0) {
+            if (ms < 0) {
+                ms = 0;
+            }
+            if (ms > duration) {
+                ms = duration;
+            }
+        }
+        position = ms;
+        if (player != null) {
+            try {
+                player.setMediaTime(ms);
+            } catch (Throwable t) {
+                ui.alert("当前位置不支持跳转");
+            }
+        } else {
+            pendingSeekMs = ms;
+        }
+        repaint();
     }
 
     private static final String[] MENU_LABELS = {
@@ -554,8 +840,33 @@ public class MediaPlayerScreen extends Screen implements PlayerListener {
         return px < 92 && py < TOP_BAR;
     }
 
-    private boolean hitControl(int px, int py) {
-        return px >= w / 2 - 50 && px <= w / 2 + 50 && py >= h - 56 && py < h - 8;
+    private boolean hitSlider(int px, int py) {
+        if (state != STATE_PLAYING && state != STATE_STOPPED && state != STATE_ENDED) {
+            return false;
+        }
+        return px >= sliderLeft() - 12 && px <= sliderRight() + 12
+                && py >= sliderY() - 18 && py <= sliderY() + 18;
+    }
+
+    private boolean hitButton(int px, int py, int cx) {
+        return px >= cx - 31 && px <= cx + 31
+                && py >= playButtonY() && py <= playButtonY() + 38;
+    }
+
+    private boolean hitPrev(int px, int py) {
+        return hitButton(px, py, w * 15 / 100);
+    }
+
+    private boolean hitPlay(int px, int py) {
+        return hitButton(px, py, w * 38 / 100);
+    }
+
+    private boolean hitNext(int px, int py) {
+        return hitButton(px, py, w * 62 / 100);
+    }
+
+    private boolean hitSpeed(int px, int py) {
+        return hitButton(px, py, w * 85 / 100);
     }
 
     public void pointerPressed(int px, int py) {
@@ -582,12 +893,43 @@ public class MediaPlayerScreen extends Screen implements PlayerListener {
             ui.back();
             return;
         }
-        if (hitControl(px, py)) {
+        if (hitSlider(px, py)) {
+            dragging = true;
+            updateDrag(px);
+            return;
+        }
+        if (hitPrev(px, py)) {
+            prevMedia();
+            return;
+        }
+        if (hitNext(px, py)) {
+            nextMedia();
+            return;
+        }
+        if (hitPlay(px, py) && state != STATE_ERROR) {
             if (state == STATE_PLAYING) {
                 stopPlayback();
             } else if (state == STATE_STOPPED || state == STATE_ENDED) {
                 startPlayback();
             }
+            return;
+        }
+        if (rateControl != null && player != null && hitSpeed(px, py)) {
+            cycleRate();
+        }
+    }
+
+    public void pointerDragged(int px, int py) {
+        if (dragging) {
+            updateDrag(px);
+        }
+    }
+
+    public void pointerReleased(int px, int py) {
+        if (dragging) {
+            updateDrag(px);
+            dragging = false;
+            seekTo(position);
         }
     }
 

@@ -24,6 +24,7 @@ public class QzoneCommentScreen extends Screen {
     private final Listener listener;
     private Field content;
     private boolean sending;
+    private int seenEpoch;
     private String status = "";
 
     public QzoneCommentScreen(QzoneFeed feed, QzoneComment parent, Listener listener) {
@@ -48,6 +49,15 @@ public class QzoneCommentScreen extends Screen {
         content.height = 60;
         add(content);
         setFocus(content);
+    }
+
+    public void onShow() {
+        int now = session.connectionEpoch();
+        if (now != seenEpoch) {
+            seenEpoch = now;
+            sending = false;
+        }
+        repaint();
     }
 
     public void paint(Graphics g) {

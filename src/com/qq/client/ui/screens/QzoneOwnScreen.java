@@ -9,6 +9,7 @@ import javax.microedition.lcdui.Font;
 import javax.microedition.lcdui.Graphics;
 import javax.microedition.lcdui.Image;
 
+import com.qq.client.Session;
 import com.qq.client.model.QzonePost;
 import com.qq.client.model.QzonePostPage;
 import com.qq.client.model.QzoneProfile;
@@ -28,6 +29,8 @@ public class QzoneOwnScreen extends Screen {
     private final Vector posts = new Vector();
     private final Hashtable images = new Hashtable();
     private final Hashtable imagePending = new Hashtable();
+    private final Vector thumbOrder = new Vector();
+    private static final int MAX_THUMBS = 40;
     private String profileName = "";
     private String profileDesc = "";
     private String profileError = "";
@@ -35,6 +38,8 @@ public class QzoneOwnScreen extends Screen {
     private boolean loading;
     private boolean hasMore;
     private boolean active;
+    private int seenEpoch;
+    private int listSeq;
     private int scrollPx;
     private int pressY = -1;
     private int pressScroll;
@@ -54,6 +59,11 @@ public class QzoneOwnScreen extends Screen {
 
     public void onShow() {
         active = true;
+        int now = session.connectionEpoch();
+        if (now != seenEpoch) {
+            seenEpoch = now;
+            loading = false;
+        }
         if (posts.size() == 0 && !loading) {
             loadProfile();
             loadPosts(true);
@@ -64,6 +74,13 @@ public class QzoneOwnScreen extends Screen {
 
     public void onHide() {
         active = false;
+    }
+
+    public void onEvent(int evt, Object data) {
+        if (evt == Session.EVT_BYE) {
+            loading = false;
+            repaint();
+        }
     }
 
     public boolean onBack() {
@@ -96,9 +113,13 @@ public class QzoneOwnScreen extends Screen {
     }
 
     private void loadPosts(final boolean reset) {
-        if (loading) {
+        if (loading && !reset) {
             return;
         }
+        if (reset) {
+            listSeq++;
+        }
+        final int mine = listSeq;
         loading = true;
         error = "";
         repaint();
@@ -111,7 +132,7 @@ public class QzoneOwnScreen extends Screen {
             public void onResult(final Object data, final boolean ok, final String message) {
                 postUi(new Runnable() {
                     public void run() {
-                        if (epoch != session.connectionEpoch()) {
+                        if (epoch != session.connectionEpoch() || mine != listSeq) {
                             return;
                         }
                         loading = false;
@@ -275,7 +296,15 @@ public class QzoneOwnScreen extends Screen {
                         }
                         if (img != null) {
                             try {
+                                if (!images.containsKey(url)) {
+                                    thumbOrder.addElement(url);
+                                }
                                 images.put(url, scaleNearest(img, THUMB, THUMB));
+                                while (thumbOrder.size() > MAX_THUMBS) {
+                                    String old = (String) thumbOrder.elementAt(0);
+                                    thumbOrder.removeElementAt(0);
+                                    images.remove(old);
+                                }
                             } catch (Throwable ignored) {
                             }
                         }

@@ -806,7 +806,19 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - `QzoneScreen` 详情新增 `requestDetail(feed, pos, reset)`；首批 20 条后若 `comments.size() < commentCount` 且返回满页，页脚显示「加载更多评论（已显示 x / y）」。
 - 点击页脚调用 `get_qzone_msg_detail` 的 `pos=comments.size()`，结果追加到评论列表；`loading/commentPaging` 防重入，`detailSeq` 与 `connectionEpoch` 继续拦截迟到回执。
 - 页脚命中矩形由绘制时记录的 `detailMoreTop` 决定，不再按屏幕底部猜测；未加载时显示「已显示全部评论（n）」。
-- 验证：`check.bat` 423 项通过；`build.bat` 通过；jar 563707 bytes、330 class；真实评论翻页需 cookie 环境。
+- 验证：`check.bat` 425 项通过；`build.bat` 通过；jar 570006 bytes、335 class；真实评论翻页需 cookie 环境。
+
+## 8.50 第二轮审查修复
+
+- 发布跨账号：`Session.requestQzoneAtEpoch` 在入队前核对连接代次；`QzoneComposeScreen` 在工作线程编码后回到 UI 线程再检查页面与代次，旧草稿不会提交到新账号；编码异常会退出「发布中」并提示。
+- 分享确认：`UIManager` 在确认框首次绘制前或空白点击时一律取消，右软键取消；关闭提示后吞掉本次松手，避免穿透到设置滑条。`QzoneShare.Source` 把来源动态/页面校验贯穿到确认、选目标和 send 回调。
+- 空友爱看：能力查询成功先结算 `loading`，再发首页请求，避免永远卡在能力查询。
+- 评论分页：评论块高度补上 20px，滚动上限扣除 44px 操作栏；续页错误显示在页脚而不是隐藏已加载评论；短页按 `comment_num` 判断是否还有更多。
+- 后台断开：三个空间列表页在 `EVT_BYE` 和连接代次变化时释放 loading/detailLoading/commentPaging；发布/评论页同样复位 busy 状态。
+- 我的空间：删除/刷新递增 `listSeq`，旧续页回执失效；重置请求不再被在途续页挡住。
+- 缩略图：数量上限 40，超限淘汰最早缩略图；失败回调清理 pending，不循环重绘。
+- 发布预算：选图总原始字节上限 2MB，避免 9 张大图生成数十 MiB Base64。
+- 验证：`check.bat` 425 项通过；`build.bat` 通过；jar 570006 bytes、335 class；真实空间读写和真机内存仍待验证。
 
 ## 9. 合规
 

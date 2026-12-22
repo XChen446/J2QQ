@@ -34,6 +34,8 @@ public class QzoneScreen extends Screen {
     private final Vector feeds = new Vector();
     private final Hashtable images = new Hashtable();
     private final Hashtable imagePending = new Hashtable();
+    private final Vector thumbOrder = new Vector();
+    private static final int MAX_THUMBS = 40;
     private final Vector comments = new Vector();
     private final Vector commentTops = new Vector();
     private final Vector commentHeights = new Vector();
@@ -41,12 +43,14 @@ public class QzoneScreen extends Screen {
     private QzoneComment menuComment;
 
     private boolean active;
+    private int seenEpoch;
     private boolean loading;
     private boolean hasMore;
     private boolean detailMode;
     private boolean detailLoading;
     private boolean commentsMore;
     private boolean commentPaging;
+    private String commentError = "";
     private boolean pressDetailMore;
     private int detailMoreTop = -1;
     private int detailSeq;
@@ -76,6 +80,13 @@ public class QzoneScreen extends Screen {
 
     public void onShow() {
         active = true;
+        int now = session.connectionEpoch();
+        if (now != seenEpoch) {
+            seenEpoch = now;
+            loading = false;
+            detailLoading = false;
+            commentPaging = false;
+        }
         if (feeds.size() == 0 && !loading) {
             loadPage(true);
         }
@@ -83,6 +94,15 @@ public class QzoneScreen extends Screen {
 
     public void onHide() {
         active = false;
+    }
+
+    public void onEvent(int evt, Object data) {
+        if (evt == Session.EVT_BYE) {
+            loading = false;
+            detailLoading = false;
+            commentPaging = false;
+            repaint();
+        }
     }
 
     public boolean onBack() {
@@ -154,6 +174,7 @@ public class QzoneScreen extends Screen {
         comments.removeAllElements();
         commentsMore = false;
         commentPaging = false;
+        commentError = "";
         detailError = "";
         title = "空间详情";
         detailSeq++;
@@ -169,6 +190,9 @@ public class QzoneScreen extends Screen {
     private void requestDetail(final QzoneFeed feed, final int pos, final boolean reset) {
         if (!reset && (commentPaging || !commentsMore || !feed.hasTid())) {
             return;
+        }
+        if (reset) {
+            commentError = "";
         }
         detailLoading = reset;
         if (!reset) {
@@ -192,18 +216,23 @@ public class QzoneScreen extends Screen {
                         detailLoading = false;
                         commentPaging = false;
                         if (!ok) {
-                            detailError = message == null ? "评论加载失败" : message;
+                            if (reset) {
+                                detailError = message == null ? "评论加载失败" : message;
+                            } else {
+                                commentError = message == null ? "评论加载失败" : message;
+                            }
                             repaint();
                             return;
                         }
                         QzoneDetail d = QzoneParser.parseDetail(data);
+                        commentError = "";
                         if (reset) {
                             comments.removeAllElements();
                         }
                         for (int i = 0; i < d.comments.size(); i++) {
                             comments.addElement(d.comments.elementAt(i));
                         }
-                        commentsMore = d.comments.size() >= 20 && comments.size() < d.commentNum;
+                        commentsMore = d.comments.size() > 0 && comments.size() < d.commentNum;
                         if (reset && d.content != null && d.content.length() > 0
                                 && (feed.content == null || feed.content.length() == 0
                                 || !feed.contentComplete)) {
@@ -384,6 +413,17 @@ public class QzoneScreen extends Screen {
             g.setColor(UI.C_DIM);
             g.drawString("评论加载中…", 14, y + 8, Graphics.TOP | Graphics.LEFT);
             y += 26;
+        } else if (commentError.length() > 0) {
+            g.setFont(UI.F_SMALL);
+            g.setColor(UI.C_RED);
+            g.drawString(UI.cut(commentError, 30), 14, y + 8, Graphics.TOP | Graphics.LEFT);
+            y += 26;
+            if (commentsMore) {
+                detailMoreTop = y;
+                g.setColor(UI.C_ACCENT);
+                g.drawString("重试加载更多评论", 14, y + 6, Graphics.TOP | Graphics.LEFT);
+                y += 26;
+            }
         } else if (commentsMore) {
             detailMoreTop = y;
             g.setFont(UI.F_SMALL);
@@ -450,8 +490,8 @@ public class QzoneScreen extends Screen {
                     h0 += commentBlockHeight((QzoneComment) c.replies.elementAt(j), 30);
                 }
             }
-            if (commentsMore || commentPaging) {
-                h0 += 26;
+            if (commentError.length() > 0 && commentsMore) {
+                h0 += 52;
             } else {
                 h0 += 26;
             }
@@ -463,11 +503,11 @@ public class QzoneScreen extends Screen {
 
     private int commentBlockHeight(QzoneComment c, int left) {
         Vector cl = wrap(c.content, UI.F_SMALL, w - left - 14, 8);
-        return 18 + cl.size() * (UI.F_SMALL.getHeight() + 1) + 8;
+        return 20 + 18 + cl.size() * (UI.F_SMALL.getHeight() + 1) + 8;
     }
 
     private void clampDetailScroll() {
-        int max = detailContentHeight() - (h - 4 - (UI.TITLE_H + 4));
+        int max = detailContentHeight() - (h - 44 - (UI.TITLE_H + 4));
         if (max < 0) {
             max = 0;
         }
@@ -496,6 +536,14 @@ public class QzoneScreen extends Screen {
                     x + bw / 2, top + 7 + (30 - UI.F_SMALL.getHeight()) / 2,
                     Graphics.TOP | Graphics.HCENTER);
         }
+    }
+
+    private QzoneShare.Source shareSource(final QzoneFeed feed) {
+        return new QzoneShare.Source() {
+            public boolean isValid() {
+                return detailMode && selected == feed;
+            }
+        };
     }
 
     private void shareSelected() {
@@ -536,6 +584,7 @@ public class QzoneScreen extends Screen {
                                 postUi(new Runnable() {
                                     public void run() {
                                         if (epoch != session.connectionEpoch()
+                                                || selected != feed || !detailMode
                                                 || !ui.containsScreen(QzoneScreen.this)) {
                                             return;
                                         }
@@ -556,13 +605,14 @@ public class QzoneScreen extends Screen {
                                         if (Boolean.TRUE.equals(a.get("requires_confirmation"))) {
                                             if (ui.isCurrent(QzoneScreen.this)) {
                                                 QzoneShare.askConfirm(QzoneScreen.this, ui,
-                                                        session, Json.str(a, "notice"), ark, epoch);
+                                                        session, Json.str(a, "notice"), ark, epoch,
+                                                        shareSource(feed));
                                             }
                                             return;
                                         }
                                         if (ui.isCurrent(QzoneScreen.this)) {
                                             QzoneShare.confirmAndPick(QzoneScreen.this, ui,
-                                                    session, ark, epoch);
+                                                    session, ark, epoch, shareSource(feed));
                                         }
                                     }
                                 });
@@ -709,7 +759,15 @@ public class QzoneScreen extends Screen {
                         if (img != null) {
                             try {
                                 Image scaled = scaleNearest(img, THUMB, THUMB);
+                                if (!images.containsKey(url)) {
+                                    thumbOrder.addElement(url);
+                                }
                                 images.put(url, scaled);
+                                while (thumbOrder.size() > MAX_THUMBS) {
+                                    String old = (String) thumbOrder.elementAt(0);
+                                    thumbOrder.removeElementAt(0);
+                                    images.remove(old);
+                                }
                             } catch (Throwable ignored) {
                             }
                         }

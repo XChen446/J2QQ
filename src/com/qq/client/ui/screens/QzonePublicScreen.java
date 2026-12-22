@@ -5,6 +5,7 @@ import java.util.Vector;
 
 import javax.microedition.lcdui.Graphics;
 
+import com.qq.client.Session;
 import com.qq.client.model.QzoneRawFeed;
 import com.qq.client.onebot.Api;
 import com.qq.client.onebot.QzoneParser;
@@ -19,6 +20,7 @@ public class QzonePublicScreen extends Screen {
     private final Vector feeds = new Vector();
     private final boolean homeMode;
     private boolean active;
+    private int seenEpoch;
     private boolean loading;
     private String error = "";
     private String cursor;
@@ -47,6 +49,11 @@ public class QzonePublicScreen extends Screen {
 
     public void onShow() {
         active = true;
+        int now = session.connectionEpoch();
+        if (now != seenEpoch) {
+            seenEpoch = now;
+            loading = false;
+        }
         if (feeds.size() == 0 && !loading) {
             if (homeMode) {
                 loadFeeds(true);
@@ -58,6 +65,13 @@ public class QzonePublicScreen extends Screen {
 
     public void onHide() {
         active = false;
+    }
+
+    public void onEvent(int evt, Object data) {
+        if (evt == Session.EVT_BYE) {
+            loading = false;
+            repaint();
+        }
     }
 
     public boolean onBack() {
@@ -72,8 +86,8 @@ public class QzonePublicScreen extends Screen {
             public void onResult(final Object data, final boolean ok, final String message) {
                 postUi(new Runnable() {
                     public void run() {
+                        loading = false;
                         if (!ok) {
-                            loading = false;
                             error = message == null
                                     ? "当前账号没有空友爱看能力" : message;
                             repaint();
@@ -311,6 +325,14 @@ public class QzonePublicScreen extends Screen {
         });
     }
 
+    private QzoneShare.Source shareSource() {
+        return new QzoneShare.Source() {
+            public boolean isValid() {
+                return ui.containsScreen(QzonePublicScreen.this);
+            }
+        };
+    }
+
     private void shareFeed(final QzoneRawFeed feed) {
         if (feed == null || feed.raw == null) {
             return;
@@ -343,10 +365,11 @@ public class QzonePublicScreen extends Screen {
                         if (ui.isCurrent(QzonePublicScreen.this)) {
                             if (Boolean.TRUE.equals(h.get("requires_confirmation"))) {
                                 QzoneShare.askConfirm(QzonePublicScreen.this, ui, session,
-                                        com.qq.client.net.Json.str(h, "notice"), ark, epoch);
+                                        com.qq.client.net.Json.str(h, "notice"), ark, epoch,
+                                        shareSource());
                             } else {
                                 QzoneShare.confirmAndPick(QzonePublicScreen.this, ui, session,
-                                        ark, epoch);
+                                        ark, epoch, shareSource());
                             }
                         }
                     }

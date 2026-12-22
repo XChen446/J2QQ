@@ -1398,6 +1398,25 @@ public class Session implements OneBotWs.Listener {
         return a.call(action, params, cb);
     }
 
+    /** 只在发起请求时的连接代次仍然有效时入队；换号/重连后旧草稿不能落到新连接。 */
+    public String requestQzoneAtEpoch(String action, Hashtable params, int expectedEpoch,
+            Api.Result cb) {
+        Api a = api;
+        if (a == null || !selfVerified) {
+            if (cb != null) {
+                cb.onResult(null, false, a == null ? "未连接" : "尚未确认账号");
+            }
+            return "";
+        }
+        if (expectedEpoch != dataEpoch) {
+            if (cb != null) {
+                cb.onResult(null, false, "连接已变更，请重试");
+            }
+            return "";
+        }
+        return a.call(action, params, cb);
+    }
+
     /** 名片赞计数(扩展动作);失败时资料页只是没有这一行,不装成 0。 */
     public void requestProfileLike(final long userId) {
         HttpApi a = http;

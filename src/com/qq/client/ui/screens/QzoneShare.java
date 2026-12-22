@@ -9,19 +9,24 @@ import com.qq.client.ui.UIManager;
 /** 空间分享卡片的确认与目标选择流程。 */
 public final class QzoneShare {
 
+    public interface Source {
+        boolean isValid();
+    }
+
     private QzoneShare() {
     }
 
     public static void confirmAndPick(final Screen owner, final UIManager ui,
-            final Session session, final String ark, final int epoch) {
-        if (ark == null || ark.length() == 0) {
+            final Session session, final String ark, final int epoch, final Source source) {
+        if (ark == null || ark.length() == 0 || source == null || !source.isValid()) {
             return;
         }
         ui.push(new ForwardPickerScreen(new ForwardPickerScreen.Listener() {
             public void onPick(String key) {
-                if (epoch != session.connectionEpoch()) {
+                if (epoch != session.connectionEpoch() || !source.isValid()) {
                     return;
                 }
+                // 卡片发送走消息通道，仍只允许原连接代次。
                 session.sendRawSegments(key, Segment.jsonSegment(ark), new Api.Result() {
                     public void onResult(Object sent, final boolean ok, final String message) {
                         postUi(ui, new Runnable() {
@@ -39,15 +44,20 @@ public final class QzoneShare {
     }
 
     public static void askConfirm(final Screen owner, final UIManager ui,
-            final Session session, final String notice, final String ark, final int epoch) {
+            final Session session, final String notice, final String ark, final int epoch,
+            final Source source) {
+        if (source == null || !source.isValid()) {
+            return;
+        }
         String text = notice == null || notice.length() == 0
                 ? "协议端要求确认后才能分享，继续发送？" : notice;
         ui.confirm(text, new Runnable() {
             public void run() {
-                if (epoch != session.connectionEpoch() || !ui.isCurrent(owner)) {
+                if (epoch != session.connectionEpoch() || !ui.isCurrent(owner)
+                        || !source.isValid()) {
                     return;
                 }
-                confirmAndPick(owner, ui, session, ark, epoch);
+                confirmAndPick(owner, ui, session, ark, epoch, source);
             }
         }, null);
     }

@@ -30,6 +30,7 @@ public class UIManager extends Canvas {
     private Runnable alertCancel;
     private boolean alertHasCancel;
     private int alertButtonTop = -1;
+    private boolean swallowPointerRelease;
 
     // 原生编辑器回写目标
     private Object editorTag = null;
@@ -217,7 +218,7 @@ public class UIManager extends Canvas {
 
     protected void keyPressed(int keyCode) {
         if (alertText != null) {
-            dismissAlert(true);
+            dismissAlert(keyCode != -7);
             return;
         }
         if (current != null) {
@@ -231,6 +232,7 @@ public class UIManager extends Canvas {
 
     protected void pointerPressed(int x, int y) {
         if (alertText != null) {
+            swallowPointerRelease = true;
             if (alertHasCancel && alertButtonTop > 0) {
                 int bw = 80;
                 int cardW = getWidth() - 40;
@@ -250,10 +252,12 @@ public class UIManager extends Canvas {
                 }
                 dismissAlert(false);
             } else {
-                dismissAlert(true);
+                // 首次绘制前或没有可点按钮时必须取消，不能把空白点击当成同意。
+                dismissAlert(false);
             }
             return;
         }
+        swallowPointerRelease = false;
         if (current != null) {
             current.pointerPressed(x, y);
         }
@@ -269,6 +273,10 @@ public class UIManager extends Canvas {
     }
 
     protected void pointerReleased(int x, int y) {
+        if (swallowPointerRelease) {
+            swallowPointerRelease = false;
+            return;
+        }
         if (alertText != null) {
             return;
         }

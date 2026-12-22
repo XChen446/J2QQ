@@ -21,12 +21,14 @@ public class QzoneComposeScreen extends Screen {
 
     private static final String[] PRIVACY = { "所有人可见", "好友可见", "仅自己可见" };
     private static final int[] RIGHTS = { 1, 4, 64 };
+    private static final int MAX_TOTAL_BYTES = 2 * 1024 * 1024;
 
     private final Listener listener;
     private final Vector images = new Vector(); // byte[]
     private Field content;
     private int privacyIndex = 2;
     private boolean publishing;
+    private int seenEpoch;
     private String status = "";
 
     public QzoneComposeScreen(Listener listener) {
@@ -53,6 +55,11 @@ public class QzoneComposeScreen extends Screen {
     }
 
     public void onShow() {
+        int now = session.connectionEpoch();
+        if (now != seenEpoch) {
+            seenEpoch = now;
+            publishing = false;
+        }
         setFocus(content);
         repaint();
     }
@@ -126,11 +133,20 @@ public class QzoneComposeScreen extends Screen {
         }
         ui.push(new PickerScreen(new PickerScreen.Callback() {
             public void onPicked(byte[] data, String name) {
-                if (data != null && data.length > 0) {
-                    images.addElement(data);
-                    status = "";
-                    repaint();
+                if (data == null || data.length == 0) {
+                    return;
                 }
+                int total = 0;
+                for (int i = 0; i < images.size(); i++) {
+                    total += ((byte[]) images.elementAt(i)).length;
+                }
+                if (total + data.length > MAX_TOTAL_BYTES) {
+                    ui.alert("图片总大小超过 2MB，请减少图片或换更小的图");
+                    return;
+                }
+                images.addElement(data);
+                status = "";
+                repaint();
             }
         }));
     }
@@ -160,41 +176,66 @@ public class QzoneComposeScreen extends Screen {
         }
         Thread t = new Thread(new Runnable() {
             public void run() {
-                Hashtable p = Api.params();
-                p.put("content", textFinal);
-                p.put("ugc_right", new Integer(rightFinal));
-                if (snapshot.size() > 0) {
-                    Vector list = new Vector();
-                    for (int i = 0; i < snapshot.size(); i++) {
-                        byte[] data = (byte[]) snapshot.elementAt(i);
-                        list.addElement("base64://" + Base64.encode(data));
+                final Hashtable p;
+                try {
+                    p = Api.params();
+                    p.put("content", textFinal);
+                    p.put("ugc_right", new Integer(rightFinal));
+                    if (snapshot.size() > 0) {
+                        Vector list = new Vector();
+                        for (int i = 0; i < snapshot.size(); i++) {
+                            byte[] data = (byte[]) snapshot.elementAt(i);
+                            list.addElement("base64://" + Base64.encode(data));
+                        }
+                        p.put("images", list);
                     }
-                    p.put("images", list);
+                } catch (Throwable t) {
+                    postUi(new Runnable() {
+                        public void run() {
+                            if (ui.containsScreen(QzoneComposeScreen.this)) {
+                                publishing = false;
+                                status = "图片编码失败，请减少图片后重试";
+                                repaint();
+                            }
+                        }
+                    });
+                    return;
                 }
-                session.requestQzone("send_qzone_msg", p, new Api.Result() {
-            public void onResult(final Object data, final boolean ok, final String message) {
                 postUi(new Runnable() {
                     public void run() {
                         if (epoch != session.connectionEpoch()
                                 || !ui.containsScreen(QzoneComposeScreen.this)) {
+                            publishing = false;
                             return;
                         }
-                        publishing = false;
-                        if (!ok) {
-                            status = message == null ? "发布失败" : message;
-                            repaint();
-                            return;
-                        }
-                        if (listener != null) {
-                            listener.onPosted();
-                        }
-                        if (ui.isCurrent(QzoneComposeScreen.this)) {
-                            ui.back();
-                        }
+                        session.requestQzoneAtEpoch("send_qzone_msg", p, epoch,
+                                new Api.Result() {
+                            public void onResult(final Object data, final boolean ok,
+                                    final String message) {
+                                postUi(new Runnable() {
+                                    public void run() {
+                                        if (epoch != session.connectionEpoch()
+                                                || !ui.containsScreen(QzoneComposeScreen.this)) {
+                                            return;
+                                        }
+                                        publishing = false;
+                                        if (!ok) {
+                                            status = message == null ? "发布失败" : message;
+                                            repaint();
+                                            return;
+                                        }
+                                        if (listener != null) {
+                                            listener.onPosted();
+                                        }
+                                        if (ui.isCurrent(QzoneComposeScreen.this)) {
+                                            ui.back();
+                                        }
+                                    }
+                                });
+                            }
+                        });
                     }
                 });
-            }
-        });
             }
         });
         t.start();

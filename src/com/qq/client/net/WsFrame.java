@@ -2,6 +2,7 @@ package com.qq.client.net;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 
 /**
  * RFC 6455 的帧编解码。这里不碰 socket、不碰 MIDP,只做字节 -> 帧的翻译。
@@ -34,26 +35,29 @@ public final class WsFrame {
      * 所以 64 位那档高 4 字节恒写 0。
      */
     public static byte[] header(int opcode, int len, byte[] maskKey) {
+        return header(opcode, (long) len, maskKey);
+    }
+
+    /** long 长度版本:大视频/大文件的流式文本帧长度可能超过 2GB 的 int 语义 */
+    public static byte[] header(int opcode, long len, byte[] maskKey) {
+        if (len < 0) {
+            throw new IllegalArgumentException("negative frame length");
+        }
         byte[] head = new byte[14];
         int hl = 0;
         head[hl++] = (byte) (0x80 | (opcode & 0x0F)); // FIN=1(客户端不发分片)
         int maskBit = maskKey != null ? 0x80 : 0;
         if (len < 126) {
-            head[hl++] = (byte) (maskBit | len);
+            head[hl++] = (byte) (maskBit | (int) len);
         } else if (len <= 0xFFFF) {
             head[hl++] = (byte) (maskBit | 126);
             head[hl++] = (byte) ((len >> 8) & 0xFF);
             head[hl++] = (byte) (len & 0xFF);
         } else {
             head[hl++] = (byte) (maskBit | 127);
-            head[hl++] = 0;
-            head[hl++] = 0;
-            head[hl++] = 0;
-            head[hl++] = 0;
-            head[hl++] = (byte) ((len >>> 24) & 0xFF);
-            head[hl++] = (byte) ((len >> 16) & 0xFF);
-            head[hl++] = (byte) ((len >> 8) & 0xFF);
-            head[hl++] = (byte) (len & 0xFF);
+            for (int i = 7; i >= 0; i--) {
+                head[hl++] = (byte) ((len >>> (8 * i)) & 0xFF);
+            }
         }
         if (maskKey != null) {
             head[hl++] = maskKey[0];
@@ -82,6 +86,36 @@ public final class WsFrame {
             frame[head.length + i] = v;
         }
         return frame;
+    }
+
+    /**
+     * 把 TextStream 作为一条完整的文本帧写出,边读边掩码。帧长度由 TextStream
+     * 预先算好,所以不需要分片;整个过程只用一个 4KB 缓冲。
+     */
+    public static void writeStreamFrame(OutputStream out, int opcode, TextStream text,
+            byte[] maskKey) throws IOException {
+        if (text == null) {
+            return;
+        }
+        long len = text.length();
+        byte[] head = header(opcode, len, maskKey);
+        out.write(head, 0, head.length);
+        byte[] buf = new byte[4096];
+        long pos = 0;
+        int n;
+        while ((n = text.read(buf, 0, buf.length)) > 0) {
+            if (maskKey != null) {
+                for (int i = 0; i < n; i++) {
+                    buf[i] = (byte) (buf[i] ^ maskKey[(int) ((pos + i) & 3)]);
+                }
+            }
+            out.write(buf, 0, n);
+            pos += n;
+        }
+        out.flush();
+        if (pos != len) {
+            throw new IOException("流式帧长度不符: " + pos + "/" + len);
+        }
     }
 
     /** 一帧 */
@@ -179,6 +213,8 @@ public final class WsFrame {
         /** 当前帧的掩码键;续帧会换成自己的键(RFC 要求服务器不发掩码,但别赌) */
         private byte[] key;
         private int remaining;
+        /** 当前帧内已读的明文字节数,用于计算掩码偏移(不能拿 remaining 反推) */
+        private int consumed;
         private boolean fin;
         private boolean finished;
 
@@ -217,11 +253,11 @@ public final class WsFrame {
                 return -1;
             }
             if (key != null) {
-                int base = remaining - got;
                 for (int i = 0; i < got; i++) {
-                    b[off + i] = (byte) (b[off + i] ^ key[(base + i) & 3]);
+                    b[off + i] = (byte) (b[off + i] ^ key[(consumed + i) & 3]);
                 }
             }
+            consumed += got;
             remaining -= got;
             if (remaining == 0 && fin) {
                 finished = true;
@@ -248,6 +284,7 @@ public final class WsFrame {
             fin = (b0 & 0x80) != 0;
             FrameReader r = new FrameReader(in);
             remaining = r.readLength(b1 & 0x7F);
+            consumed = 0;
             if ((b1 & 0x80) != 0) {
                 byte[] k = new byte[4];
                 for (int i = 0; i < 4; i++) {

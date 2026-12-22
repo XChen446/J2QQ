@@ -1,3 +1,6 @@
+import com.qq.client.net.Base64;
+import com.qq.client.net.StreamPayload;
+import com.qq.client.net.TextStream;
 import com.qq.client.net.WsFrame;
 
 import java.io.ByteArrayInputStream;
@@ -27,6 +30,7 @@ public class WsFrameSelfTest {
         testBigPayload();
         testEmptyPayload();
         testControlOpcodes();
+        testStreamFrame();
 
         System.out.println();
         System.out.println("passed=" + passed + " failed=" + failed);
@@ -195,6 +199,57 @@ public class WsFrameSelfTest {
                     new ByteArrayInputStream(frame)).next();
             check(names[i] + " 操作码 = " + ops[i], f.opcode == ops[i]);
             check(names[i] + " 载荷 = 3 字节", readAll(f.payload).length == 3);
+        }
+    }
+
+    // ---- 10. 流式文本帧 ----
+    private static void testStreamFrame() throws Exception {
+        System.out.println("[10] TextStream 流式帧:长度/掩码/64 位长度");
+        byte[] raw = new byte[50000];
+        for (int i = 0; i < raw.length; i++) {
+            raw[i] = (byte) ((i * 37 + 11) & 0xFF);
+        }
+        String prefix = "{\"action\":\"send_group_msg\",\"params\":{\"message\":[{\"type\":\"video\",\"data\":{\"file\":\"base64://";
+        String suffix = "\"}}]}],\"echo\":\"1\"}";
+        String expected = prefix + Base64.encode(raw) + suffix;
+        byte[] expectedBytes = expected.getBytes("UTF-8");
+        TextStream ts = new TextStream(prefix, new BytesPayload(raw), suffix);
+        check("TextStream 长度 = 前缀+Base64+后缀",
+                ts.length() == (long) expectedBytes.length);
+
+        byte[] key = { 0x11, 0x22, 0x33, 0x44 };
+        ByteArrayOutputStream bo = new ByteArrayOutputStream();
+        WsFrame.writeStreamFrame(bo, WsFrame.OP_TEXT, ts, key);
+        WsFrame.FrameReader fr = new WsFrame.FrameReader(
+                new ByteArrayInputStream(bo.toByteArray()));
+        WsFrame.Frame f = fr.next();
+        check("流式帧声明 64 位长度", f.length == expectedBytes.length);
+        byte[] back = readAll(f.payload);
+        check("流式帧载荷逐字节等于 prefix+Base64+suffix",
+                java.util.Arrays.equals(expectedBytes, back));
+        check("流式帧后无多余帧", fr.next() == null);
+    }
+
+    private static final class BytesPayload implements StreamPayload {
+        private final byte[] data;
+        private int pos;
+
+        BytesPayload(byte[] data) {
+            this.data = data;
+        }
+
+        public long length() {
+            return data.length;
+        }
+
+        public int read(byte[] b, int off, int len) {
+            if (pos >= data.length) {
+                return -1;
+            }
+            int n = len < data.length - pos ? len : data.length - pos;
+            System.arraycopy(data, pos, b, off, n);
+            pos += n;
+            return n;
         }
     }
 

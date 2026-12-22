@@ -24,7 +24,7 @@ import com.qq.client.tls.TlsConnection;
  *     几百 KB,整棵树进 CLDC 的几百 KB 堆会直接炸。所以 onMessage 拿到的是一个
  *     绑定在帧上的 Reader,调用方一边解析一边丢。
  */
-public class OneBotWs implements Runnable, Sender {
+public class OneBotWs implements Runnable, Sender, StreamSender {
 
     // 操作码的别名:调用方不必再引一层 WsFrame
     public static final int OP_TEXT = WsFrame.OP_TEXT;
@@ -481,6 +481,25 @@ public class OneBotWs implements Runnable, Sender {
         }
         byte[] data = text.getBytes("UTF-8");
         writeFrame(OP_TEXT, data, 0, data.length, true);
+    }
+
+    /**
+     * 发送一条流式文本消息(大 base64 字段):由 WsFrame.writeStreamFrame
+     * 计算帧长度、边读 TextStream 边掩码写出,不把整段 JSON/Base64 放进堆。
+     */
+    public void sendTextStream(TextStream text) throws IOException {
+        if (text == null) {
+            return;
+        }
+        synchronized (this) {
+            OutputStream o = out;
+            if (o == null) {
+                throw new IOException("连接未建立");
+            }
+            byte[] key = new byte[4];
+            rnd.nextBytes(key);
+            WsFrame.writeStreamFrame(o, OP_TEXT, text, key);
+        }
     }
 
     /**

@@ -6,6 +6,9 @@ import java.util.Vector;
 
 import com.qq.client.net.Json;
 import com.qq.client.net.Sender;
+import com.qq.client.net.StreamPayload;
+import com.qq.client.net.StreamSender;
+import com.qq.client.net.TextStream;
 
 /**
  * OneBot 11 的 WS 动作通道:请求构造、echo 关联、响应分发。
@@ -47,6 +50,16 @@ public final class Api {
 
     private static final int TIMEOUT_MS = 20000;
 
+    /**
+     * 流式动作占位符:调用方在 params 的文件字段里放 streamRef(),
+     * Api 在发送时把占位符替换成 payload 的 Base64 流,不生成整段 Base64 字符串。
+     */
+    public static final String STREAM_MARKER = "__J2QQ_STREAM_PAYLOAD__";
+
+    public static String streamRef() {
+        return "base64://" + STREAM_MARKER;
+    }
+
     /** 出站通道。真实实现是 OneBotWs,自测里是记录字符串的假实现。 */
     private final Sender out;
     private final Object lock = new Object();
@@ -67,6 +80,8 @@ public final class Api {
         Sink sink;
         String echo;
         boolean settled;
+        StreamPayload stream;
+        boolean sending;
     }
 
     public Api(Sender out) {
@@ -145,10 +160,31 @@ public final class Api {
      * Api 不替 Sink 做这个决定,否则就会出现"物化了却没人接"的空洞。
      */
     public String call(String action, Hashtable params, Sink sink) {
+        return enqueue(action, params, sink, null);
+    }
+
+    /**
+     * 发一个流式动作:params 里的文件字段必须是 Api.streamRef()(或手工放入
+     * STREAM_MARKER);发送时由 StreamSender 直接把 payload 编成 Base64 写进帧,
+     * 不构造整段 Base64 字符串。其余队列/echo/超时规则与 call 完全一致。
+     */
+    public String callStream(String action, Hashtable params, Sink sink, StreamPayload stream) {
+        if (stream == null) {
+            return call(action, params, sink);
+        }
+        return enqueue(action, params, sink, stream);
+    }
+
+    public String callStream(String action, Hashtable params, Result cb, StreamPayload stream) {
+        return callStream(action, params, cb == null ? null : collect(cb), stream);
+    }
+
+    private String enqueue(String action, Hashtable params, Sink sink, StreamPayload stream) {
         Pending p = new Pending();
         p.action = action;
         p.params = params;
         p.sink = sink;
+        p.stream = stream;
         boolean accepted = false;
         synchronized (lock) {
             if (running) {
@@ -204,6 +240,7 @@ public final class Api {
             }
             current = p;
             currentSince = System.currentTimeMillis();
+            p.sending = true;
             req = request(p.action, p.params, p.echo);
         }
         if (!running) {
@@ -211,17 +248,40 @@ public final class Api {
                 if (current == p) {
                     current = null;
                 }
+                p.sending = false;
             }
             settle(p, false, "连接已关闭");
             return;
         }
         try {
-            out.sendText(Json.stringify(req));
+            if (p.stream != null) {
+                String json = Json.stringify(req);
+                int at = json.indexOf(STREAM_MARKER);
+                if (at < 0
+                        || json.indexOf(STREAM_MARKER, at + STREAM_MARKER.length()) >= 0) {
+                    throw new IOException("流式请求占位符缺失或重复");
+                }
+                if (!(out instanceof StreamSender)) {
+                    throw new IOException("传输通道不支持流式发送");
+                }
+                TextStream text = new TextStream(json.substring(0, at), p.stream,
+                        json.substring(at + STREAM_MARKER.length()));
+                ((StreamSender) out).sendTextStream(text);
+            } else {
+                out.sendText(Json.stringify(req));
+            }
+            synchronized (lock) {
+                if (current == p) {
+                    p.sending = false;
+                    currentSince = System.currentTimeMillis();
+                }
+            }
         } catch (Throwable t) {
             lastError = describe(t);
             synchronized (lock) {
                 if (current == p) {
                     current = null;
+                    p.sending = false;
                 }
             }
             settle(p, false, "发送失败: " + lastError);
@@ -390,7 +450,8 @@ public final class Api {
                     }
                     Pending timedOut = null;
                     synchronized (lock) {
-                        if (current != null
+                        // 写入大帧期间不计响应超时:发送本身可能远长于 20 秒
+                        if (current != null && !current.sending
                                 && System.currentTimeMillis() - currentSince > TIMEOUT_MS) {
                             timedOut = current;
                             current = null;

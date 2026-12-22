@@ -28,7 +28,7 @@
   3. `src/` 下不存在对 `Protocol` / `NetThread` / `Session.login` 的引用。
 - 当前仓库只有 `src/` 是活代码；旧的客户端/桥/私服/部署脚本留在 `legacy/`，**已 gitignore，不在构建和运行路径中，也绝不作为参考实现**。
 - 已实现功能：私聊/群聊文本、图片、收藏表情、JSR-135 语音发送与播放；输入栏 `+` 的图库/拍摄抽屉；消息提示音(默认关闭，设置里有 0–100 音量滑条)；历史回填和向上分页；撤回；群通知/戳一戳；会话列表 RMS 缓存、消息置顶/免打扰和冷启动近似未读；好友分组、群列表；群头像和群聊发言人；全屏看图；自带 TLS 1.0–1.3（含会话恢复和 0-RTT）；断线重连；后台保活设置；离线演示模式。
-- 唯一门禁是 `check.bat`（当前 393 项断言）；产物只通过 `build.bat` 生成：
+- 唯一门禁是 `check.bat`（当前 401 项断言）；产物只通过 `build.bat` 生成：
   - `bin/J2QQ.jar`：最终 jar；
   - `bin/J2QQ.jad`：含六条权限。
 - 仍然受限或未做的事项见 §12；不要因为“顺手”去补兜底逻辑。
@@ -141,6 +141,9 @@ j2qq/
 │  │  ├─ HttpJob.java      HTTP StepJob（平台 HttpConnection）
 │  │  ├─ HttpsJob.java     HTTPS StepJob（自带 TLS）
 │  │  ├─ HttpFetch.java    HTTPS GET（TLS + 极简 HTTP，支持 0-RTT）
+│  │  ├─ StreamPayload.java 流式发送原始字节源接口
+│  │  ├─ StreamSender.java  流式文本帧发送接口
+│  │  ├─ TextStream.java    prefix + 现场 Base64(payload) + suffix 流
 │  │  ├─ NotifyTone.java    MMAPI playTone 提示音(两音,300ms 节流)
 │  │  ├─ VoicePlayer.java   JSR-135 播放(AMR/WAV/MP3 + PlayerListener)
 │  │  ├─ VoiceRecorder.java JSR-135 录音线程与生命周期
@@ -300,6 +303,7 @@ j2qq/
 - 重连先 `get_login_info` 探活：self_id 没变就跳过列表/分组/版本，只恢复在线态。
 - WS 响应必须带请求的 `echo` 且完全相同；空 echo / 错 echo 都不能完成当前请求。WS 只发小动作，`data` 先物化再在 `finish` 中交付，不再边读边喂 Sink。
 - 没有 SSE。事件已经有 WS；不要为了“省一条连接”把读取动作塞回 WS。
+- **WS 大字段流式发送（基础设施，已实现但尚未接 Session/CameraScreen）**：`StreamPayload` 提供原始字节长度+按块读取；`Api.callStream(action, params, sink, payload)` 在 params 的文件字段放 `Api.streamRef()`（`base64://` + `STREAM_MARKER`），`Api` 照常排队/分配 echo，发送时把占位符替换成 `TextStream`（JSON 前后缀 + 现场 Base64 + 后缀）交给 `StreamSender`。`OneBotWs.sendTextStream` 调 `WsFrame.writeStreamFrame`：按 `TextStream.length()` 写单条 64 位长度文本帧，边读边掩码，只有 4KB 发送缓冲，不构造整段 base64 字符串。写入期间 `Api` 的响应超时暂停计时（`Pending.sending`），发送完成后重新计时。
 
 ### 6.3 历史分页（容易改坏的细节）
 
@@ -378,12 +382,12 @@ j2qq/
 ### 9.1 命令
 
 ```bat
-check.bat    :: 语法检查 + 393 项离线断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP
+check.bat    :: 语法检查 + 401 项离线断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP
 build.bat    :: stubs -> 编译 -> jar -> ClassFixer -> 校验 -> jad
 ```
 
-- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 8 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言 393：
-  - Json 47、WsFrame 39、OneBot 153、Api 44、HttpApi 45、Conversation 15、Voice 18、GifSupport 4、TLS 28。
+- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 8 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言 401：
+  - Json 47、WsFrame 43、OneBot 153、Api 48、HttpApi 45、Conversation 15、Voice 18、GifSupport 4、TLS 28。
 - `build.bat` 七步：stubs → compile client → resources → ClassFixer/ClassCheck → jar + class fix → verify（无 `javax/microedition` + ClassCheck） → jad。
 - 成功标准：`check.bat` 退出 0；`build.bat` 退出 0；生成 `bin/J2QQ.jar` 和 `bin/J2QQ.jad`。
 - 手动复核：
@@ -452,6 +456,7 @@ type bin\J2QQ.jad                       :: 应含 MIDlet-Permissions(socket/http
 30. 聊天页不能按占位文案认领发送回显；回显先到只能作为独立消息，等 localId+message_id 回执再合并。未确认账号(`!selfVerified`)时任何 send 入口都拒绝。
 31. 清库前无标记、或先删 self 后删 chats，都会有掉电窗口：会丢旧 self 后无法识别残留聊天。当前顺序 + `j2qq_invalid` 标记不要改回去。
 32. 500 条窗口满时必须停止历史分页；不要沿用“前插后再从头部裁掉”的循环。
+33. WS 掩码解码的偏移不能用 `remaining - got` 反推：读大帧分多次 read 时它会变成错误相位，导致整段字节错位；`WsFrame.Payload` 现在用当前帧内已读字节数 `consumed` 做掩码偏移，并在续帧重置。`WsFrameSelfTest` 的 50KB 流式掩码帧用例覆盖此路径。
 
 ## 11. 修改流程和完成判据
 
@@ -481,6 +486,7 @@ type bin\J2QQ.jad                       :: 应含 MIDlet-Permissions(socket/http
 - 图片发送进度/上限提示：现在超过 400KB 直接失败；每会话最多保留 500 条消息（到顶后不能继续翻更早页）、ChatScreen 缓存目标 24 个（界面栈里和有待发消息的页面不逐出，极端情况下可超过 24），`ImageLoader` 缓存按 2MB/2MB 上限淘汰。
 - 语音播放依赖 JSR-135 与设备音频解码器：优先 `get_record` 转码；协议端不支持时只能直链播放 AMR/WAV/MP3，SILK 无法在客户端解码。录音只在真机上可验证（KEmulator 无 `capture://audio`）。
 - 消息提示音只控制 J2QQ 自己的 `playTone` 音量，不改系统铃声音量，也无法可靠检测手机是否静音/振动；设备没有 JSR-135 tone 时静默不响。
+- WS 大字段流式发送基础设施已完成（`StreamPayload`/`TextStream`/`StreamSender`/`Api.callStream`/`WsFrame.writeStreamFrame`），但 `Session.sendVideo`、CameraScreen 的录像仍走旧的内存 `byte[]`/`base64` 路径，尚未切换；下一步才是文件源和播放器接入。
 - 相机页（`CameraScreen`）实时取景、点按照片、长按录像，拍照/录像确认页均支持左上返回、右下发送；依赖设备 MMAPI 摄像头与 JAD 的 `VideoControl.getSnapshot` 授权。KEmulator 本机摄像头执行器不可用（显示「相机不可用」），取景/录像/确认页/视频发送链路只做了代码与构建验证，真机/可用 webcam 待验；视频发送依赖协议端接受 `video` 的 base64 段。
 - 接收到的 `at` 段仍只显示 `@QQ号`，没有解析群成员昵称；发送端长按头像已可组装真正的 `at` 段（输入框里显示 `@昵称 `）。
 - GIF 不支持聊天列表自动播放。全屏看图会尝试设备 MMAPI 的 `image/gif` 原生播放（源码 `NativeGifPlayer`）；设备不支持时只显示首帧并提示。KEmulator 的 MMAPI 不支持 `image/gif`。

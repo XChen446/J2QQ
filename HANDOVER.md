@@ -45,7 +45,7 @@ J2ME 手机 ←OneBot 11 over WebSocket→ 协议端
 ### 2.2 构建
 
 ```bat
-check.bat    :: 语法检查 + 393 项离线断言
+check.bat    :: 语法检查 + 401 项离线断言
 build.bat    :: stubs -> 编译 -> jar -> 类文件后处理 -> 校验 -> jad
 ```
 
@@ -687,6 +687,16 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - JAD 权限维持六条（新增的 `javax.microedition.media.control.VideoControl.getSnapshot` 已在 8.34 加入）；`RecordControl` 同样用于视频录像。
 - 测试：`OneBotSelfTest` 增加 video 段 type/file 两项；OneBot 153，总 393；`check.bat` / `build.bat` 通过；jar 442744 bytes、245 个 class，均 ≤48，无 MethodParameters/CLDC 禁用引用/内置 javax/microedition。
 - KEmulator nnmod 2.22.1 实测：进入「拍摄」后显示相机页（顶部「< 返回」、底部提示）；本机 KEmulator 的摄像头执行器不可用，页面落到「相机不可用」错误态，点左上返回可正常回聊天，说明相机页生命周期和错误/返回路径可用。取景、拍照/录像确认、视频回放与 video 段发送仍未在 KEmulator 实测（摄像头不可用且避免采集/发送真实画面），需要真机或带可用 webcam 的环境验证；协议端是否接受 `video` 的 base64 段也待实测。
+
+## 8.36 WS 大字段流式发送基础设施
+
+- 目标：把大文件字段（例如 `video` 的 `base64://`）从"先在内存里拼出整段 Base64 字符串，再 JSON.stringify 成整段 JSON"改成"算好帧长度、边读边编码、边掩码写出"，应用层不持有整段载荷。
+- 新增 `net/StreamPayload`（原始字节源：`length()` + 分块 `read()`）、`net/StreamSender`（`sendTextStream(TextStream)`）、`net/TextStream`（`prefix + Base64(payload) + suffix` 的单线程流式视图，一次只保留 3KB 原始块与 4KB Base64 块）。
+- `Api` 新增 `STREAM_MARKER` / `streamRef()` 与 `callStream(action, params, sink, payload)`（及 Result 重载）。调用方把 `Api.streamRef()` 放进文件字段，`Api` 仍按原串行队列、echo、Sink 规则走；pump 时 `Json.stringify(req)` 只生成带短占位符的小 JSON，再以占位符切成 prefix/suffix，交给 `StreamSender`。发送期间 `Pending.sending=true`，看门狗不计响应超时；发送完成才重置 `currentSince`。占位符缺失/重复/传输不支持流式时明确失败。
+- `WsFrame`：`header` 增加 long 长度重载（64 位长度完整写出）；新增 `writeStreamFrame(OutputStream, opcode, TextStream, maskKey)`，按 `TextStream.length()` 写一条 FIN=1 的文本帧，读一块掩码一块（4KB 缓冲），不再需要先准备整帧 byte[]。`OneBotWs` 实现 `StreamSender.sendTextStream`，与普通写帧共用同一把同步锁。
+- 顺带修复 `WsFrame.Payload` 的掩码解码偏移：旧实现用 `remaining - got` 反推偏移，分多次 read 的大掩码帧会整段错位；现在按当前帧内已读字节数 `consumed` 取 key 相位，并在续帧重置。这是测试 50KB 流式掩码帧时暴露的既有 bug。
+- 测试：`WsFrameSelfTest` 增加 50KB TextStream 流式帧 4 项（WsFrame 39→43）；`ApiSelfTest` 增加 callStream 走 StreamSender、占位符替换、Base64 完整、echo 回调 4 项（Api 44→48）；总断言 393→401。`check.bat` / `build.bat` 通过；jar 446677 bytes、248 个 class，均 ≤48，无 MethodParameters/CLDC 禁用引用/内置 javax/microedition。
+- 尚未接入生产发送：`Session.sendVideo` 仍先用 `Base64.encode(byte[])` 拼整段字符串，`CameraScreen` 仍用 `ByteArrayOutputStream` 录像；下一步需要文件源 `StreamPayload`、落盘录像/播放器和 Session 的流式调用。此基础设施已经可被这些步骤直接使用。
 
 ## 9. 合规
 

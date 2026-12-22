@@ -1,10 +1,15 @@
+import com.qq.client.net.Base64;
 import com.qq.client.net.Json;
 import com.qq.client.net.Sender;
+import com.qq.client.net.StreamPayload;
+import com.qq.client.net.StreamSender;
+import com.qq.client.net.TextStream;
 import com.qq.client.onebot.Api;
 import com.qq.client.onebot.EventParser;
 import com.qq.client.onebot.Segment;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.Hashtable;
 import java.util.Vector;
@@ -117,6 +122,7 @@ public class ApiSelfTest {
         testEventRouting();
         testStopFailsPending();
         testStopDuringSend();
+        testStreamSend();
     }
 
     private static void testStopDuringSend() throws Exception {
@@ -164,6 +170,78 @@ public class ApiSelfTest {
         api.getStatus(cb);
         check("stop 后不再发送", f.count() == before);
         check("stop 后调用也立即失败", count[0] == 3);
+    }
+
+    /** 记录流式发送结果的假通道 */
+    static final class StreamFake implements Sender, StreamSender {
+        String text;
+        String stream;
+
+        public void sendText(String t) {
+            text = t;
+        }
+
+        public void sendTextStream(TextStream t) throws IOException {
+            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+            byte[] buf = new byte[1000];
+            int n;
+            while ((n = t.read(buf, 0, buf.length)) > 0) {
+                bo.write(buf, 0, n);
+            }
+            stream = new String(bo.toByteArray(), "UTF-8");
+        }
+    }
+
+    static final class BytesPayload implements StreamPayload {
+        private final byte[] data;
+        private int pos;
+
+        BytesPayload(byte[] data) {
+            this.data = data;
+        }
+
+        public long length() {
+            return data.length;
+        }
+
+        public int read(byte[] b, int off, int len) {
+            if (pos >= data.length) {
+                return -1;
+            }
+            int n = len < data.length - pos ? len : data.length - pos;
+            System.arraycopy(data, pos, b, off, n);
+            pos += n;
+            return n;
+        }
+    }
+
+    private static void testStreamSend() throws Exception {
+        System.out.println("[10] 流式动作:大字段走 TextStream,不经过完整 base64 字符串");
+        StreamFake f = new StreamFake();
+        Api api = new Api(f);
+        byte[] raw = new byte[30000];
+        for (int i = 0; i < raw.length; i++) {
+            raw[i] = (byte) (i * 13 + 7);
+        }
+        Hashtable p = Api.params();
+        Api.putLong(p, "user_id", 10001L);
+        p.put("message", Segment.videoSegment(Api.streamRef()));
+        final int[] done = { 0 };
+        final boolean[] ok = { false };
+        api.callStream("send_private_msg", p, new Api.Result() {
+            public void onResult(Object data, boolean okFlag, String message) {
+                done[0]++;
+                ok[0] = okFlag;
+            }
+        }, new BytesPayload(raw));
+        check("走了流式通道而不是 sendText", f.stream != null && f.text == null);
+        check("占位符被替换", f.stream.indexOf(Api.STREAM_MARKER) < 0);
+        check("包含完整 base64", f.stream.indexOf(Base64.encode(raw)) >= 0);
+        String echo = Json.str(Json.map(Json.parse(f.stream)), "echo");
+        feed(api, "{\"status\":\"ok\",\"retcode\":0,\"data\":{\"message_id\":123},\"echo\":\""
+                + echo + "\"}");
+        check("响应回调成功", done[0] == 1 && ok[0]);
+        api.stop();
     }
 
     private static void check(String name, boolean cond) {

@@ -683,7 +683,7 @@ class MeTab extends Tab {
 
     private static final int ROW_H = 46;
     private static final String[] ROWS = {
-            "我的资料", "空间动态", "设置", "诊断", "关于", "退出登录"
+            "我的资料", "空间动态", "我的空间", "设置", "诊断", "关于", "退出登录"
     };
 
     private int scrollPx = 0;
@@ -830,10 +830,12 @@ class MeTab extends Tab {
         } else if (idx == 1) {
             home.push(new QzoneScreen());
         } else if (idx == 2) {
-            home.push(new SettingsScreen());
+            home.push(new QzoneOwnScreen());
         } else if (idx == 3) {
-            home.alert(diagnostics());
+            home.push(new SettingsScreen());
         } else if (idx == 4) {
+            home.alert(diagnostics());
+        } else if (idx == 5) {
             home.alert("J2QQ v" + home.uiMgr().getMidlet().getVersion()
                     + "\nJ2ME 客户端 / OneBot 11 应用端"
                     + "\nMIDP 2.0 · CLDC 1.1"

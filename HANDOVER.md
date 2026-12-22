@@ -742,6 +742,14 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - 测试：新增 `QzoneSelfTest` 16 项 schema fixture 断言（feeds、detail、msg_list、profile）；`check.bat` 总断言 421；jar 498560 bytes、280 个 class，均 ≤48，无 MethodParameters/CLDC 禁用引用/内置 javax/microedition。
 - 验证：KEmulator 可从「我的」进入「空间动态」页；当前账号未连接时页面明确显示「尚未确认账号」。真实 QZone 数据仍被 cookie 超时阻塞：`get_qzone_profile/get_qzone_msg_list/get_qzone_feeds` 在 3000/3002 端口 25~90 秒超时，源码显示 SnowLuma 需要 `getCookies("qzone.qq.com")`。
 
+## 8.42 我的空间与发说说阶段
+
+- 入口：「我的」新增「我的空间」→ `QzoneOwnScreen`。
+- 资料/列表：`get_qzone_profile` 显示 name/description（无访客量）；`get_qzone_msg_list` 每页 5 条自己的说说，显示正文/图片/时间/评论数/仅自己可见；空列表有明确空状态。
+- 操作：点说说弹菜单「删除这条说说 / 改为所有人可见或仅自己可见 / 取消」，调用 `delete_qzone_msg` / `set_qzone_msg_right`（1/64），成功刷新。
+- 发说说：`QzoneComposeScreen` 用 `Field` + 原生 TextBox 输入正文；`PickerScreen` 最多 9 张图，以 `base64://` 放进 `send_qzone_msg.images`；可见范围 1/4/64；空正文拒绝；成功后返回并刷新。
+- 验证：`check.bat` 421 项全过；`build.bat` 通过；jar 520026 bytes、297 class。KEmulator 未连接账号时只能验证页面骨架；真实发布/删除/权限仍受 QZone cookie 超时阻塞。
+
 ## 9. 合规
 
 桥接版用第三方协议登录 QQ 有封号风险（链路已退役，但风险说明仍适用于协议端一侧），

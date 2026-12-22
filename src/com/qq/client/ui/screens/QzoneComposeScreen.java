@@ -1,0 +1,188 @@
+package com.qq.client.ui.screens;
+
+import java.util.Hashtable;
+import java.util.Vector;
+
+import javax.microedition.lcdui.Graphics;
+
+import com.qq.client.net.Base64;
+import com.qq.client.onebot.Api;
+import com.qq.client.ui.Field;
+import com.qq.client.ui.Screen;
+import com.qq.client.ui.UI;
+import com.qq.client.ui.UIManager;
+
+/** 发空间说说:文字 + 从本机相册选图 + 可见范围(只做 1/4/64)。 */
+public class QzoneComposeScreen extends Screen {
+
+    public interface Listener {
+        void onPosted();
+    }
+
+    private static final String[] PRIVACY = { "所有人可见", "好友可见", "仅自己可见" };
+    private static final int[] RIGHTS = { 1, 4, 64 };
+
+    private final Listener listener;
+    private final Vector images = new Vector(); // byte[]
+    private Field content;
+    private int privacyIndex = 2;
+    private boolean publishing;
+    private String status = "";
+
+    public QzoneComposeScreen(Listener listener) {
+        this.listener = listener;
+        title = "发说说";
+    }
+
+    public void init(UIManager u) {
+        super.init(u);
+        if (laidOut) {
+            return;
+        }
+        laidOut = true;
+        content = new Field("内容");
+        content.showLabel = false;
+        content.maxLen = 1000;
+        content.openNativeOnFire = true;
+        content.x = 12;
+        content.y = UI.TITLE_H + 12;
+        content.width = w - 24;
+        content.height = 64;
+        add(content);
+        setFocus(content);
+    }
+
+    public void onShow() {
+        setFocus(content);
+        repaint();
+    }
+
+    public void paint(Graphics g) {
+        paintTitle(g);
+        content.paint(g);
+        g.setFont(UI.F_SMALL);
+        g.setColor(UI.C_DIM);
+        g.drawString("可见范围: " + PRIVACY[privacyIndex] + "  (点按切换)",
+                16, UI.TITLE_H + 86, Graphics.TOP | Graphics.LEFT);
+        g.drawString("图片: " + images.size() + " 张", 16, UI.TITLE_H + 108,
+                Graphics.TOP | Graphics.LEFT);
+        if (status.length() > 0) {
+            g.setColor(UI.C_RED);
+            g.drawString(status, 16, UI.TITLE_H + 130, Graphics.TOP | Graphics.LEFT);
+        }
+        drawButton(g, 16, h - 48, (w - 48) / 2, "从相册选图", false);
+        drawButton(g, w / 2 + 8, h - 48, (w - 48) / 2,
+                publishing ? "发布中…" : "发布", true);
+    }
+
+    private void drawButton(Graphics g, int x, int y, int bw, String label, boolean primary) {
+        g.setColor(primary ? UI.C_ACCENT : 0xE8EDF3);
+        g.fillRoundRect(x, y, bw, 34, 8, 8);
+        g.setFont(UI.F_SMALL);
+        g.setColor(primary ? 0xFFFFFF : UI.C_TEXT);
+        g.drawString(label, x + bw / 2, y + (34 - UI.F_SMALL.getHeight()) / 2,
+                Graphics.TOP | Graphics.HCENTER);
+    }
+
+    public void pointerPressed(int px, int py) {
+        if (py < UI.TITLE_H) {
+            if (px < 30) {
+                if (!onBack()) {
+                    ui.back();
+                }
+            }
+            return;
+        }
+        if (py >= UI.TITLE_H + 82 && py <= UI.TITLE_H + 100) {
+            privacyIndex = (privacyIndex + 1) % RIGHTS.length;
+            repaint();
+            return;
+        }
+        if (py >= h - 48 && py <= h - 14) {
+            if (px < w / 2) {
+                chooseImage();
+            } else {
+                publish();
+            }
+            return;
+        }
+        super.pointerPressed(px, py);
+    }
+
+    public boolean onBack() {
+        return false;
+    }
+
+    private void chooseImage() {
+        if (images.size() >= 9) {
+            ui.alert("最多 9 张图片");
+            return;
+        }
+        ui.push(new PickerScreen(new PickerScreen.Callback() {
+            public void onPicked(byte[] data, String name) {
+                if (data != null && data.length > 0) {
+                    images.addElement(data);
+                    status = "";
+                    repaint();
+                }
+            }
+        }));
+    }
+
+    private void publish() {
+        if (publishing) {
+            return;
+        }
+        String text = content.value == null ? "" : content.value.trim();
+        if (text.length() == 0) {
+            ui.alert("说说正文不能为空");
+            return;
+        }
+        if (text.length() > 1000) {
+            text = text.substring(0, 1000);
+        }
+        publishing = true;
+        status = "";
+        repaint();
+        Hashtable p = Api.params();
+        p.put("content", text);
+        p.put("ugc_right", new Integer(RIGHTS[privacyIndex]));
+        if (images.size() > 0) {
+            Vector list = new Vector();
+            for (int i = 0; i < images.size(); i++) {
+                byte[] data = (byte[]) images.elementAt(i);
+                list.addElement("base64://" + Base64.encode(data));
+            }
+            p.put("images", list);
+        }
+        session.requestQzone("send_qzone_msg", p, new Api.Result() {
+            public void onResult(final Object data, final boolean ok, final String message) {
+                postUi(new Runnable() {
+                    public void run() {
+                        publishing = false;
+                        if (!ok) {
+                            status = message == null ? "发布失败" : message;
+                            repaint();
+                            return;
+                        }
+                        if (listener != null) {
+                            listener.onPosted();
+                        }
+                        ui.back();
+                    }
+                });
+            }
+        });
+    }
+
+    private void postUi(final Runnable r) {
+        try {
+            ui.getMidlet().getDisplay().callSerially(new Runnable() {
+                public void run() {
+                    r.run();
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+}

@@ -186,6 +186,8 @@ j2qq/
 │        ├─ CameraScreen.java    相机实时取景/拍照/录像/确认页
 │        ├─ MediaPlayerScreen.java 聊天视频/音频播放页(落盘/播放/停止/重播)
 │        ├─ QzoneScreen.java    空间动态列表/说说详情(只读)
+│        ├─ QzoneOwnScreen.java 我的空间:资料/说说/删除/改权限
+│        ├─ QzoneComposeScreen.java 发说说(文字+图片+可见范围)
 │        ├─ ForwardPickerScreen.java 转发目标选择页
 │        └─ ForwardViewScreen.java 转发的聊天记录只读页
 ├─ test/                  可在桌面 JDK 直接跑的离线自测
@@ -364,6 +366,7 @@ j2qq/
 - 全屏 `Canvas`（`UIManager`）；目标 360×640 触屏优先。主界面四标签：**消息 / 好友 / 群 / 我的**；另有连接页、资料页、设置页、相册/文件选择页。
 - `SettingsScreen`：新增「消息提示音」开关（默认关）与「提示音音量」滑条（0–100，触屏按下/拖动/松开，松开即 `Settings.save()`）；两行都在 `j2qq_upstream` 的末尾两列持久化。旧版本地配置缺列时保持默认关闭/60%。
 - 空间动态（阶段 1，只读）：「我的」→「空间动态」打开 `QzoneScreen`；`get_qzone_feeds` 每页 5 条，卡片显示头像/昵称/时间/正文/图片/点赞评论数；点卡片用 `get_qzone_msg_detail` 拉一级评论。`QzoneParser` 只取结构化字段、忽略 `html`；`like_count/comment_count` 为 null 显示「—」，`tid` 为空不请求详情。`Session.requestQzone` 是通用扩展 action 入口，回调在 WS 线程，页面自己切回 UI。
+- 我的空间（阶段 2）：`MeTab` 新增「我的空间」→ `QzoneOwnScreen`；`get_qzone_profile` 显示名称/说明，`get_qzone_msg_list` 每页 5 条自己的说说；点说说弹菜单删除（`delete_qzone_msg`）或公开/仅自己（`set_qzone_msg_right`，1/64）。「发说说」→ `QzoneComposeScreen`：`Field` + 原生 TextBox，`PickerScreen` 选图最多 9 张以 `base64://` 放进 `send_qzone_msg.images`，可见范围 1/4/64；成功后刷新。视频说说没有 action，不做。
 - QZone 实测阻塞：`get_qzone_profile` / `get_qzone_msg_list` / `get_qzone_feeds` 在 SnowLuma 3000/3002 端口均 25~90 秒超时。源码 `QzoneApi` 先 `getCookies("qzone.qq.com")`，需要被 hook 的 PC QQ 有空间 cookie；手机 QQ 打开空间不解决。真实 feeds 字节数/字段值仍待 cookie 就绪后验证，当前解析测试用 schema fixture。
 - 消息列表：长按会话行(500ms)弹「置顶聊天/消息免打扰」菜单。置顶会话排在最前、行背景略深；免打扰会话保留 `unread`，但行内红点/数字降为灰点且不计入底部 tab 总未读，取消免打扰后恢复。两者都是本地会话设置（无 OneBot 动作、不跨设备同步），随 `Conversation` 写 RMS。
 - `ProfileScreen`：浅蓝渐变封面 + 身份卡（96/80px 头像、昵称、QQ/群号胶囊）。内容在标题栏与底部按钮之间滚动（触摸拖动/上下键）；个人资料显示 QQ 号 / QID / 名片赞 / 性别 / 年龄 / 等级 / 会员 / 个性签名 / 状态 / 注册时间；群资料显示群号 / 成员进度 / 群备注 / 群公告(`group_memo`) / 群简介 / 建群时间 / 群等级 / 全员禁言 / 群文件统计，以及最多 15 个成员头像宫格。从群聊进入成员资料会补群角色 / 群名片 / 群头衔 / 群等级 / 入群时间；点宫格里的成员可继续打开其资料。缺失字段不生成假行。

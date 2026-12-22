@@ -122,6 +122,7 @@ HTTP 侧还带 keep-alive 单连接、Bearer token、Content-Length / chunked、
 | 打开 **「上报自身消息」** | 否则你在电脑上发的消息不会推到手机，只能看见手机自己发的 |
 | 有可达的 **`ws://` 或 `wss://`** | 独立 `websocketServers`，或在 `httpServers` 上开 `enableWebsocket` 复用端口 |
 | HTTP 与 WS **同 host:port** | 读取走 HTTP、发送走 WS，两者必须在一个监听器上 |
+| 接受 **WS 分片**并按需调大单条消息上限 | 客户端用 32KB 分片发送大视频；协议端必须接受 CONTINUATION，并把入站消息/帧上限（如 SnowLuma 的 `maxPayloadBytes`）调到足够大。该上限按**拼装后的整条消息**计算，不是单个 32KB 分片；SnowLuma 默认 100 MiB 可能不够，调得再大也仍受其 JSON 字符串上限约束（V8 约 512M 字符） |
 
 ### 2 · 构建
 

@@ -86,6 +86,7 @@ javax.microedition.media.control.VideoControl.getSnapshot
 - 上报格式必须是 **array**（`message` 是消息段数组）；客户端不做 CQ 码字符串解析。
 - 必须打开**上报自身消息**；否则电脑 QQ 发的消息不会推给手机。
 - WS 的 `ws://` 或 `wss://` 必须可达；HTTP API 与 WS 必须在同一 `host:port`（路径前缀沿用）。
+- **协议端部署要求（大字段流式发送）**：协议端必须接受 WebSocket 分片（`CONTINUATION`），并按需调大入站消息/帧上限（如 SnowLuma 适配器的 `maxPayloadBytes`）。该上限按拼装后的整条消息计算，不是客户端单个 32KB 分片；默认 100 MiB 可能不足。即使调大，也绕不过协议端自身的 JSON/字符串上限（例如 Node V8 的 `0x1fffffe8`≈512M 字符）。
 - **前提扩展接口**（不是可选项，不做兜底/降级）：
   - `get_friends_with_category`（好友分组）
   - `get_group_msg_history` / `get_friend_msg_history`（历史回填/分页）

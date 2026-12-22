@@ -15,8 +15,10 @@ import com.qq.client.model.QzoneDetail;
 import com.qq.client.model.QzoneFeed;
 import com.qq.client.model.QzoneFeedPage;
 import com.qq.client.net.ImageLoader;
+import com.qq.client.net.Json;
 import com.qq.client.onebot.Api;
 import com.qq.client.onebot.QzoneParser;
+import com.qq.client.onebot.Segment;
 import com.qq.client.ui.AvatarView;
 import com.qq.client.ui.Screen;
 import com.qq.client.ui.UI;
@@ -356,21 +358,98 @@ public class QzoneScreen extends Screen {
 
     private void drawDetailActions(Graphics g) {
         int top = h - 44;
+        int bw = (w - 36) / 3;
         g.setColor(0xF5F7FA);
         g.fillRect(0, top, w, 44);
         g.setColor(UI.C_LINE);
         g.drawLine(0, top, w, top);
-        g.setColor(UI.C_ACCENT);
-        g.fillRoundRect(12, top + 7, (w - 36) / 2, 30, 7, 7);
-        g.setFont(UI.F_SMALL);
-        g.setColor(0xFFFFFF);
-        g.drawString("赞", 12 + (w - 36) / 4, top + 7 + (30 - UI.F_SMALL.getHeight()) / 2,
-                Graphics.TOP | Graphics.HCENTER);
-        g.setColor(0xE8EDF3);
-        g.fillRoundRect(w / 2 + 6, top + 7, (w - 36) / 2, 30, 7, 7);
-        g.setColor(UI.C_TEXT);
-        g.drawString("评论", w / 2 + 6 + (w - 36) / 4,
-                top + 7 + (30 - UI.F_SMALL.getHeight()) / 2, Graphics.TOP | Graphics.HCENTER);
+        for (int i = 0; i < 3; i++) {
+            int x = 9 + i * (bw + 9);
+            g.setColor(i == 0 ? UI.C_ACCENT : 0xE8EDF3);
+            g.fillRoundRect(x, top + 7, bw, 30, 7, 7);
+            g.setFont(UI.F_SMALL);
+            g.setColor(i == 0 ? 0xFFFFFF : UI.C_TEXT);
+            g.drawString(i == 0 ? "赞" : (i == 1 ? "评论" : "分享"),
+                    x + bw / 2, top + 7 + (30 - UI.F_SMALL.getHeight()) / 2,
+                    Graphics.TOP | Graphics.HCENTER);
+        }
+    }
+
+    private void shareSelected() {
+        if (selected == null || !selected.hasTid()) {
+            ui.alert("这条动态没有可分享的编号");
+            return;
+        }
+        Hashtable p = Api.params();
+        p.put("tid", selected.tid);
+        session.requestQzone("get_qzone_feed_detail", p, new Api.Result() {
+            public void onResult(final Object data, final boolean ok, final String message) {
+                postUi(new Runnable() {
+                    public void run() {
+                        if (!ok) {
+                            ui.alert(message == null ? "读取动态失败" : message);
+                            return;
+                        }
+                        Hashtable h = Json.map(data);
+                        final Object feed = h == null ? null : h.get("feed");
+                        if (feed == null) {
+                            ui.alert("动态详情为空");
+                            return;
+                        }
+                        Hashtable p2 = Api.params();
+                        p2.put("feed", feed);
+                        session.requestQzone("get_qzone_share_ark", p2, new Api.Result() {
+                            public void onResult(final Object arkData, final boolean ok2,
+                                    final String message2) {
+                                postUi(new Runnable() {
+                                    public void run() {
+                                        if (!ok2) {
+                                            ui.alert(message2 == null ? "生成分享卡片失败" : message2);
+                                            return;
+                                        }
+                                        Hashtable a = Json.map(arkData);
+                                        final String ark = Json.str(a, "ark");
+                                        if (ark.length() == 0) {
+                                            ui.alert("分享卡片为空");
+                                            return;
+                                        }
+                                        if (Boolean.TRUE.equals(a.get("requires_confirmation"))) {
+                                            String notice = Json.str(a, "notice");
+                                            ui.alert(notice.length() == 0
+                                                    ? "协议端要求确认后才能分享" : notice);
+                                            return;
+                                        }
+                                        ui.push(new ForwardPickerScreen(
+                                                new ForwardPickerScreen.Listener() {
+                                                    public void onPick(String key) {
+                                                        session.sendRawSegments(key,
+                                                                Segment.jsonSegment(ark),
+                                                                new Api.Result() {
+                                                                    public void onResult(
+                                                                            Object sent,
+                                                                            final boolean ok3,
+                                                                            final String message3) {
+                                                                        postUi(new Runnable() {
+                                                                            public void run() {
+                                                                                ui.alert(ok3
+                                                                                        ? "分享卡片已发送"
+                                                                                        : (message3 == null
+                                                                                                ? "发送失败"
+                                                                                                : message3));
+                                                                            }
+                                                                        });
+                                                                    }
+                                                                });
+                                                    }
+                                                }));
+                                    }
+                                });
+                            }
+                        });
+                    }
+                });
+            }
+        });
     }
 
     private void likeSelected() {
@@ -619,10 +698,14 @@ public class QzoneScreen extends Screen {
         }
         if (detailMode) {
             if (py >= h - 44) {
-                if (px < w / 2) {
+                int bw = (w - 36) / 3;
+                int zone = (px - 9) / (bw + 9);
+                if (zone <= 0) {
                     likeSelected();
-                } else {
+                } else if (zone == 1) {
                     openComment(null);
+                } else {
+                    shareSelected();
                 }
                 return;
             }

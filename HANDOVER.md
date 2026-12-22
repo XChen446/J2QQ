@@ -757,6 +757,13 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - 回复/拉黑：点评论弹菜单「回复 / 拉黑此人 / 取消」；回复一级评论用 comment_id/comment_uin，回复二级评论用 parent_comment_id/parent_comment_uin + reply_uin/reply_name；黑名单调用 `set_qzone_ban`。
 - 测试：`QzoneSelfTest` 增加 1 项 reply parent 字段断言，总断言 422；`build.bat` 通过；jar 530847 bytes、307 class。真实点赞/评论/拉黑仍受 QZone cookie 超时阻塞，未做真机回归。
 
+## 8.44 空间分享卡片阶段
+
+- 详情底部三键改为「赞 / 评论 / 分享」。
+- 分享链路：`get_qzone_feed_detail(tid)` 取原始 feed → `get_qzone_share_ark(feed)` 生成 ark；`requires_confirmation=true` 时只提示 notice，不发送；否则用 `ForwardPickerScreen` 选择好友/群，`Segment.jsonSegment(ark)` + `Session.sendRawSegments` 发 JSON 卡片。
+- 新增 `Segment.jsonSegment(raw)` 出站段。
+- 验证：`check.bat` 422 项全过；`build.bat` 通过；jar 538025 bytes、314 class。真实分享链路仍受 QZone cookie 超时阻塞，未做真机回归。
+
 ## 9. 合规
 
 桥接版用第三方协议登录 QQ 有封号风险（链路已退役，但风险说明仍适用于协议端一侧），

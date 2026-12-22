@@ -742,7 +742,7 @@ class SpaceTab extends Tab {
         pendingRow = -1;
         int ry = y + HEAD_H + 8 - scrollPx;
         for (int i = 0; i < TITLES.length; i++) {
-            if (py >= ry && py < ry + ROW_H - 6) {
+            if (px >= x && px < x + width && py >= ry && py < ry + ROW_H - 6) {
                 pendingRow = i;
                 return;
             }
@@ -774,7 +774,10 @@ class SpaceTab extends Tab {
 
     void pointerReleased(int px, int py) {
         if (!dragged && pendingRow >= 0) {
-            act(pendingRow);
+            int ry = y + HEAD_H + 8 - scrollPx + pendingRow * ROW_H;
+            if (px >= x && px < x + width && py >= ry && py < ry + ROW_H - 6) {
+                act(pendingRow);
+            }
         }
         selfReleasable();
     }

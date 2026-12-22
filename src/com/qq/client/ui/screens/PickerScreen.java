@@ -44,6 +44,8 @@ public class PickerScreen extends Screen {
                 openSelected();
             }
         };
+        add(list);
+        setFocus(list);
         fillShortcuts();
     }
 

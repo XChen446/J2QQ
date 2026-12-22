@@ -141,10 +141,11 @@ public class HomeScreen extends Screen {
         g.fillRect(0, top, w, UI.NAV_H);
         g.setColor(UI.C_LINE);
         g.drawLine(0, top, w - 1, top);
-        int cw = w / TAB_NAMES.length;
         int unread = session.totalUnread();
         for (int i = 0; i < TAB_NAMES.length; i++) {
-            int cx = i * cw + cw / 2;
+            int left = i * w / TAB_NAMES.length;
+            int right = (i + 1) * w / TAB_NAMES.length;
+            int cx = (left + right) / 2;
             boolean sel = i == tabIndex;
             int color = sel ? UI.C_ACCENT : UI.C_DIM;
             if (sel) {
@@ -196,9 +197,14 @@ public class HomeScreen extends Screen {
             return;
         }
         if (py >= h - UI.NAV_H) {
-            int i = px * TAB_NAMES.length / w;
-            if (i > TAB_NAMES.length - 1) {
-                i = TAB_NAMES.length - 1;
+            int i = 0;
+            for (int k = 0; k < TAB_NAMES.length; k++) {
+                int left = k * w / TAB_NAMES.length;
+                int right = (k + 1) * w / TAB_NAMES.length;
+                if (px >= left && px < right) {
+                    i = k;
+                    break;
+                }
             }
             setTab(i);
             return;

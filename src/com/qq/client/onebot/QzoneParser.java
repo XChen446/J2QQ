@@ -10,6 +10,7 @@ import com.qq.client.model.QzoneFeedPage;
 import com.qq.client.model.QzonePost;
 import com.qq.client.model.QzonePostPage;
 import com.qq.client.model.QzoneProfile;
+import com.qq.client.model.QzoneRawFeed;
 import com.qq.client.net.Json;
 
 /** SnowLuma QZone action 返回值的轻量模型转换。 */
@@ -113,6 +114,31 @@ public final class QzoneParser {
             page.posts.addElement(p);
         }
         return page;
+    }
+
+    public static java.util.Vector parseRawFeeds(Object data) {
+        java.util.Vector out = new java.util.Vector();
+        Hashtable d = Json.map(data);
+        Vector arr = d == null ? null : Json.vec(d, "feeds");
+        for (int i = 0; arr != null && i < arr.size(); i++) {
+            Hashtable h = Json.map(arr.elementAt(i));
+            if (h == null) {
+                continue;
+            }
+            QzoneRawFeed f = new QzoneRawFeed();
+            f.raw = h;
+            Hashtable user = Json.map(Json.map(h, "cell_user_info"), "user");
+            if (user != null) {
+                f.uin = Json.lng(user, "uin", 0);
+                f.nick = Json.str(user, "nick");
+            }
+            Hashtable union = Json.map(Json.map(h, "cell_common"), "union_id");
+            if (union != null) {
+                f.feedId = Json.str(union, "feed_id");
+            }
+            out.addElement(f);
+        }
+        return out;
     }
 
     public static QzoneProfile parseProfile(Object data) {

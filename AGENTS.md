@@ -134,6 +134,7 @@ j2qq/
 │  │  ├─ QzonePost.java      自己空间说说
 │  │  ├─ QzonePostPage.java  自己空间分页
 │  │  ├─ QzoneProfile.java   空间资料
+│  │  ├─ QzoneRawFeed.java   空友爱看/主页原始 feed 包装
 │  │  ├─ Conversation.java 会话列表缓存：key/time/unread/lastSeen/preview/hasNew/pinned/muted
 │  │  └─ Presence.java     在线状态常量与自身状态推导
 │  ├─ net/
@@ -188,6 +189,7 @@ j2qq/
 │        ├─ QzoneScreen.java    空间动态列表/说说详情(只读)
 │        ├─ QzoneOwnScreen.java 我的空间:资料/说说/删除/改权限
 │        ├─ QzoneComposeScreen.java 发说说(文字+图片+可见范围)
+│        ├─ QzonePublicScreen.java 空友爱看原始推荐 feed 子集
 │        ├─ ForwardPickerScreen.java 转发目标选择页
 │        └─ ForwardViewScreen.java 转发的聊天记录只读页
 ├─ test/                  可在桌面 JDK 直接跑的离线自测
@@ -369,6 +371,7 @@ j2qq/
 - 我的空间（阶段 2）：`MeTab` 新增「我的空间」→ `QzoneOwnScreen`；`get_qzone_profile` 显示名称/说明，`get_qzone_msg_list` 每页 5 条自己的说说；点说说弹菜单删除（`delete_qzone_msg`）或公开/仅自己（`set_qzone_msg_right`，1/64）。「发说说」→ `QzoneComposeScreen`：`Field` + 原生 TextBox，`PickerScreen` 选图最多 9 张以 `base64://` 放进 `send_qzone_msg.images`，可见范围 1/4/64；成功后刷新。视频说说没有 action，不做。
 - 空间互动（阶段 3）：详情底部固定「赞 / 评论」；`like_qzone` 带 tid/target_uin/abstime，点赞成功本地加一（仅反馈）；「评论」→ `QzoneCommentScreen` 用 `comment_qzone` 发一级评论；点评论弹菜单「回复 / 拉黑此人 / 取消」，回复二级评论用 parent_comment_id/parent_comment_uin + reply_uin/reply_name，拉黑调 `set_qzone_ban(target_uin, enable=true)`。`QzoneComment` 增加 parent 字段。
 - 分享卡片（阶段 4）：详情底部第三键「分享」→ `get_qzone_feed_detail(tid)` 取原始 feed → `get_qzone_share_ark(feed)` 生成 `ark`；若 `requires_confirmation=true` 只显示 notice 不发送；否则用 `ForwardPickerScreen` 选会话，把 `Segment.jsonSegment(ark)` 交给 `Session.sendRawSegments` 发送。主页完整动态/空友爱看推荐流仍待阶段 5。
+- 空友爱看（阶段 5）：`MeTab` 新增「空友爱看」→ `QzonePublicScreen`；先 `get_qzone_public_capabilities`，再 `get_qzone_public_feeds` 分页；原始 cell feed 只解析 `cell_user_info.user.uin/nick` 与 `cell_common.union_id.feed_id`，不猜正文/图片；点条目弹「推 / 赞 / 关注 / 取消」，raw feed 原样回传对应 action。主页完整动态尚未接。
 - QZone 实测阻塞：`get_qzone_profile` / `get_qzone_msg_list` / `get_qzone_feeds` 在 SnowLuma 3000/3002 端口均 25~90 秒超时。源码 `QzoneApi` 先 `getCookies("qzone.qq.com")`，需要被 hook 的 PC QQ 有空间 cookie；手机 QQ 打开空间不解决。真实 feeds 字节数/字段值仍待 cookie 就绪后验证，当前解析测试用 schema fixture。
 - 消息列表：长按会话行(500ms)弹「置顶聊天/消息免打扰」菜单。置顶会话排在最前、行背景略深；免打扰会话保留 `unread`，但行内红点/数字降为灰点且不计入底部 tab 总未读，取消免打扰后恢复。两者都是本地会话设置（无 OneBot 动作、不跨设备同步），随 `Conversation` 写 RMS。
 - `ProfileScreen`：浅蓝渐变封面 + 身份卡（96/80px 头像、昵称、QQ/群号胶囊）。内容在标题栏与底部按钮之间滚动（触摸拖动/上下键）；个人资料显示 QQ 号 / QID / 名片赞 / 性别 / 年龄 / 等级 / 会员 / 个性签名 / 状态 / 注册时间；群资料显示群号 / 成员进度 / 群备注 / 群公告(`group_memo`) / 群简介 / 建群时间 / 群等级 / 全员禁言 / 群文件统计，以及最多 15 个成员头像宫格。从群聊进入成员资料会补群角色 / 群名片 / 群头衔 / 群等级 / 入群时间；点宫格里的成员可继续打开其资料。缺失字段不生成假行。

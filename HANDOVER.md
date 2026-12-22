@@ -852,6 +852,16 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - 发布回调：新增 `publishSeq`，旧操作的回执不能清掉新发布的 `publishing`。
 - 验证：`check.bat` 425 项通过；`build.bat` 通过；jar 574239 bytes、337 class。
 
+## 8.54 第六轮审查修复
+
+- HTTP 代次：聊天首批历史、向上历史分页、收藏表情的捕获和回调比较统一用 `httpEpoch`；自动重连后 HTTP 回执仍能结算 loading。
+- 登录回执：`handleLogin` 绑定发起时 `OneBotWs.connectionToken()`，并与 `onClose`/`disconnect` 共用 `loginLock` 提交；换号分支的 `EVT_ACCOUNT_RESET`/`EVT_LOGIN_OK` 用锁定后的 resultEpoch，旧登录无法跨断线置真。
+- 关闭帧：读线程收到 OP_CLOSE 时在独立线程写关闭应答，最多等 200ms；超时调用 `abortConnection()`，不再被慢写锁卡住。
+- 重试：`QzonePublicScreen.loadCapabilities()` 增加忙状态防重入；重试热区按绘制坐标。
+- 评论：空首屏只显示一处加载入口；空续页且仍无评论时显示「本页没有新评论，点按重试」。
+- 发布：`publishSeq` 绑定每次发布，旧异步回执不能清掉新发布的 publishing。
+- 验证：`check.bat` 425 项通过；`build.bat` 通过；jar 575741 bytes、338 class。
+
 ## 9. 合规
 
 桥接版用第三方协议登录 QQ 有封号风险（链路已退役，但风险说明仍适用于协议端一侧），

@@ -405,7 +405,9 @@ public class QzoneScreen extends Screen {
             detailMoreTop = y;
             g.setFont(UI.F_SMALL);
             g.setColor(UI.C_ACCENT);
-            g.drawString("加载评论（0 / " + commentTotal + "）", 14, y + 8,
+            g.drawString(commentNoProgress
+                    ? "本页没有新评论，点按重试"
+                    : "加载评论（0 / " + commentTotal + "）", 14, y + 8,
                     Graphics.TOP | Graphics.LEFT);
             y += 26;
         } else if (comments.size() == 0) {

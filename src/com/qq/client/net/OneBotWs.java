@@ -425,10 +425,7 @@ public class OneBotWs implements Runnable, BoundSender {
             }
             if (f.opcode == OP_CLOSE) {
                 byte[] p = readAll(f.payload, 125);
-                try {
-                    writeFrame(OP_CLOSE, p, 0, p.length, true);
-                } catch (Throwable ignored) {
-                }
+                sendCloseReply(p);
                 return;
             }
             if (f.opcode == OP_TEXT) {
@@ -444,6 +441,42 @@ public class OneBotWs implements Runnable, BoundSender {
             // 二进制 / 孤立续帧 / 未知操作码:读干净后继续,
             // 不要因为一个怪帧断开整条连接
             drain(f.payload);
+        }
+    }
+
+    /** 关闭应答最多等 200ms；写入阻塞时直接关闭原连接，避免拖住读线程。 */
+    private void sendCloseReply(final byte[] p) {
+        final Object lock = new Object();
+        final boolean[] done = new boolean[] { false };
+        Thread t = new Thread(new Runnable() {
+            public void run() {
+                try {
+                    writeFrame(OP_CLOSE, p, 0, p.length, true);
+                } catch (Throwable ignored) {
+                }
+                synchronized (lock) {
+                    done[0] = true;
+                    lock.notifyAll();
+                }
+            }
+        });
+        t.start();
+        synchronized (lock) {
+            long deadline = System.currentTimeMillis() + 200L;
+            while (!done[0]) {
+                long remain = deadline - System.currentTimeMillis();
+                if (remain <= 0) {
+                    break;
+                }
+                try {
+                    lock.wait(remain);
+                } catch (InterruptedException e) {
+                    break;
+                }
+            }
+        }
+        if (!done[0]) {
+            abortConnection();
         }
     }
 

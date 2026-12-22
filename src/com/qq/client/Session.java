@@ -129,6 +129,8 @@ public class Session implements OneBotWs.Listener {
     private volatile int dataEpoch;
     /** HTTP 账号代次：自动重连不清空，换号/主动断网才递增。 */
     private volatile int httpEpoch;
+    /** 登录结果、断线和换号提交共用，避免旧登录回执跨连接提交。 */
+    private final Object loginLock = new Object();
     /** 收到 get_login_info 并确认 self_id 后才允许发送/认为已登录 */
     private volatile boolean selfVerified;
     /** 首次登录 self_id 与 RMS 缓存一致时,经 UI 线程恢复缓存 */
@@ -273,9 +275,11 @@ public class Session implements OneBotWs.Listener {
     }
 
     public void disconnect() {
-        dataEpoch++;
-        httpEpoch++;
-        selfVerified = false;
+        synchronized (loginLock) {
+            dataEpoch++;
+            httpEpoch++;
+            selfVerified = false;
+        }
         connecting = false;
         favoritesLoading = false;
         for (Enumeration e = chats.elements(); e.hasMoreElements();) {
@@ -350,9 +354,10 @@ public class Session implements OneBotWs.Listener {
         groupsLoaded = false;
         fullLoaded = false;
         final int epoch = dataEpoch;
+        final Object connToken = ws == null ? null : ws.connectionToken();
         a.getLoginInfo(new Api.Result() {
             public void onResult(Object data, boolean ok, String message) {
-                handleLogin(data, ok, message, true, epoch);
+                handleLogin(data, ok, message, true, epoch, connToken);
             }
         });
     }
@@ -364,15 +369,31 @@ public class Session implements OneBotWs.Listener {
             return;
         }
         final int epoch = dataEpoch;
+        final Object connToken = ws == null ? null : ws.connectionToken();
         a.getLoginInfo(new Api.Result() {
             public void onResult(Object data, boolean ok, String message) {
-                handleLogin(data, ok, message, false, epoch);
+                handleLogin(data, ok, message, false, epoch, connToken);
             }
         });
     }
 
-    private void handleLogin(Object data, boolean ok, String message, boolean first, int epoch) {
-        if (epoch != dataEpoch) {
+    private static boolean sameConnection(OneBotWs w, Object token) {
+        return w != null && token != null && w.connectionToken() == token;
+    }
+
+    private void handleLogin(Object data, boolean ok, String message, boolean first, int epoch,
+            Object connToken) {
+        synchronized (loginLock) {
+            if (epoch != dataEpoch || !sameConnection(ws, connToken)) {
+                return;
+            }
+            handleLoginLocked(data, ok, message, first, epoch, connToken);
+        }
+    }
+
+    private void handleLoginLocked(Object data, boolean ok, String message, boolean first, int epoch,
+            Object connToken) {
+        if (epoch != dataEpoch || !sameConnection(ws, connToken)) {
             return;
         }
         if (!ok) {
@@ -444,9 +465,11 @@ public class Session implements OneBotWs.Listener {
     }
 
     public void onClose(String reason) {
-        connecting = false;
-        selfVerified = false;
-        dataEpoch++;
+        synchronized (loginLock) {
+            connecting = false;
+            selfVerified = false;
+            dataEpoch++;
+        }
         Api a = api;
         if (a != null) {
             a.reset("连接已断开");
@@ -1551,7 +1574,7 @@ public class Session implements OneBotWs.Listener {
         }
         Api.Result cb = new Api.Result() {
             public void onResult(Object data, boolean ok, String message) {
-                if (epoch != dataEpoch) {
+                if (epoch != httpEpoch) {
                     return;
                 }
                 if (!ok) {
@@ -1595,7 +1618,7 @@ public class Session implements OneBotWs.Listener {
         }
         Api.Result cb = new Api.Result() {
             public void onResult(Object data, boolean ok, String message) {
-                if (epoch != dataEpoch) {
+                if (epoch != httpEpoch) {
                     return;
                 }
                 Vector acc = new Vector();
@@ -2062,7 +2085,7 @@ public class Session implements OneBotWs.Listener {
             }
 
             public void done(boolean ok, String message) {
-                if (epoch != dataEpoch) {
+                if (epoch != httpEpoch) {
                     return;
                 }
                 favoritesLoading = false;

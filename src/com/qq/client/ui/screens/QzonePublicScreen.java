@@ -84,6 +84,9 @@ public class QzonePublicScreen extends Screen {
     }
 
     private void loadCapabilities() {
+        if (loading) {
+            return;
+        }
         loading = true;
         error = "";
         repaint();

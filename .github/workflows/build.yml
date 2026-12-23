@@ -30,11 +30,11 @@ jobs:
     timeout-minutes: 20
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # JDK 25 is the LTS that ships java.lang.classfile, which ClassFixer and
       # ClassCheck require. 21 and older cannot compile them at all.
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '25'
@@ -75,9 +75,9 @@ jobs:
     timeout-minutes: 30
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '25'
@@ -118,7 +118,7 @@ jobs:
           }
           Write-Host "OK: jad size matches jar ($jarSize bytes)"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: j2qq-unsigned
           path: |
@@ -137,14 +137,14 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '25'
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: j2qq-unsigned
           path: bin
@@ -227,10 +227,13 @@ jobs:
         env:
           SIGN_PFX_PASSWORD: ${{ secrets.J2QQ_SIGN_PFX_PASSWORD }}
         run: |
-          & "$env:GITHUB_WORKSPACE\.github\scripts\app-sign-jad.ps1" `
+          # Call through `pwsh -File` so the script's exit status actually reaches
+          # $LASTEXITCODE. Calling a .ps1 with `&` leaves it $null on success, and
+          # `$null -ne 0` is true, which would fail the step on a clean run.
+          & pwsh -NoProfile -File "$env:GITHUB_WORKSPACE\.github\scripts\app-sign-jad.ps1" `
               -Jar 'bin/J2QQ.jar' -Jad 'bin/J2QQ.jad' `
               -Keystore $env:SIGN_KEYSTORE -StorePass $env:SIGN_PFX_PASSWORD
-          if ($LASTEXITCODE -ne 0) { throw 'jad signing failed' }
+          if ($LASTEXITCODE -ne 0) { throw "jad signing failed with $LASTEXITCODE" }
 
       - name: verify signature
         if: env.SKIP_SIGN != '1'
@@ -250,7 +253,7 @@ jobs:
           }
           Write-Host 'OK: jar verified and jad carries MIDP signature attributes'
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: j2qq-signed
           path: |

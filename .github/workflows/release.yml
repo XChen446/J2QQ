@@ -25,11 +25,11 @@ jobs:
     timeout-minutes: 40
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag }}
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '25'
@@ -114,11 +114,12 @@ jobs:
           SIGN_PFX_PASSWORD: ${{ secrets.J2QQ_SIGN_PFX_PASSWORD }}
         run: |
           # Kept in one place with the build workflow; see there for the semantics
-          # of MIDlet-Certificate / MIDlet-Jar-RSA-SHA1.
-          & "$env:GITHUB_WORKSPACE\.github\scripts\app-sign-jad.ps1" `
+          # of MIDlet-Certificate / MIDlet-Jar-RSA-SHA1. `pwsh -File` is required so
+          # a clean run reports exit 0 instead of leaving $LASTEXITCODE as $null.
+          & pwsh -NoProfile -File "$env:GITHUB_WORKSPACE\.github\scripts\app-sign-jad.ps1" `
               -Jar 'bin/J2QQ.jar' -Jad 'bin/J2QQ.jad' `
               -Keystore $env:SIGN_KEYSTORE -StorePass $env:SIGN_PFX_PASSWORD
-          if ($LASTEXITCODE -ne 0) { throw 'jad signing failed' }
+          if ($LASTEXITCODE -ne 0) { throw "jad signing failed with $LASTEXITCODE" }
 
       - name: verify signature
         shell: pwsh

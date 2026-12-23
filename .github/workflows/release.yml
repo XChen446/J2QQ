@@ -1,0 +1,149 @@
+name: release
+
+# Attaches the signed jar + jad to a GitHub Release. Manual only: releasing is a
+# deliberate act, and the artifacts must be the ones a human already looked at.
+#
+# Tag it first, then run this against that tag:
+#   git tag v2.0.0 && git push origin v2.0.0
+#   gh workflow run release.yml -f tag=v2.0.0
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to build and release (e.g. v2.0.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: build + sign + release ${{ inputs.tag }}
+    runs-on: windows-latest
+    timeout-minutes: 40
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: locate openssl
+        shell: pwsh
+        run: |
+          $found = @('C:\Program Files\Git\usr\bin\openssl.exe',
+                     'C:\Program Files\Git\mingw64\bin\openssl.exe') |
+            Where-Object { Test-Path $_ } | Select-Object -First 1
+          if ($found) { Split-Path $found | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8 }
+
+      # A release must pass the same gates as a PR. No shortcuts here.
+      - name: check.bat
+        shell: cmd
+        run: check.bat
+
+      - name: build.bat
+        shell: cmd
+        run: build.bat
+
+      - name: verify artifacts
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'bin/J2QQ.jar')) { throw 'bin/J2QQ.jar missing' }
+          if (-not (Test-Path 'bin/J2QQ.jad')) { throw 'bin/J2QQ.jad missing' }
+          $leak = & jar tf bin/J2QQ.jar | Select-String -Pattern 'javax/microedition'
+          if ($leak) { throw "MIDP stubs leaked into the jar: $leak" }
+          $jad = Get-Content bin/J2QQ.jad -Raw
+          foreach ($p in @(
+            'javax.microedition.io.Connector.socket',
+            'javax.microedition.io.Connector.http',
+            'javax.microedition.rms',
+            'javax.microedition.io.Connector.file',
+            'javax.microedition.media.control.RecordControl',
+            'javax.microedition.media.control.VideoControl.getSnapshot')) {
+            if ($jad -notmatch [regex]::Escape($p)) { throw "jad is missing permission: $p" }
+          }
+          Write-Host 'artifacts OK'
+
+      - name: prepare keystore
+        shell: pwsh
+        env:
+          SIGN_PFX_BASE64: ${{ secrets.J2QQ_SIGN_PFX_BASE64 }}
+        run: |
+          if (-not $env:SIGN_PFX_BASE64) { throw 'J2QQ_SIGN_PFX_BASE64 is required for a release' }
+          $dir = Join-Path $env:RUNNER_TEMP 'signing'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          [System.IO.File]::WriteAllBytes((Join-Path $dir 'codesign.pfx'),
+            [Convert]::FromBase64String($env:SIGN_PFX_BASE64))
+          "SIGN_KEYSTORE=$(Join-Path $dir 'codesign.pfx')" |
+            Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: sign jar (SHA-1, MIDP-compatible)
+        shell: pwsh
+        env:
+          SIGN_PFX_PASSWORD: ${{ secrets.J2QQ_SIGN_PFX_PASSWORD }}
+        run: |
+          $props = Join-Path $env:RUNNER_TEMP 'sha1-enabled.properties'
+          'jdk.jar.disabledAlgorithms=MD2, MD5, RSA keySize < 1024, DSA keySize < 1024' |
+            Set-Content -Path $props -Encoding ascii
+          $listing = & keytool -keystore $env:SIGN_KEYSTORE -storetype PKCS12 `
+              -storepass $env:SIGN_PFX_PASSWORD -list 2>&1 | Out-String
+          $entry = ($listing -split "`n" | Where-Object { $_ -match 'PrivateKeyEntry' } | Select-Object -First 1)
+          if (-not $entry) { throw "no PrivateKeyEntry: $listing" }
+          $alias = ($entry -split ',')[0].Trim()
+          & jarsigner "-J-Djava.security.properties=$props" -keystore $env:SIGN_KEYSTORE `
+              -storetype PKCS12 -storepass $env:SIGN_PFX_PASSWORD `
+              -sigalg SHA1withRSA -digestalg SHA1 bin/J2QQ.jar $alias
+          if ($LASTEXITCODE -ne 0) { throw "jarsigner failed: $LASTEXITCODE" }
+
+      - name: regenerate jad
+        shell: pwsh
+        run: |
+          & powershell -NoProfile -ExecutionPolicy Bypass -File tools/make-jad.ps1 `
+              -Jar bin/J2QQ.jar -Jad bin/J2QQ.jad
+          if ($LASTEXITCODE -ne 0) { throw 'make-jad.ps1 failed' }
+
+      - name: append MIDP signature attributes
+        shell: pwsh
+        env:
+          SIGN_PFX_PASSWORD: ${{ secrets.J2QQ_SIGN_PFX_PASSWORD }}
+        run: |
+          # Kept in one place with the build workflow; see there for the semantics
+          # of MIDlet-Certificate / MIDlet-Jar-RSA-SHA1.
+          & "$env:GITHUB_WORKSPACE\.github\scripts\app-sign-jad.ps1" `
+              -Jar 'bin/J2QQ.jar' -Jad 'bin/J2QQ.jad' `
+              -Keystore $env:SIGN_KEYSTORE -StorePass $env:SIGN_PFX_PASSWORD
+          if ($LASTEXITCODE -ne 0) { throw 'jad signing failed' }
+
+      - name: verify signature
+        shell: pwsh
+        run: |
+          $props = Join-Path $env:RUNNER_TEMP 'sha1-enabled.properties'
+          $out = & jarsigner "-J-Djava.security.properties=$props" -verify bin/J2QQ.jar 2>&1 | Out-String
+          if ($out -notmatch 'jar verified') { throw "signed jar did not verify: $out" }
+          $jad = [System.IO.File]::ReadAllText((Resolve-Path 'bin/J2QQ.jad'))
+          foreach ($a in @('MIDlet-Certificate-1-1', 'MIDlet-Jar-RSA-SHA1')) {
+            if ($jad -notmatch [regex]::Escape($a)) { throw "jad missing $a" }
+          }
+          Write-Host 'signed artifacts verified'
+
+      - name: create release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = '${{ inputs.tag }}'
+          Copy-Item bin/J2QQ.jar "bin/J2QQ-$tag.jar"
+          Copy-Item bin/J2QQ.jad "bin/J2QQ-$tag.jad"
+          # jad refers to the jar by name, so keep them in sync
+          (Get-Content "bin/J2QQ-$tag.jad" -Raw) -replace 'MIDlet-Jar-URL:\s*J2QQ\.jar',
+            "MIDlet-Jar-URL: J2QQ-$tag.jar" | Set-Content "bin/J2QQ-$tag.jad" -NoNewline -Encoding utf8
+          gh release create $tag `
+            "bin/J2QQ-$tag.jar" "bin/J2QQ-$tag.jad" `
+            --title "J2QQ $tag" `
+            --notes "Signed MIDlet suite. Requires preverify + a trusted code-signing certificate on the handset; see README for the simulator path."

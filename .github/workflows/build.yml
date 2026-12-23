@@ -1,0 +1,260 @@
+name: build
+
+# J2QQ has exactly two gates, both Windows batch files:
+#   check.bat  -> syntax check + 405 offline assertions (no device, no protocol backend)
+#   build.bat  -> stubs -> compile -> jar -> ClassFixer -> verify -> jad
+#
+# The repo is Windows-only by construction (CRLF/ASCII .bat files, ClassFixer uses
+# java.lang.classfile which needs JDK 24+). Running on windows-latest keeps the
+# gate identical to what a contributor runs locally instead of re-implementing
+# the whole pipeline in shell.
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: check.bat (offline self tests)
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # JDK 25 is the LTS that ships java.lang.classfile, which ClassFixer and
+      # ClassCheck require. 21 and older cannot compile them at all.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: show toolchain
+        shell: pwsh
+        run: |
+          java -version
+          javac -version
+
+      # The 0-RTT leg of TlsSelfTest needs openssl. Git for Windows ships one and
+      # check.bat already probes that path, but putting it on PATH is cheaper than
+      # relying on the probe. If it is missing the leg is skipped, not failed.
+      - name: locate openssl
+        shell: pwsh
+        run: |
+          $candidates = @(
+            'C:\Program Files\Git\usr\bin\openssl.exe',
+            'C:\Program Files\Git\mingw64\bin\openssl.exe'
+          )
+          $found = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if ($found) {
+            Split-Path $found | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+            Write-Host "openssl on PATH from: $found"
+            & $found version
+          } else {
+            Write-Warning 'openssl not found; the TLS 0-RTT leg will be skipped'
+          }
+
+      - name: run check.bat
+        shell: cmd
+        run: check.bat
+
+  build:
+    name: build.bat (jar + jad)
+    runs-on: windows-latest
+    needs: check
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: run build.bat
+        shell: cmd
+        run: build.bat
+
+      # These are the two acceptance criteria from AGENTS.md section 9.1, checked
+      # again here so a build.bat regression cannot silently ship a bad artifact.
+      - name: verify artifacts
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'bin/J2QQ.jar')) { throw 'bin/J2QQ.jar missing' }
+          if (-not (Test-Path 'bin/J2QQ.jad')) { throw 'bin/J2QQ.jad missing' }
+
+          $leak = & jar tf bin/J2QQ.jar | Select-String -Pattern 'javax/microedition'
+          if ($leak) { throw "MIDP stubs leaked into the jar: $leak" }
+          Write-Host 'OK: no javax/microedition in jar'
+
+          $jad = Get-Content bin/J2QQ.jad -Raw
+          $required = @(
+            'javax.microedition.io.Connector.socket',
+            'javax.microedition.io.Connector.http',
+            'javax.microedition.rms',
+            'javax.microedition.io.Connector.file',
+            'javax.microedition.media.control.RecordControl',
+            'javax.microedition.media.control.VideoControl.getSnapshot'
+          )
+          foreach ($p in $required) {
+            if ($jad -notmatch [regex]::Escape($p)) { throw "jad is missing permission: $p" }
+          }
+          Write-Host 'OK: all six MIDlet-Permissions present'
+
+          $jarSize = (Get-Item bin/J2QQ.jar).Length
+          if ($jad -notmatch "MIDlet-Jar-Size:\s*$jarSize") {
+            throw "jad MIDlet-Jar-Size does not match jar ($jarSize bytes)"
+          }
+          Write-Host "OK: jad size matches jar ($jarSize bytes)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: j2qq-unsigned
+          path: |
+            bin/J2QQ.jar
+            bin/J2QQ.jad
+          if-no-files-found: error
+          retention-days: 14
+
+  sign:
+    name: sign jar + jad
+    runs-on: windows-latest
+    needs: build
+    timeout-minutes: 15
+    # Signing needs the keystore in secrets. Forks and Dependabot do not get
+    # secrets, so skip instead of failing the whole run.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: j2qq-unsigned
+          path: bin
+
+      # Build the signing material from secrets. Nothing is written to the repo.
+      - name: prepare keystore
+        shell: pwsh
+        env:
+          SIGN_PFX_BASE64: ${{ secrets.J2QQ_SIGN_PFX_BASE64 }}
+          SIGN_PFX_PASSWORD: ${{ secrets.J2QQ_SIGN_PFX_PASSWORD }}
+        run: |
+          if (-not $env:SIGN_PFX_BASE64) {
+            Write-Warning 'J2QQ_SIGN_PFX_BASE64 is not set; signing is skipped'
+            'SKIP_SIGN=1' | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            exit 0
+          }
+          $dir = Join-Path $env:RUNNER_TEMP 'signing'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          [System.IO.File]::WriteAllBytes(
+            (Join-Path $dir 'codesign.pfx'),
+            [Convert]::FromBase64String($env:SIGN_PFX_BASE64))
+          "SIGN_KEYSTORE=$(Join-Path $dir 'codesign.pfx')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host 'keystore materialized'
+
+      # JDK 25 disables SHA-1 in jdk.jar.disabledAlgorithms, but midp-era installers
+      # only understand SHA1withRSA. Overlay just that one property: a single '='
+      # merges, a double '==' would replace the entire java.security file and lose
+      # the PKCS12 provider registration.
+      - name: sign jar with SHA-1 (MIDP-compatible)
+        if: env.SKIP_SIGN != '1'
+        shell: pwsh
+        env:
+          SIGN_PFX_PASSWORD: ${{ secrets.J2QQ_SIGN_PFX_PASSWORD }}
+        run: |
+          $props = Join-Path $env:RUNNER_TEMP 'sha1-enabled.properties'
+          'jdk.jar.disabledAlgorithms=MD2, MD5, RSA keySize < 1024, DSA keySize < 1024' |
+            Set-Content -Path $props -Encoding ascii
+
+          # PKCS12 entries written by .NET lose their friendly name, so the alias
+          # is whatever keytool reports. Read it instead of assuming a value.
+          $listArgs = @('-keystore', $env:SIGN_KEYSTORE, '-storetype', 'PKCS12',
+                        '-storepass', $env:SIGN_PFX_PASSWORD, '-list')
+          $listing = & keytool @listArgs 2>&1 | Out-String
+          $entryLine = ($listing -split "`n" | Where-Object { $_ -match 'PrivateKeyEntry' } | Select-Object -First 1)
+          if (-not $entryLine) { throw "no PrivateKeyEntry in keystore:`n$listing" }
+          $alias = ($entryLine -split ',')[0].Trim()
+          Write-Host "signing alias: $alias"
+
+          $signArgs = @(
+            "-J-Djava.security.properties=$props",
+            '-keystore', $env:SIGN_KEYSTORE,
+            '-storetype', 'PKCS12',
+            '-storepass', $env:SIGN_PFX_PASSWORD,
+            '-sigalg', 'SHA1withRSA',
+            '-digestalg', 'SHA1',
+            'bin/J2QQ.jar',
+            $alias
+          )
+          & jarsigner @signArgs
+          if ($LASTEXITCODE -ne 0) { throw "jarsigner failed with $LASTEXITCODE" }
+
+      # A signed jar changes size, so the JAD must be regenerated before the MIDP
+      # signature attributes are appended. Otherwise MIDlet-Jar-Size is stale and
+      # every handset rejects the suite on download.
+      - name: regenerate jad for the signed jar
+        if: env.SKIP_SIGN != '1'
+        shell: pwsh
+        run: |
+          & powershell -NoProfile -ExecutionPolicy Bypass -File tools/make-jad.ps1 `
+              -Jar bin/J2QQ.jar -Jad bin/J2QQ.jad
+          if ($LASTEXITCODE -ne 0) { throw 'make-jad.ps1 failed' }
+          Get-Content bin/J2QQ.jad
+
+      # MIDlet-Certificate-1-n carries the chain leaf-first WITHOUT the root (the
+      # root is supposed to already be on the device). MIDlet-Jar-RSA-SHA1 is the
+      # base64 PKCS#1 v1.5 SHA-1 signature over the jar file bytes.
+      - name: append MIDP signature attributes to jad
+        if: env.SKIP_SIGN != '1'
+        shell: pwsh
+        env:
+          SIGN_PFX_PASSWORD: ${{ secrets.J2QQ_SIGN_PFX_PASSWORD }}
+        run: |
+          & "$env:GITHUB_WORKSPACE\.github\scripts\app-sign-jad.ps1" `
+              -Jar 'bin/J2QQ.jar' -Jad 'bin/J2QQ.jad' `
+              -Keystore $env:SIGN_KEYSTORE -StorePass $env:SIGN_PFX_PASSWORD
+          if ($LASTEXITCODE -ne 0) { throw 'jad signing failed' }
+
+      - name: verify signature
+        if: env.SKIP_SIGN != '1'
+        shell: pwsh
+        env:
+          SIGN_PFX_PASSWORD: ${{ secrets.J2QQ_SIGN_PFX_PASSWORD }}
+        run: |
+          $props = Join-Path $env:RUNNER_TEMP 'sha1-enabled.properties'
+          $opt = "-J-Djava.security.properties=$props"
+          $out = & jarsigner $opt -verify bin/J2QQ.jar 2>&1 | Out-String
+          Write-Host $out
+          if ($out -notmatch 'jar verified') { throw 'signed jar did not verify' }
+
+          $jad = [System.IO.File]::ReadAllText((Resolve-Path 'bin/J2QQ.jad'))
+          foreach ($attr in @('MIDlet-Certificate-1-1', 'MIDlet-Jar-RSA-SHA1')) {
+            if ($jad -notmatch [regex]::Escape($attr)) { throw "jad is missing $attr" }
+          }
+          Write-Host 'OK: jar verified and jad carries MIDP signature attributes'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: j2qq-signed
+          path: |
+            bin/J2QQ.jar
+            bin/J2QQ.jad
+          if-no-files-found: error
+          retention-days: 14

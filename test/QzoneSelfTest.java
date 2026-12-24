@@ -19,6 +19,7 @@ public class QzoneSelfTest {
         testDetail();
         testPostsAndProfile();
         testRawFeedsPassThrough();
+        testLiveShapes();
         System.out.println();
         System.out.println("passed=" + passed + " failed=" + failed);
         if (failed > 0) {
@@ -83,6 +84,38 @@ public class QzoneSelfTest {
         check("内联回复 1 条", c.replies.size() == 1);
         QzoneComment r = (QzoneComment) c.replies.elementAt(0);
         check("回复 parent 字段", "c1".equals(r.parentCommentId) && r.parentCommentUin == 10001L);
+    }
+
+    /** 实测响应形状:广告条目、评论 @ 标记、comment_count 恒为 null。 */
+    private static void testLiveShapes() throws Exception {
+        System.out.println("[5] 实测响应形状");
+        String s = "{\"feeds\":["
+                + "{\"uin\":2085564820,\"nickname\":\"A\",\"time\":1798105970,"
+                + "\"appid\":311,\"key\":\"k1\",\"tid\":\"t1\",\"content\":\"\","
+                + "\"images\":[],\"like_count\":6,\"comment_count\":null},"
+                + "{\"uin\":0,\"nickname\":\"\",\"time\":1798113910,\"appid\":6600,"
+                + "\"key\":\"advertisement_outlink_0\",\"tid\":null,\"content\":null,"
+                + "\"images\":null,\"like_count\":null,\"comment_count\":null}],"
+                + "\"has_more\":true}";
+        QzoneFeedPage page = QzoneParser.parseFeeds(Json.parse(s));
+        check("广告条目被丢弃", page.feeds.size() == 1);
+        QzoneFeed f = (QzoneFeed) page.feeds.elementAt(0);
+        check("真实条目 comment_count 为 -1", f.commentCount == -1 && f.likeCount == 6);
+
+        String d = "{\"tid\":\"t1\",\"comment_num\":1,\"comments\":["
+                + "{\"uin\":2027395830,\"name\":\"B\",\"time\":1798095363,"
+                + "\"content\":\"hi\",\"comment_id\":\"1\",\"replies\":["
+                + "{\"uin\":834859739,\"name\":\"C\",\"time\":1798101754,"
+                + "\"content\":\"@{uin:2027395830,nick:nickname,who:1,auto:1}ok\","
+                + "\"comment_id\":\"1\",\"parent_comment_id\":\"1\","
+                + "\"parent_comment_uin\":2027395830}]}]}";
+        QzoneDetail det = QzoneParser.parseDetail(Json.parse(d));
+        QzoneComment r = (QzoneComment) ((QzoneComment) det.comments.elementAt(0))
+                .replies.elementAt(0);
+        check("@ 标记转成 @昵称", "@nicknameok".equals(r.content));
+        check("无标记正文原样", QzoneParser.stripAtMarkup("普通正文") == null
+                ? false : "普通正文".equals(QzoneParser.stripAtMarkup("普通正文")));
+        check("残缺标记原样保留", "@{uin:1}".equals(QzoneParser.stripAtMarkup("@{uin:1}")));
     }
 
     private static void testRawFeedsPassThrough() throws Exception {

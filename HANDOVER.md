@@ -871,6 +871,22 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - 长按确认键：`keyPressed` 在键释放前也按 keyCode 过滤，持续屏蔽重复。
 - 验证：`check.bat` 425 项通过；`build.bat` 通过；jar 579067 bytes、341 class。
 
+## 8.56 真实 QZone 接口实测与修复
+
+- 环境恢复：SnowLuma 2.4.2 的 `qzone.qq.com` cookie 恢复后，全部 QZone 动作返回 `status=ok`。之前 25~90 秒超时的根因确认是 cookie，不是代码。
+- 实测结论：
+  - `get_qzone_feeds` 忽略 `count`，每页固定 7 条；`cursor` 与 `page_num=2` 等价。
+  - `get_qzone_msg_list` 的 `pos` 到 `total` 为止；`pos=total` 返回失败，超出报 OIDB 错误。
+  - `get_qzone_msg_detail` 必须传 `target_uin` 且不小于 1；省略返回 code=-8，传 0 返回参数错误。
+  - `get_qzone_public_capabilities` 在当前账号全部开关为 `false`，推荐流返回空数组。
+- 真实数据暴露并修复的四点：
+  - `comment_count` 恒为 `null`。31 条动态没有一条带评论数。卡片计数改为使用详情返回的 `comment_num`，未打开详情仍显示「—」。
+  - 广告条目实测 `appid=6600`、`uin=0`、`tid` 为空。`QzoneParser.parseFeeds` 现在丢弃这种既无作者也无说说编号的条目。
+  - 评论正文带 `@{uin:...,nick:...}` 标记。新增 `QzoneParser.stripAtMarkup`，转成 `@昵称`；结构不认识时原样保留，不猜。
+  - 图片超过 3 张时静默截断。实测有 9、6、5 张的说说。卡片与我的空间改为在最后一张上标 `+N`。
+- 自测：`QzoneSelfTest` 增加 `[5] 实测响应形状` 5 项，覆盖广告丢弃、`comment_count` 为 -1、@ 标记转换、无标记原样、残缺标记保留。
+- 验证：`check.bat` 430 项通过；`build.bat` 通过；jar 579992 bytes、341 class。
+
 ## 9. 合规
 
 桥接版用第三方协议登录 QQ 有封号风险（链路已退役，但风险说明仍适用于协议端一侧），

@@ -249,6 +249,10 @@ public class QzoneOwnScreen extends Screen {
             for (int i = 0; i < n; i++) {
                 drawThumb(g, (String) p.images.elementAt(i), 16 + i * (THUMB + 6), y, THUMB, THUMB);
             }
+            int more = p.images.size() - n;
+            if (more > 0) {
+                drawMoreBadge(g, 16 + (n - 1) * (THUMB + 6), y, more);
+            }
             y += THUMB + 8;
         }
         g.setFont(UI.F_SMALL);
@@ -265,6 +269,17 @@ public class QzoneOwnScreen extends Screen {
             h0 += THUMB + 8;
         }
         return h0;
+    }
+
+    /** 多于 3 张时标出剩余数量。 */
+    private void drawMoreBadge(Graphics g, int x, int y, int more) {
+        int bh = 14;
+        g.setColor(0x99000000);
+        g.fillRect(x, y + THUMB - bh, THUMB, bh);
+        g.setColor(0xFFFFFF);
+        g.setFont(UI.F_SMALL);
+        g.drawString("+" + more, x + THUMB / 2, y + THUMB - bh
+                - (bh - UI.F_SMALL.getHeight()) / 2, Graphics.TOP | Graphics.HCENTER);
     }
 
     private void drawThumb(Graphics g, String url, int x, int y, int tw, int th) {

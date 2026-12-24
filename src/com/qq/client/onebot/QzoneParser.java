@@ -31,13 +31,20 @@ public final class QzoneParser {
             if (h == null) {
                 continue;
             }
+            long uin = Json.lng(h, "uin", 0);
+            String tid = Json.str(h, "tid");
+            if (uin <= 0L && (tid == null || tid.length() == 0)) {
+                // 广告位(实测 appid=6600、uin=0、tid 为空):既没有作者也没有说
+                // 说编号,画出来只会是一张空卡片,直接丢弃。
+                continue;
+            }
             QzoneFeed f = new QzoneFeed();
-            f.uin = Json.lng(h, "uin", 0);
+            f.uin = uin;
             f.nickname = Json.str(h, "nickname");
             f.time = Json.lng(h, "time", 0);
             f.appid = Json.integer(h, "appid", 0);
             f.key = Json.str(h, "key");
-            f.tid = Json.str(h, "tid");
+            f.tid = tid;
             f.content = Json.str(h, "content");
             f.contentComplete = Boolean.TRUE.equals(h.get("content_complete"));
             f.images = strings(Json.vec(h, "images"));
@@ -72,7 +79,7 @@ public final class QzoneParser {
         c.uin = Json.lng(h, "uin", 0);
         c.name = Json.str(h, "name");
         c.time = Json.lng(h, "time", 0);
-        c.content = Json.str(h, "content");
+        c.content = stripAtMarkup(Json.str(h, "content"));
         c.commentId = Json.str(h, "comment_id");
         c.parentCommentId = Json.str(h, "parent_comment_id");
         c.parentCommentUin = Json.lng(h, "parent_comment_uin", 0);
@@ -149,6 +156,41 @@ public final class QzoneParser {
             p.description = Json.str(h, "description");
         }
         return p;
+    }
+
+    /**
+     * 评论正文里的 @ 标记转成 @昵称。实测一级/二级评论都会带
+     * `@{uin:10001,nick:某某,who:1,auto:1}` 这样的前缀,原样显示是给人看的。
+     */
+    public static String stripAtMarkup(String s) {
+        if (s == null || s.length() == 0 || s.indexOf("@{") < 0) {
+            return s;
+        }
+        StringBuffer sb = new StringBuffer(s.length());
+        int i = 0;
+        while (i < s.length()) {
+            int at = s.indexOf("@{", i);
+            if (at < 0) {
+                sb.append(s.substring(i));
+                break;
+            }
+            sb.append(s.substring(i, at));
+            int close = s.indexOf('}', at);
+            int nickAt = s.indexOf("nick:", at);
+            if (close < 0 || nickAt < 0 || nickAt > close) {
+                // 不是认识的结构:原样保留,不猜
+                sb.append(s.substring(at, close < 0 ? s.length() : close + 1));
+                i = close < 0 ? s.length() : close + 1;
+                continue;
+            }
+            int nickEnd = nickAt + 5;
+            while (nickEnd < close && s.charAt(nickEnd) != ',') {
+                nickEnd++;
+            }
+            sb.append('@').append(s.substring(nickAt + 5, nickEnd));
+            i = close + 1;
+        }
+        return sb.toString();
     }
 
     private static Vector strings(Vector arr) {

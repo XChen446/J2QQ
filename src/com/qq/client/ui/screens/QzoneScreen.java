@@ -231,6 +231,9 @@ public class QzoneScreen extends Screen {
                         QzoneDetail d = QzoneParser.parseDetail(data);
                         commentError = "";
                         commentTotal = d.commentNum;
+                        // 列表接口的 comment_count 实测恒为 null,卡片计数只能用
+                        // 详情返回的真实评论数,不猜。
+                        feed.commentCount = d.commentNum;
                         commentNoProgress = !reset && d.comments.size() == 0;
                         if (reset) {
                             comments.removeAllElements();
@@ -344,6 +347,10 @@ public class QzoneScreen extends Screen {
                 String url = (String) f.images.elementAt(i);
                 int x = left + 10 + i * (THUMB + 6);
                 drawThumb(g, url, x, y, THUMB, THUMB);
+            }
+            int more = f.images.size() - n;
+            if (more > 0) {
+                drawMoreBadge(g, left + 10 + (n - 1) * (THUMB + 6), y, more);
             }
             y += THUMB + 6;
         }
@@ -748,6 +755,17 @@ public class QzoneScreen extends Screen {
             h0 += THUMB + 6;
         }
         return h0;
+    }
+
+    /** 多于 3 张时在最后一张上标出剩余数量,不静默截断。 */
+    private void drawMoreBadge(Graphics g, int x, int y, int more) {
+        int bh = 14;
+        g.setColor(0x99000000);
+        g.fillRect(x, y + THUMB - bh, THUMB, bh);
+        g.setColor(0xFFFFFF);
+        g.setFont(UI.F_SMALL);
+        g.drawString("+" + more, x + THUMB / 2, y + THUMB - bh
+                - (bh - UI.F_SMALL.getHeight()) / 2, Graphics.TOP | Graphics.HCENTER);
     }
 
     private void drawThumb(Graphics g, String url, int x, int y, int tw, int th) {

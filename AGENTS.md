@@ -28,7 +28,7 @@
   3. `src/` 下不存在对 `Protocol` / `NetThread` / `Session.login` 的引用。
 - 当前仓库只有 `src/` 是活代码；旧的客户端/桥/私服/部署脚本留在 `legacy/`，**已 gitignore，不在构建和运行路径中，也绝不作为参考实现**。
 - 已实现功能：私聊/群聊文本、图片、收藏表情、JSR-135 语音发送与播放；输入栏 `+` 的图库/拍摄抽屉；消息提示音(默认关闭，设置里有 0–100 音量滑条)；历史回填和向上分页；撤回；群通知/戳一戳；会话列表 RMS 缓存、消息置顶/免打扰和冷启动近似未读；好友分组、群列表；群头像和群聊发言人；全屏看图；自带 TLS 1.0–1.3（含会话恢复和 0-RTT）；断线重连；后台保活设置；离线演示模式。
-- 唯一门禁是 `check.bat`（当前 430 项断言）；产物只通过 `build.bat` 生成：
+- 唯一门禁是 `check.bat`（最多 461 项断言）；产物只通过 `build.bat` 生成：
   - `bin/J2QQ.jar`：最终 jar；
   - `bin/J2QQ.jad`：含六条权限。
 - 仍然受限或未做的事项见 §12；不要因为“顺手”去补兜底逻辑。
@@ -97,13 +97,14 @@ javax.microedition.media.control.VideoControl.getSnapshot
 
 ### 2.5 线程规则
 
-`Session` 有三个线程域：
+`Session` 有四个线程域：
 
 - **WS 线程**：读帧、解析事件（`OneBotWs` / `Api`）。
+- **WS 发送线程** 由 `Api` 管理，串行处理请求、流式编码和响应超时。禁止在 UI 线程同步写帧。
 - **HttpApi 工作线程**：只读请求、列表/资料/历史回调（`HttpApi`）。
 - **UI 线程**：所有对 `friends` / `groups` / `chats` / `conversations` 的改动，以及所有界面回调和重绘。
 
-跨线程只走 `Session.postEvent()`（内部是 `display.callSerially`）。不要在 WS/HTTP 回调里直接改集合或碰 `ChatScreen`；在回调里先做局部解析，再把结果交给 `postEvent`。`ImageLoader`、`VoiceRecorder` 的回调也在工作线程上，调用方要切回 UI 线程（`ChatScreen` 已有这套处理）。
+跨线程通过 `Session.postEventAt()` 或 `Session.postAccountEvent()`（内部是 `display.callSerially`）。不要在 WS/HTTP 回调里直接改集合或碰 `ChatScreen`；在回调里先做局部解析，再把结果交给 `postEvent`。`ImageLoader`、`VoiceRecorder` 的回调也在工作线程上，调用方要切回 UI 线程（`ChatScreen` 已有这套处理）。
 
 ### 2.6 Git 与开源卫生
 
@@ -226,12 +227,12 @@ j2qq/
 - 首次连接（`!fullLoaded`）→ `fullLogin()`：`get_login_info` → 得到 self_id/昵称 → 再拉 `get_status` / `get_version_info` / `get_friend_list` / `get_group_list` / `get_friends_with_category`；
 - 重连（`fullLoaded`）→ `reconnectProbe()`：只发 `get_login_info`；self_id 不变就只恢复在线态，不重拉列表/分组/版本；self_id 变了才走完整加载；
 - 首次完整加载以 `friendsLoaded && groupsLoaded` 都成功标记 `fullLoaded`。
-- 每次 `disconnect/connect` 或检测到换号都递增 `dataEpoch`；WS listener、HTTP 回调、异步发送回执都捕获自己的代次，旧代次的事件到 UI 时直接丢弃。WS listener 还比较 `holder[0] == ws`，避免旧连接调用到新 `Api`。
+- 自动断线递增 `dataEpoch`，登录、状态、空间请求继续按连接校验。聊天消息、撤回、发送回执、历史与收藏表情按 `accountEpoch` 投递，主动断开或换号时才作废。WS listener 还比较 `holder[0] == ws`，避免旧连接调用到新 `Api`。
 - `selfVerified` 只在 UI 分发 `EVT_LOGIN_OK` 时置 true；`connected()` 和所有 send 入口都检查它。
 
 ### 4.3 事件与响应
 
-- **WS 线程**：`OneBotWs` 读帧 → `Json` → `EventParser.parse()` → `Session.postEvent(evt, data)`。
+- **WS 线程**：`OneBotWs` 读帧 → `Json` → `EventParser.parse()` → 按事件类型投递到 UI。
 - **HTTP 线程**：`HttpApi` 的响应在回调里解析；大列表/历史用 `Sink` 流式消费或 `collect` 物化局部 Vector，再 `postEvent`。
 - **UI 线程**：`Session.dispatch()` 更新 `friends/groups/conversations` 并通知当前 `ChatScreen` / `HomeScreen`。
 - 发送：`ChatScreen` 先插入本地的“发送中”气泡；`Session` 调 `Api` 发 WS 动作。WS 响应必须原样回传请求的 `echo`；`Api.readEnvelope` 先把 `data` 物化，`finish` 只在 echo 匹配后交给 Sink（错 echo 的 data 不会污染当前请求，空 echo 也不放行）。气泡不按"[图片]"等文案认领；回显先到时作为独立消息存在，等 `EVT_SEND_OK` 的 localId+message_id 到 `markSent` 时按协议编号合并并删重复。
@@ -312,16 +313,17 @@ j2qq/
 
 | 通道 | 使用场景 | 关键性质 |
 |---|---|---|
-| WS (`OneBotWs` + `Api`) | 事件推送、发送/撤回 | 一条长连接；请求串行队列；看门狗 20s；发送不自动重试 |
+| WS (`OneBotWs` + `Api`) | 事件推送、发送/撤回 | 一条长连接；请求串行队列；写完后等待响应 20s；发送不自动重试 |
 | HTTP (`HttpApi`) | 登录信息、状态、版本、好友/群/分组/资料、历史 | 独立 keep-alive 单连接；一问一答；20s 超时；大列表/历史不堵 WS 发送 |
 
 - HTTP 端点从上游地址推导：`ws://host:port/prefix` → `http://host:port/prefix/<action>`；`wss://` → `https://`；端口沿用，缺省 80/443。**HTTP 和 WS 必须同 host:port 及路径前缀。**
 - HTTP 请求头：`Bearer token`（有 token 时）、`User-Agent: J2QQ/2.0 (J2ME; CLDC-1.1)`；支持 `Content-Length` / `chunked`；响应 `data` 可以交给 Sink 流式消费，不物化成一棵堆树。
 - HTTP 只读请求对 `403/408/425/429/5xx` 按 3s/5s/10s 退避重试；网络错误重开一次；WS 发送和撤回**不自动重试**（避免重复消息）。
 - 重连先 `get_login_info` 探活：self_id 没变就跳过列表/分组/版本，只恢复在线态。
-- WS 响应必须带请求的 `echo` 且完全相同；空 echo / 错 echo 都不能完成当前请求。WS 只发小动作，`data` 先物化再在 `finish` 中交付，不再边读边喂 Sink。
+- WS 响应必须带请求的 `echo` 且完全相同；空 echo / 错 echo 都不能完成当前请求。`data` 先物化再在 `finish` 中交付，不再边读边喂 Sink。
 - 没有 SSE。事件已经有 WS；不要为了“省一条连接”把读取动作塞回 WS。
-- **WS 大字段流式发送（分片 + 文件源，已接入录像发送）**：`StreamPayload` 提供原始字节长度+按块读取+幂等关闭；`Api.callStream(action, params, sink, payload)` 在 params 的文件字段放 `Api.streamRef()`（`base64://` + `STREAM_MARKER`），`Api` 照常排队/分配 echo，发送时把占位符替换成 `TextStream`（JSON 前后缀 + 现场 Base64 + 后缀）交给 `StreamSender`。`OneBotWs.sendTextStream` 把文本流切成 32KB 的 WebSocket 分片（首帧 TEXT FIN=0、续帧 CONTINUATION、末帧 FIN=1），每片独立掩码；**分片之间释放对象锁**，因此心跳/Pong 控制帧可在分片间插入，读取/掩码与锁只覆盖单个分片。分片期间禁止插入数据帧（TEXT/BINARY/CONTINUATION），控制帧放行。`TextStream` 用 `Base64.encode(byte[], off, len, dst, dstOff)` 直接写固定 4KB 输出缓冲，不经过 String/StringBuffer；`StreamPayload.close()` 定义源释放，`Api` 在发送完成、失败或放弃排队时关闭且只关一次；`OneBotWs.sendTextStream` 在分片中途写失败时 `closeSocket()`，避免下一条请求落进残帧。写入期间 `Api` 的响应超时暂停计时（`Pending.sending`），发送完成后重新计时。
+- **WS 大字段流式发送（分片 + 文件源，已接入录像发送）**：`StreamPayload` 提供原始字节长度+按块读取+幂等关闭；`Api.callStream(action, params, sink, payload)` 在 params 的文件字段放 `Api.streamRef()`（`base64://` + `STREAM_MARKER`），`Api` 照常排队/分配 echo，发送时把占位符替换成 `TextStream`（JSON 前后缀 + 现场 Base64 + 后缀）交给 `StreamSender`。`OneBotWs.sendTextStream` 把文本流切成 32KB 的 WebSocket 分片（首帧 TEXT FIN=0、续帧 CONTINUATION、末帧 FIN=1），每片独立掩码；**分片之间释放对象锁**，因此心跳/Pong 控制帧可在分片间插入，读取/掩码与锁只覆盖单个分片。分片期间禁止插入数据帧（TEXT/BINARY/CONTINUATION），控制帧放行。`TextStream` 用 `Base64.encode(byte[], off, len, dst, dstOff)` 直接写固定 4KB 输出缓冲，不经过 String/StringBuffer；`StreamPayload.close()` 定义源释放，`Api` 在发送完成、失败或放弃排队时关闭且只关一次；`OneBotWs.sendTextStream` 在分片中途写失败时调用 `abortConnectionFor(state)`，避免下一条请求落进残帧。写入期间 `Api` 的响应超时暂停计时（`Pending.sending`），发送完成后重新计时。
+- **图片说说** 使用 `Api.callWithImages` 和 `TextStream.forImages`，每张图片独立补齐 Base64，整条请求共享同一个 echo 和连接令牌。
 - **文件型录像发送**：`FileStreamPayload` 用 JSR-75 `FileConnection` 按块读临时文件（`length()` 来自 `fileSize()`），关闭时删除临时文件；`Api.sendPrivateStream/sendGroupStream` 封装流式发送动作；`Session.sendVideoFile(key, fileUrl, localId)` 打开 payload 并构造 `Segment.videoSegment(Api.streamRef())`；`CameraScreen` 的 `RecordControl` 直接写 `FileUtil.createTempFile("j2qq_", "3gp")` 的 `OutputStream`，确认页从同一文件回放，发送时交给 `sendVideoFile`，不再用 `ByteArrayOutputStream`/`byte[]` 持有整段录像（旧 `Session.sendVideo(byte[])` 仅保留兼容入口）。
 
 ### 6.3 历史分页（容易改坏的细节）
@@ -368,7 +370,7 @@ j2qq/
 - 全屏 `Canvas`（`UIManager`）；目标 360×640 触屏优先。主界面五标签：**消息 / 好友 / 群 / 空间 / 我的**；另有连接页、资料页、设置页、相册/文件选择页。
 - `SettingsScreen`：新增「消息提示音」开关（默认关）与「提示音音量」滑条（0–100，触屏按下/拖动/松开，松开即 `Settings.save()`）；两行都在 `j2qq_upstream` 的末尾两列持久化。旧版本地配置缺列时保持默认关闭/60%。
 - 空间聚合（第五标签）：`SpaceTab` 四行入口「空间动态 / 主页动态 / 我的空间 / 空友爱看」，分别打开 `QzoneScreen`、`QzonePublicScreen(true)`、`QzoneOwnScreen`、`QzonePublicScreen()`；「我的」不再放 QZone 行。底栏改为五等分，新增行星图标。
-- 空间动态（阶段 1，只读）：「空间」→「空间动态」打开 `QzoneScreen`；`get_qzone_feeds` 每页 5 条，卡片显示头像/昵称/时间/正文/图片/点赞评论数；点卡片用 `get_qzone_msg_detail` 拉一级评论。`QzoneParser` 只取结构化字段、忽略 `html`；`like_count/comment_count` 为 null 显示「—」，`tid` 为空不请求详情。`Session.requestQzone` 是通用扩展 action 入口，回调在 WS 线程，页面自己切回 UI。
+- 空间动态（阶段 1，只读）：「空间」→「空间动态」打开 `QzoneScreen`；`get_qzone_feeds` 每页 5 条，卡片显示头像/昵称/时间/正文/图片/点赞评论数；点卡片用 `get_qzone_msg_detail` 拉一级评论。`QzoneParser` 只取结构化字段、忽略 `html`；`like_count/comment_count` 为 null 显示「—」，`tid` 为空不请求详情。`Session.requestQzone` 是通用扩展 action 入口，响应回调来自 WS 读线程，写失败和超时由发送线程回调，页面自己切回 UI。
 - 我的空间（阶段 2）：「空间」→「我的空间」→ `QzoneOwnScreen`；`get_qzone_profile` 显示名称/说明，`get_qzone_msg_list` 每页 5 条自己的说说；点说说弹菜单删除（`delete_qzone_msg`）或公开/仅自己（`set_qzone_msg_right`，1/64）。「发说说」→ `QzoneComposeScreen`：`Field` + 原生 TextBox，`PickerScreen` 选图最多 9 张以 `base64://` 放进 `send_qzone_msg.images`，可见范围 1/4/64；成功后刷新。视频说说没有 action，不做。
 - 空间互动（阶段 3）：详情底部固定「赞 / 评论」；`like_qzone` 带 tid/target_uin/abstime，点赞成功本地加一（仅反馈）；「评论」→ `QzoneCommentScreen` 用 `comment_qzone` 发一级评论；点评论弹菜单「回复 / 拉黑此人 / 取消」，回复二级评论用 parent_comment_id/parent_comment_uin + reply_uin/reply_name，拉黑调 `set_qzone_ban(user_id, enable=true)`。`QzoneComment` 增加 parent 字段。
 - 评论空页：首批为空但 `comment_num>0` 时页脚仍可点；空续页显示「本页没有新评论，点按重试」，计数用详情 `comment_num`。
@@ -414,12 +416,12 @@ j2qq/
 ### 9.1 命令
 
 ```bat
-check.bat    :: 语法检查 + 430 项离线断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP
+check.bat    :: 语法检查 + 最多 461 项离线断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP
 build.bat    :: stubs -> 编译 -> jar -> ClassFixer -> 校验 -> jad
 ```
 
-- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 9 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言 430：
-  - Json 47、WsFrame 43、OneBot 153、Api 52、HttpApi 45、Conversation 15、Voice 18、GifSupport 4、Qzone 25、TLS 28。
+- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 10 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言上限 461：
+  - Json 47、WsFrame 43、OneBot 153、Api 54、HttpApi 45、Conversation 15、Voice 18、GifSupport 4、Qzone 25、Connection 29、TLS 28。
 - `build.bat` 七步：stubs → compile client → resources → ClassFixer/ClassCheck → jar + class fix → verify（无 `javax/microedition` + ClassCheck） → jad。
 - 成功标准：`check.bat` 退出 0；`build.bat` 退出 0；生成 `bin/J2QQ.jar` 和 `bin/J2QQ.jad`。
 - 手动复核：
@@ -477,7 +479,7 @@ type bin\J2QQ.jad                       :: 应含 MIDlet-Permissions(socket/http
 **UI / 模型 / 存储**
 
 21. `Hashtable` 不存 null；JSON null 用 `Json.NULL` 哨兵。
-22. 看门狗线程会阻止测试 JVM 退出：自测 `main` 结尾显式 `System.exit()`。
+22. 后台发送线程会阻止测试 JVM 退出：自测 `main` 结尾显式 `System.exit()`。
 23. 焦点会跑：发送/表情/点击消息区后把焦点还给输入框；语音模式不要乱抢。
 24. 长按输入框不再触发语音；语音入口是麦克风按钮：短按语音模式、长按相册。
 25. `ImageLoader` 的已缓存图/原始字节按容量和估算像素字节淘汰（各 2MB 上限），失败项 30s 后可重试；相同 URL 的等待者共享结果且全程受锁保护，改图片池时不要改坏这次语义；解码统一走 `decodeImage` 的像素上限。
@@ -489,7 +491,7 @@ type bin\J2QQ.jad                       :: 应含 MIDlet-Permissions(socket/http
 31. 清库前无标记、或先删 self 后删 chats，都会有掉电窗口：会丢旧 self 后无法识别残留聊天。当前顺序 + `j2qq_invalid` 标记不要改回去。
 32. 500 条窗口满时必须停止历史分页；不要沿用“前插后再从头部裁掉”的循环。
 33. WS 掩码解码的偏移不能用 `remaining - got` 反推：读大帧分多次 read 时它会变成错误相位，导致整段字节错位；`WsFrame.Payload` 现在用当前帧内已读字节数 `consumed` 做掩码偏移，并在续帧重置。`WsFrameSelfTest` 的 50KB 流式掩码帧用例覆盖此路径。
-34. 流式文本帧不能在一把锁里整段写完：`OneBotWs.sendTextStream` 必须按 32KB 分片，每片写完释放锁，心跳/Pong 才能插入；分片期间 `fragmentedSend` 拒绝普通数据帧。若把整段写回一个锁，1MB/慢网就能把 `writeFrame(OP_PING)` 堵到整个发送结束（实测 3029ms → 分片后 105ms）。
+34. 流式文本帧不能在一把锁里整段写完：`OneBotWs.sendTextStream` 必须按 32KB 分片，每片写完释放锁，心跳/Pong 才能插入；分片期间 `WriteState.fragmented` 拒绝普通数据帧。若把整段写回一个锁，1MB/慢网就能把 `writeFrame(OP_PING)` 堵到整个发送结束（实测 3029ms → 分片后 105ms）。
 
 ## 11. 修改流程和完成判据
 

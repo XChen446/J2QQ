@@ -14,8 +14,7 @@ import com.qq.client.net.TextStream;
 /**
  * OneBot 11 的 WS 动作通道:请求构造、echo 关联、响应分发。
  *
- * 读取类动作(登录信息/列表/资料/历史)已改走 HttpApi;这里只负责 WS 上的
- * 发送/撤回等动作。下面三条设计决定只针对 WS:
+ * 登录信息、列表、资料、历史走 HttpApi。发送、撤回和空间扩展走 WS。
  *
  * 1) 请求串行。WS 是一条双向流,响应和事件混在一起回来;而 JSON 没有
  *    "先读类型再读内容"的便宜路 —— 我们必须在遇到 data 字段的当下就决定
@@ -23,12 +22,10 @@ import com.qq.client.net.TextStream;
  *    同一时刻只允许一条请求在飞,这样"当前请求的 Sink"就是确定的。
  *    (读取类动作走 HTTP 后,大列表不再占住这条队列。)
  *
- * 2) 先校验 echo 再交付 data。WS 现在只做发送/撤回(读取类动作走 HTTP),
- *    响应都很小;拿到完整信封、确认 echo 属于当前请求之后,才把 data 交给 Sink。
+ * 2) 先校验 echo 再交付 data。拿到完整信封、确认 echo 属于当前请求之后,才把 data 交给 Sink。
  *    以前在读到 data 的当时就流式消费,错 echo 的载荷会先污染当前接收器。
  *
- * 3) 有超时。串行队列最怕某条响应永远不来(协议端卡死),那样后面所有调用
- *    都会堵住。看门狗到点就把这条判失败并放行下一条。
+ * 3) 由单个后台线程发包，写完才开始计响应超时。入队及接收响应都不做网络写入。
  */
 public final class Api {
 
@@ -73,7 +70,7 @@ public final class Api {
     private volatile boolean running = true;
 
     /** 诊断:最后一次异常 */
-    public String lastError = "";
+    public volatile String lastError = "";
 
     private static final class Pending {
         String action;
@@ -82,6 +79,7 @@ public final class Api {
         String echo;
         boolean settled;
         StreamPayload stream;
+        byte[][] images;
         Object boundToken;
         boolean sending;
         boolean streamClosed;
@@ -89,7 +87,7 @@ public final class Api {
 
     public Api(Sender out) {
         this.out = out;
-        startWatchdog();
+        startSender();
     }
 
     /** 同 describe:Api 不依赖 OneBotWs 也要能报出异常 */
@@ -195,17 +193,29 @@ public final class Api {
         return enqueue(action, params, sink, null, token);
     }
 
+    /** images 是点击时的只读快照，后台逐张编码，按同一条请求结算。 */
+    public String callWithImages(String action, Hashtable params, byte[][] images,
+            Result cb, Object token) {
+        return enqueue(action, params, cb == null ? null : collect(cb), null, token, images);
+    }
+
     private String enqueue(String action, Hashtable params, Sink sink, StreamPayload stream) {
         return enqueue(action, params, sink, stream, null);
     }
 
     private String enqueue(String action, Hashtable params, Sink sink, StreamPayload stream,
             Object explicitToken) {
+        return enqueue(action, params, sink, stream, explicitToken, null);
+    }
+
+    private String enqueue(String action, Hashtable params, Sink sink, StreamPayload stream,
+            Object explicitToken, byte[][] images) {
         Pending p = new Pending();
         p.action = action;
-        p.params = params;
+        p.params = params == null ? new Hashtable() : params;
         p.sink = sink;
         p.stream = stream;
+        p.images = images;
         p.boundToken = explicitToken != null ? explicitToken
                 : (out instanceof BoundSender ? ((BoundSender) out).connectionToken() : null);
         boolean accepted = false;
@@ -216,9 +226,8 @@ public final class Api {
                     seq = 1;
                 }
                 p.echo = Integer.toString(seq);
-                synchronized (queue) {
-                    queue.addElement(p);
-                }
+                queue.addElement(p);
+                lock.notifyAll();
                 accepted = true;
             }
         }
@@ -227,7 +236,6 @@ public final class Api {
             settle(p, false, "连接已关闭");
             return "";
         }
-        pump();
         return p.echo;
     }
 
@@ -243,7 +251,12 @@ public final class Api {
             p.settled = true;
         }
         if (p.sink != null) {
-            p.sink.done(ok, why);
+            try {
+                p.sink.done(ok, why);
+            } catch (Throwable t) {
+                // 单条回调失败不能终止发送线程或中断 reset 清理。
+                lastError = describe(t);
+            }
         }
     }
 
@@ -264,68 +277,39 @@ public final class Api {
         }
     }
 
-    /** 发下一条(如果有空位) */
-    private void pump() {
-        Pending p;
-        Hashtable req;
+    /** 序列化期间可能已经 reset 或 stop，写入前再次检查归属。 */
+    private boolean canSend(Pending p) {
         synchronized (lock) {
-            if (!running || current != null) {
-                return;
-            }
-            synchronized (queue) {
-                if (queue.size() == 0) {
-                    return;
-                }
-                p = (Pending) queue.elementAt(0);
-                queue.removeElementAt(0);
-            }
-            current = p;
-            currentSince = System.currentTimeMillis();
-            p.sending = true;
-            req = request(p.action, p.params, p.echo);
+            return running && current == p;
         }
-        if (!running) {
-            synchronized (lock) {
-                if (current == p) {
-                    current = null;
-                }
-                p.sending = false;
-            }
-            closeStream(p);
-            settle(p, false, "连接已关闭");
-            return;
-        }
+    }
+
+    /** 仅发送线程调用。锁只保护队列，编码、I/O、关闭源和回调均在锁外。 */
+    private void send(Pending p) {
         try {
-            if (p.stream != null) {
-                String json = Json.stringify(req);
-                int at = json.indexOf(STREAM_MARKER);
-                if (at < 0
-                        || json.indexOf(STREAM_MARKER, at + STREAM_MARKER.length()) >= 0) {
-                    throw new IOException("流式请求占位符缺失或重复");
-                }
+            if (p.stream != null || (p.images != null && p.images.length > 0)) {
                 if (!(out instanceof StreamSender)) {
                     throw new IOException("传输通道不支持流式发送");
                 }
-                TextStream text = new TextStream(json.substring(0, at), p.stream,
-                        json.substring(at + STREAM_MARKER.length()));
+                TextStream text = streamRequest(p);
+                if (!canSend(p)) {
+                    closeStream(p);
+                    return;
+                }
                 if (p.boundToken != null && out instanceof BoundSender) {
                     ((BoundSender) out).sendTextStreamAt(text, p.boundToken);
                 } else {
                     ((StreamSender) out).sendTextStream(text);
                 }
             } else {
-                String json = Json.stringify(req);
+                String json = Json.stringify(request(p.action, p.params, p.echo));
+                if (!canSend(p)) {
+                    return;
+                }
                 if (p.boundToken != null && out instanceof BoundSender) {
                     ((BoundSender) out).sendTextAt(json, p.boundToken);
                 } else {
                     out.sendText(json);
-                }
-            }
-            closeStream(p);
-            synchronized (lock) {
-                if (current == p) {
-                    p.sending = false;
-                    currentSince = System.currentTimeMillis();
                 }
             }
         } catch (Throwable t) {
@@ -333,15 +317,43 @@ public final class Api {
             synchronized (lock) {
                 if (current == p) {
                     current = null;
-                    p.sending = false;
                 }
             }
             closeStream(p);
             settle(p, false, "发送失败: " + lastError);
-            if (running) {
-                pump();
+            return;
+        }
+        closeStream(p);
+        synchronized (lock) {
+            p.images = null;
+            p.params = null;
+            if (current == p) {
+                p.sending = false;
+                currentSince = System.currentTimeMillis();
             }
         }
+    }
+
+    private static TextStream streamRequest(Pending p) throws IOException {
+        if (p.images != null && p.images.length > 0) {
+            if (p.params.containsKey("images")) {
+                throw new IOException("图片字段重复");
+            }
+            // 把 images 作为 params 的最后一个成员，正文即使含有流式占位符也无需替换。
+            String fields = Json.stringify(p.params);
+            String prefix = "{\"action\":" + Json.stringify(p.action)
+                    + ",\"echo\":" + Json.stringify(p.echo) + ",\"params\":"
+                    + fields.substring(0, fields.length() - 1)
+                    + (p.params.size() == 0 ? "" : ",") + "\"images\":[\"base64://";
+            return TextStream.forImages(prefix, p.images, "\"]}}");
+        }
+        String json = Json.stringify(request(p.action, p.params, p.echo));
+        int at = json.indexOf(STREAM_MARKER);
+        if (at < 0 || json.indexOf(STREAM_MARKER, at + STREAM_MARKER.length()) >= 0) {
+            throw new IOException("流式请求占位符缺失或重复");
+        }
+        return new TextStream(json.substring(0, at), p.stream,
+                json.substring(at + STREAM_MARKER.length()));
     }
 
     /** 调用的兼容入口;WS 响应现在统一物化后在 finish 里交给 Sink。 */
@@ -352,17 +364,14 @@ public final class Api {
     /** 还在排队的请求数(界面上的"忙"提示用) */
     public int inFlight() {
         synchronized (lock) {
-            int n = current != null ? 1 : 0;
-            synchronized (queue) {
-                return n + queue.size();
-            }
+            return (current != null ? 1 : 0) + queue.size();
         }
     }
 
     // ---------------- 信封 ----------------
 
     /** 一条 WS 消息的顶层信封:字段表 + 已物化的 data。
-     *  WS 只剩发送/撤回这种小响应,必须先核对 echo 才能把 data 交给 Sink;
+     *  必须先核对 echo 才能把 data 交给 Sink;
      *  因此不再在读到 data 的当场流式消费(那时 echo 可能还在后面)。 */
     public static final class Envelope {
 
@@ -430,6 +439,7 @@ public final class Api {
                 return;
             }
             current = null;
+            lock.notifyAll();
         }
 
         boolean ok = "ok".equals(status) || retcode == 0;
@@ -453,12 +463,11 @@ public final class Api {
             }
             settle(p, ok, why);
         }
-        pump();
     }
 
     /**
      * 连接断了:把排队的和正在等的都判失败,别让它们挂着等到超时。
-     * 看门狗继续跑 —— 这条连接之后还会重连。
+     * 发送线程继续等待重连后的新请求。
      */
     public void reset(String why) {
         Pending cur;
@@ -470,14 +479,13 @@ public final class Api {
             if (cur != null && !cur.sending) {
                 toClose.addElement(cur);
             }
-            synchronized (queue) {
-                for (int i = 0; i < queue.size(); i++) {
-                    Pending q = (Pending) queue.elementAt(i);
-                    rest.addElement(q);
-                    toClose.addElement(q);
-                }
-                queue.removeAllElements();
+            for (int i = 0; i < queue.size(); i++) {
+                Pending q = (Pending) queue.elementAt(i);
+                rest.addElement(q);
+                toClose.addElement(q);
             }
+            queue.removeAllElements();
+            lock.notifyAll();
         }
         for (int i = 0; i < toClose.size(); i++) {
             closeStream((Pending) toClose.elementAt(i));
@@ -488,7 +496,7 @@ public final class Api {
         }
     }
 
-    /** 停止看门狗与队列,并把在途请求明确判失败 */
+    /** 停止发送线程与队列,并把在途请求明确判失败 */
     public void stop() {
         synchronized (lock) {
             if (!running) {
@@ -499,37 +507,58 @@ public final class Api {
         reset("连接已关闭");
     }
 
-    // ---------------- 看门狗 ----------------
+    // ---------------- 串行发送与响应超时 ----------------
 
-    private void startWatchdog() {
+    private void startSender() {
         Thread t = new Thread(new Runnable() {
             public void run() {
                 while (running) {
-                    try {
-                        Thread.sleep(2000);
-                    } catch (InterruptedException e) {
-                        return;
-                    }
-                    Pending timedOut = null;
-                    synchronized (lock) {
-                        // 写入大帧期间不计响应超时:发送本身可能远长于 20 秒
-                        if (current != null && !current.sending
-                                && System.currentTimeMillis() - currentSince > TIMEOUT_MS) {
-                            timedOut = current;
-                            current = null;
-                        }
-                    }
-                    if (timedOut != null) {
-                        lastError = "响应超时: " + timedOut.action;
-                        settle(timedOut, false, "响应超时");
-                        if (running) {
-                            pump();
-                        }
-                    }
+                    sendNext();
                 }
             }
         });
         t.start();
+    }
+
+    private void sendNext() {
+        Pending p;
+        boolean expired;
+        synchronized (lock) {
+            while (true) {
+                if (!running) {
+                    return;
+                }
+                long waitMs = 0;
+                if (current != null) {
+                    // 只有 send() 返回后才会走到这里，分片写入时间不计入超时。
+                    waitMs = TIMEOUT_MS - (System.currentTimeMillis() - currentSince);
+                    if (waitMs <= 0) {
+                        p = current;
+                        current = null;
+                        expired = true;
+                        break;
+                    }
+                } else if (queue.size() > 0) {
+                    p = (Pending) queue.elementAt(0);
+                    queue.removeElementAt(0);
+                    current = p;
+                    p.sending = true;
+                    expired = false;
+                    break;
+                }
+                try {
+                    lock.wait(waitMs);
+                } catch (InterruptedException ignored) {
+                    // 重新检查 running、当前请求和队列。
+                }
+            }
+        }
+        if (expired) {
+            lastError = "响应超时: " + p.action;
+            settle(p, false, "响应超时");
+        } else {
+            send(p);
+        }
     }
 
     // ---------------- 常用动作 ----------------

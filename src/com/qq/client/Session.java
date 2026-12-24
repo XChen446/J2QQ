@@ -127,8 +127,8 @@ public class Session implements OneBotWs.Listener {
     private String boundUpstream = "";
     /** 账号/连接数据代次:旧 HTTP/WS 回调与异步发送结果不得写入新代次 */
     private volatile int dataEpoch;
-    /** HTTP 账号代次：自动重连不清空，换号/主动断网才递增。 */
-    private volatile int httpEpoch;
+    /** 已收到的聊天事件和账号数据跨自动重连保留，换号/主动断网才作废。 */
+    private volatile int accountEpoch;
     /** 登录结果、断线和换号提交共用，避免旧登录回执跨连接提交。 */
     private final Object loginLock = new Object();
 
@@ -293,7 +293,7 @@ public class Session implements OneBotWs.Listener {
     public void disconnect() {
         synchronized (loginLock) {
             dataEpoch++;
-            httpEpoch++;
+            accountEpoch++;
             selfVerified = false;
         }
         connecting = false;
@@ -438,7 +438,7 @@ public class Session implements OneBotWs.Listener {
         if (changed) {
             // 同一 Session 换了协议端账号:旧聊天/会话缓存不能混进新账号。
             dataEpoch++; // 丢弃旧连接已经排队的回调/UI 事件
-            httpEpoch++;
+            accountEpoch++;
             resultEpoch = dataEpoch;
             selfVerified = false;
             restoreCacheOnLogin = false;
@@ -451,6 +451,8 @@ public class Session implements OneBotWs.Listener {
     }
 
     public void onMessage(Json.Reader r) {
+        final int account = accountEpoch;
+        final int connection = dataEpoch;
         Api a = api;
         if (a == null) {
             return;
@@ -458,7 +460,7 @@ public class Session implements OneBotWs.Listener {
         try {
             Api.Envelope env = a.readEnvelope(r);
             if (env.isEvent()) {
-                handleEvent(env.fields);
+                handleEvent(env.fields, account, connection);
             } else {
                 a.finish(env);
             }
@@ -481,26 +483,26 @@ public class Session implements OneBotWs.Listener {
     }
 
     /** 事件归一后分发(WS 线程,只做整理,不碰共享状态) */
-    private void handleEvent(Hashtable ev) {
-        if (!selfVerified) {
+    private void handleEvent(Hashtable ev, int account, int connection) {
+        if (!selfVerified || account != accountEpoch || connection != dataEpoch) {
             return; // 账号尚未确认:不把任何事件写进当前会话/未读
         }
         EventParser.Parsed p = EventParser.parse(ev, qq);
         if (p.kind == EventParser.KIND_MESSAGE && p.message != null) {
-            postEvent(EVT_MSG, new Object[] { p.key, p.message });
+            postAccountEvent(EVT_MSG, new Object[] { p.key, p.message }, account);
             return;
         }
         if (p.kind == EventParser.KIND_NOTICE) {
             if (p.recallId != null && p.key != null) {
-                postEvent(EVT_RECALL, new String[] { p.key, p.recallId });
+                postAccountEvent(EVT_RECALL, new String[] { p.key, p.recallId }, account);
             } else if (p.noticeText != null && p.key != null) {
-                postEvent(EVT_POKE, new String[] { p.key, p.noticeText });
+                postAccountEvent(EVT_POKE, new String[] { p.key, p.noticeText }, account);
             }
             return;
         }
         if (p.kind == EventParser.KIND_META && p.heartbeatMs > 0) {
             int st = Presence.fromStatus(p.metaOnline, p.metaGood);
-            postEvent(EVT_STATUS, new Integer(st));
+            postEventAt(EVT_STATUS, new Integer(st), connection);
         }
     }
 
@@ -1188,7 +1190,7 @@ public class Session implements OneBotWs.Listener {
 
     private void sendVia(Api a, final String key, Vector segs, final String localId,
             StreamPayload payload) {
-        final int epoch = dataEpoch;
+        final int epoch = accountEpoch;
         long id = Friend.idOf(key);
         if (id <= 0L) {
             closePayload(payload);
@@ -1198,11 +1200,11 @@ public class Session implements OneBotWs.Listener {
         touchConversation(key);
         Api.Sink sink = Api.collect(new Api.Result() {
             public void onResult(Object data, boolean ok, String message) {
-                if (epoch != dataEpoch) {
+                if (epoch != accountEpoch) {
                     return;
                 }
                 if (!ok) {
-                    postEvent(EVT_SEND_FAIL, new String[] { localId, message });
+                    postAccountEvent(EVT_SEND_FAIL, new String[] { localId, message }, epoch);
                     return;
                 }
                 Hashtable d = Json.map(data);
@@ -1213,7 +1215,7 @@ public class Session implements OneBotWs.Listener {
                         mid = Long.toString(id);
                     }
                 }
-                postEvent(EVT_SEND_OK, new String[] { localId, mid });
+                postAccountEvent(EVT_SEND_OK, new String[] { localId, mid }, epoch);
             }
         });
         if (isGroup(key)) {
@@ -1250,7 +1252,7 @@ public class Session implements OneBotWs.Listener {
         if (a == null || !selfVerified || messageId == null) {
             return;
         }
-        final int epoch = dataEpoch;
+        final int epoch = accountEpoch;
         long id;
         try {
             id = Long.parseLong(messageId);
@@ -1259,14 +1261,14 @@ public class Session implements OneBotWs.Listener {
         }
         a.deleteMsg(id, new Api.Result() {
             public void onResult(Object data, boolean ok, String message) {
-                if (epoch != dataEpoch) {
+                if (epoch != accountEpoch) {
                     return;
                 }
                 if (!ok) {
-                    postEvent(EVT_SYS, "撤回失败: " + message);
+                    postAccountEvent(EVT_SYS, "撤回失败: " + message, epoch);
                 } else if (key != null && key.length() > 0) {
                     // 服务端确认后才改气泡;本地不再先占位
-                    postEvent(EVT_RECALL, new String[] { key, messageId });
+                    postAccountEvent(EVT_RECALL, new String[] { key, messageId }, epoch);
                 }
             }
         });
@@ -1461,7 +1463,7 @@ public class Session implements OneBotWs.Listener {
     }
 
     /**
-     * QZone 扩展 action 统一入口。回调在 WS 线程,调用方(界面)负责切回 UI 线程。
+     * QZone 扩展 action 统一入口。回调可能在读线程或发送线程，界面负责切回 UI。
      * QZone 不是 OneBot 标准动作,但 SnowLuma 通过同一 WS action 通道暴露。
      */
     public String requestQzone(String action, Hashtable params, Api.Result cb) {
@@ -1481,9 +1483,14 @@ public class Session implements OneBotWs.Listener {
         return a == null ? null : a.connectionToken();
     }
 
-    /** 点击发布时绑定的连接令牌；编码完成后按这个令牌入队。 */
+    /** 点击时绑定连接令牌，编码与写帧在 Api 的发送线程完成。 */
     public String requestQzoneBound(String action, Hashtable params, Object token, int expectedEpoch,
             Api.Result cb) {
+        return requestQzoneBound(action, params, token, expectedEpoch, null, cb);
+    }
+
+    public String requestQzoneBound(String action, Hashtable params, Object token, int expectedEpoch,
+            byte[][] images, Api.Result cb) {
         Api a = api;
         if (a == null || !selfVerified) {
             if (cb != null) {
@@ -1496,6 +1503,9 @@ public class Session implements OneBotWs.Listener {
                 cb.onResult(null, false, "连接已变更，请重试");
             }
             return "";
+        }
+        if (images != null && images.length > 0) {
+            return a.callWithImages(action, params, images, cb, token);
         }
         return a.callBound(action, params, cb, token);
     }
@@ -1612,7 +1622,7 @@ public class Session implements OneBotWs.Listener {
 
     public int requestHistory(final String key, int count) {
         final int ticket = nextRequestTicket();
-        final int epoch = httpEpoch;
+        final int epoch = accountEpoch;
         long id = Friend.idOf(key);
         HttpApi a = http;
         if (a == null || id <= 0L) {
@@ -1621,21 +1631,21 @@ public class Session implements OneBotWs.Listener {
         }
         Api.Result cb = new Api.Result() {
             public void onResult(Object data, boolean ok, String message) {
-                if (epoch != httpEpoch) {
+                if (epoch != accountEpoch) {
                     return;
                 }
                 if (!ok) {
-                    postEventHttp(EVT_HISTORY_FAIL, new Object[] { key, new Integer(ticket) },
+                    postAccountEvent(EVT_HISTORY_FAIL, new Object[] { key, new Integer(ticket) },
                             epoch);
                     return;
                 }
                 Vector list = Json.vec(Json.map(data), "messages");
                 if (list == null) {
-                    postEventHttp(EVT_HISTORY_FAIL, new Object[] { key, new Integer(ticket) },
+                    postAccountEvent(EVT_HISTORY_FAIL, new Object[] { key, new Integer(ticket) },
                             epoch);
                     return;
                 }
-                postEventHttp(EVT_HISTORY, new Object[] { key,
+                postAccountEvent(EVT_HISTORY, new Object[] { key,
                         parseHistoryMessages(list), new Integer(ticket) }, epoch);
             }
         };
@@ -1658,7 +1668,7 @@ public class Session implements OneBotWs.Listener {
     public int requestHistoryBefore(final String key, final int count,
                                      String beforeId, long beforeSeq) {
         final int ticket = nextRequestTicket();
-        final int epoch = httpEpoch;
+        final int epoch = accountEpoch;
         final HttpApi a = http;
         if (a == null) {
             postEvent(EVT_HISTORY_OLDER, new Object[] {
@@ -1667,7 +1677,7 @@ public class Session implements OneBotWs.Listener {
         }
         Api.Result cb = new Api.Result() {
             public void onResult(Object data, boolean ok, String message) {
-                if (epoch != httpEpoch) {
+                if (epoch != accountEpoch) {
                     return;
                 }
                 Vector acc = new Vector();
@@ -1681,7 +1691,7 @@ public class Session implements OneBotWs.Listener {
                         more = list.size() >= count;
                     }
                 }
-                postEventHttp(EVT_HISTORY_OLDER, new Object[] {
+                postAccountEvent(EVT_HISTORY_OLDER, new Object[] {
                         key, acc, more ? Boolean.TRUE : Boolean.FALSE,
                         new Integer(ticket) }, epoch);
             }
@@ -1803,31 +1813,22 @@ public class Session implements OneBotWs.Listener {
         postEventAt(evt, data, dataEpoch);
     }
 
-    /** HTTP 请求使用账号代次投递，自动 WS 重连后仍能送达。 */
-    void postEventHttp(final int evt, final Object data, final int expectedEpoch) {
-        try {
-            display.callSerially(new Runnable() {
-                public void run() {
-                    if (expectedEpoch != httpEpoch) {
-                        return;
-                    }
-                    try {
-                        dispatch(evt, data);
-                    } catch (Throwable t) {
-                        lastError = "ui: " + OneBotWs.describe(t);
-                    }
-                }
-            });
-        } catch (Throwable t) {
-        }
+    /** 聊天事件、已结算的回执及历史等账号数据按接收或请求时的账号投递。 */
+    private void postAccountEvent(int evt, Object data, int expectedEpoch) {
+        queueEvent(evt, data, expectedEpoch, true);
     }
 
     /** 用发起请求时的代次投递；不能使用调用时的当前代次。 */
-    void postEventAt(final int evt, final Object data, final int expectedEpoch) {
+    void postEventAt(int evt, Object data, int expectedEpoch) {
+        queueEvent(evt, data, expectedEpoch, false);
+    }
+
+    private void queueEvent(final int evt, final Object data, final int expectedEpoch,
+            final boolean accountScoped) {
         try {
             display.callSerially(new Runnable() {
                 public void run() {
-                    if (expectedEpoch != dataEpoch) {
+                    if (expectedEpoch != (accountScoped ? accountEpoch : dataEpoch)) {
                         return;
                     }
                     try {
@@ -2142,7 +2143,7 @@ public class Session implements OneBotWs.Listener {
         if (a == null) {
             return;
         }
-        final int epoch = httpEpoch;
+        final int epoch = accountEpoch;
         favoritesLoading = true;
         final Vector acc = new Vector();
         a.fetchCustomFace(50, new Api.Sink() {
@@ -2172,13 +2173,13 @@ public class Session implements OneBotWs.Listener {
             }
 
             public void done(boolean ok, String message) {
-                if (epoch != httpEpoch) {
+                if (epoch != accountEpoch) {
                     return;
                 }
                 favoritesLoading = false;
                 favoritesLoaded = true;
                 if (ok) {
-                    postEventHttp(EVT_FAVORITES, acc, epoch);
+                    postAccountEvent(EVT_FAVORITES, acc, epoch);
                 }
             }
         });

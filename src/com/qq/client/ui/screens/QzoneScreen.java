@@ -111,6 +111,8 @@ public class QzoneScreen extends Screen {
         if (detailMode) {
             detailSeq++;
             detailMode = false;
+            detailLoading = false;
+            commentPaging = false;
             selected = null;
             comments.removeAllElements();
             detailScroll = 0;
@@ -172,6 +174,7 @@ public class QzoneScreen extends Screen {
     private void openDetail(QzoneFeed feed) {
         selected = feed;
         detailMode = true;
+        detailLoading = false;
         detailScroll = 0;
         comments.removeAllElements();
         commentsMore = false;
@@ -182,26 +185,33 @@ public class QzoneScreen extends Screen {
         detailError = "";
         title = "空间详情";
         detailSeq++;
-        repaint();
-        if (!feed.hasTid()) {
-            detailError = "这条动态没有可用的说说编号";
-            repaint();
-            return;
-        }
         requestDetail(feed, 0, true);
     }
 
     private void requestDetail(final QzoneFeed feed, final int pos, final boolean reset) {
-        if (!reset && (commentPaging || !commentsMore || !feed.hasTid())) {
+        // 首次打开、刷新和翻页共用校验，不能沿用上一条动态的加载状态。
+        if (feed == null || !feed.hasTid() || feed.uin <= 0) {
+            detailLoading = false;
+            commentPaging = false;
+            commentsMore = false;
+            detailError = feed == null || !feed.hasTid()
+                    ? "这条动态没有可用的说说编号" : "这条动态缺少作者编号";
+            repaint();
+            return;
+        }
+        if (!reset && (commentPaging || !commentsMore || detailLoading)) {
             return;
         }
         if (reset) {
+            commentPaging = false;
+            detailError = "";
             commentError = "";
         }
         detailLoading = reset;
         if (!reset) {
             commentPaging = true;
         }
+        repaint();
         final int mine = detailSeq;
         final int epoch = session.connectionEpoch();
         Hashtable p = Api.params();
@@ -1023,10 +1033,7 @@ public class QzoneScreen extends Screen {
         if (!dragged) {
             if (pressRefresh) {
                 if (detailMode) {
-                    commentsMore = false;
-                    comments.removeAllElements();
-                    detailSeq++;
-                    requestDetail(selected, 0, true);
+                    openDetail(selected);
                 } else {
                     loadPage(true);
                 }

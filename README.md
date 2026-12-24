@@ -9,7 +9,7 @@
 <img src="https://img.shields.io/badge/java-CLDC%201.1-f89820?style=flat-square" alt="java">
 <img src="https://img.shields.io/badge/protocol-OneBot%2011-7ee7ff?style=flat-square" alt="protocol">
 <img src="https://img.shields.io/badge/TLS-1.0%E2%80%931.3%20%2B%200--RTT-37e0a0?style=flat-square" alt="TLS">
-<img src="https://img.shields.io/badge/%E7%A6%BB%E7%BA%BF%E6%96%AD%E8%A8%80-430%20passed-success?style=flat-square" alt="430 assertions">
+<img src="https://img.shields.io/badge/%E7%A6%BB%E7%BA%BF%E6%96%AD%E8%A8%80-461%20tests-success?style=flat-square" alt="461 assertions">
 
 <a href="https://github.com/XChen446/J2QQ/stargazers"><img src="https://img.shields.io/github/stars/XChen446/J2QQ?style=flat-square&color=ffd166" alt="stars"></a>
 <a href="https://github.com/XChen446/J2QQ/commits/master"><img src="https://img.shields.io/github/last-commit/XChen446/J2QQ?style=flat-square&color=8fa6c8" alt="last commit"></a>
@@ -57,7 +57,7 @@ J2QQ 把中间那台机器删掉了。
 
 |  |  |
 |---|---|
-| 🌌 **空间** | 底部第五个「空间」标签聚合：空间动态（好友说说、图片、分页、评论）、我的空间（自己的说说、发文字/图片、删除、改可见范围）、主页动态（原始 feed 子集与分享卡片）、空友爱看（原始推荐 feed 与推/赞/关注）；说说详情可点赞、评论/回复、拉黑评论者并生成分享卡片；走 SnowLuma QZone 扩展，不伪造访客数/新发表数 |
+| 🌌 **空间** | 底部「空间」标签聚合：空间动态（好友说说、图片、分页、评论）、我的空间（自己的说说、发文字/图片、删除、改可见范围）、主页动态（原始 feed 子集与分享卡片）、空友爱看（原始推荐 feed 与推/赞/关注）；说说详情可点赞、评论/回复、拉黑评论者并生成分享卡片；走 SnowLuma QZone 扩展，不伪造访客数/新发表数 |
 | 💬 **聊得动** | 私聊 / 群聊文本、图片、收藏表情、语音发送与播放；聊天视频/音频点按进入应用内播放（先落盘再播放），播放页右上角「···」支持转发/收藏/保存到手机/其他应用打开/定位聊天；播放页有进度滑条/拖动跳转、同会话音频视频列表的上一/下一，设备支持 RateControl 时才显示倍速；发送中气泡、失败重试、撤回 |
 | 🖼 **看得清** | 点图全屏看原图，黑底等比缩放；GIF 标角标并尝试 MMAPI 原生播放 |
 | 📜 **翻得到底** | 进聊天回填 20 条，到顶继续向上翻页，一次 50 条，双游标 |
@@ -107,6 +107,8 @@ OneBot 的端口天生同时提供两种通道，我们按**动作性质**拆，
 
 端点从 WS 地址推导：`ws://host:3001/onebot` → `http://host:3001/onebot/<action>`。**HTTP 与 WS 必须同 host:port 及路径前缀。**
 
+WS 请求由后台线程串行发送。自动重连时，已收到的聊天消息和发送回执会保留。主动断开或换号后，旧账号的待处理事件会失效。图片说说最多选 9 张，原图合计上限为 2 MiB。客户端逐张分块编码，避免在内存中同时保存整批 Base64 和完整请求。
+
 HTTP 侧还带 keep-alive 单连接、Bearer token、Content-Length / chunked、20s 看门狗，以及 `403/408/425/429/5xx` 的 3s / 5s / 10s 退避重试（403 常见于 Cloudflare 边缘 1034）。**WS 发送永不自动重试**——重复消息比失败更糟。
 
 ---
@@ -123,14 +125,14 @@ HTTP 侧还带 keep-alive 单连接、Bearer token、Content-Length / chunked、
 | 打开 **「上报自身消息」** | 否则你在电脑上发的消息不会推到手机，只能看见手机自己发的 |
 | 有可达的 **`ws://` 或 `wss://`** | 独立 `websocketServers`，或在 `httpServers` 上开 `enableWebsocket` 复用端口 |
 | HTTP 与 WS **同 host:port** | 读取走 HTTP、发送走 WS，两者必须在一个监听器上 |
-| 接受 **WS 分片**并按需调大单条消息上限 | 客户端用 32KB 分片发送大视频；协议端必须接受 CONTINUATION，并把入站消息/帧上限（如 SnowLuma 的 `maxPayloadBytes`）调到足够大。该上限按**拼装后的整条消息**计算，不是单个 32KB 分片；SnowLuma 默认 100 MiB 可能不够，调得再大也仍受其 JSON 字符串上限约束（V8 约 512M 字符） |
+| 接受 **WS 分片**并按需调大单条消息上限 | 客户端用 32 KiB 分片发送录像和图片说说；协议端必须接受 CONTINUATION，并把入站消息/帧上限（如 SnowLuma 的 `maxPayloadBytes`）调到足够大。该上限按**拼装后的整条消息**计算，不是单个 32KB 分片；SnowLuma 默认 100 MiB 可能不够，调得再大也仍受其 JSON 字符串上限约束（V8 约 512M 字符） |
 
 ### 2 · 构建
 
 要 **JDK 24+**（`ClassFixer` / `ClassCheck` 用了 `java.lang.classfile`；本仓库在 25.0.3 验证过）。客户端源码仍按 `-source 8 -target 8` 编译——老 JDK 跑不完 `build.bat`。
 
 ```bat
-check.bat     :: 语法检查 + 430 项离线断言（0-RTT 那组需要 openssl，没有则 SKIP）
+check.bat     :: 语法检查 + 最多 461 项离线断言（0-RTT 那组需要 openssl，没有则 SKIP）
 build.bat     :: 编译 → 打包 → ClassFixer → 校验 → 生成 jad
 ```
 
@@ -241,7 +243,7 @@ src/com/qq/client/
 
 <br>
 
-- 唯一门禁是 `check.bat`（430 项断言，退出码必须是 0）；产物只通过 `build.bat` 生成。
+- 唯一门禁是 `check.bat`（最多 461 项断言，退出码必须是 0）；产物只通过 `build.bat` 生成。
 - 最终 jar 里**不能有** `javax/microedition` 的 class，class 文件版本必须 ≤ 48 且不能带 `MethodParameters`——`tools/ClassFixer.java` 负责修，`ClassCheck` 负责验。
 - 只用 CLDC 1.1 存在的 API：没有泛型、没有 `StringBuilder`、没有 `HashMap`、没有 `java.util.regex`。
 - `.bat` 必须 CRLF + 纯 ASCII。

@@ -42,6 +42,10 @@ for %%T in (JsonSelfTest WsFrameSelfTest OneBotSelfTest ApiSelfTest HttpApiSelfT
   java -cp "bin\stubcheck;bin\test;bin\stubs" %%T
   if errorlevel 1 set FAILED=1
 )
+echo.
+echo === ConnectionSelfTest (16 MiB heap) ===
+java -Xmx16m -cp "bin\stubcheck;bin\test;bin\stubs" ConnectionSelfTest
+if errorlevel 1 set FAILED=1
 if "%FAILED%"=="1" goto testfail
 
 echo [5/5] TLS handshake self test (needs throwaway RSA + EC keystores)

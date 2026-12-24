@@ -6,7 +6,6 @@ import java.util.Vector;
 import javax.microedition.lcdui.Graphics;
 
 import com.qq.client.Session;
-import com.qq.client.net.Base64;
 import com.qq.client.onebot.Api;
 import com.qq.client.ui.Field;
 import com.qq.client.ui.Screen;
@@ -178,90 +177,37 @@ public class QzoneComposeScreen extends Screen {
         final int epoch = session.connectionEpoch();
         final int mine = ++publishSeq;
         final Object connToken = session.qzoneConnectionToken();
-        final String textFinal = text;
-        final int rightFinal = RIGHTS[privacyIndex];
-        // 图片编码移到工作线程，避免在 UI 线程整批 Base64。
-        final Vector snapshot = new Vector();
-        for (int i = 0; i < images.size(); i++) {
-            snapshot.addElement(images.elementAt(i));
-        }
-        Thread t = new Thread(new Runnable() {
-            public void run() {
-                final Hashtable p;
-                try {
-                    p = Api.params();
-                    p.put("content", textFinal);
-                    p.put("ugc_right", new Integer(rightFinal));
-                    if (snapshot.size() > 0) {
-                        Vector list = new Vector();
-                        for (int i = 0; i < snapshot.size(); i++) {
-                            byte[] data = (byte[]) snapshot.elementAt(i);
-                            list.addElement("base64://" + Base64.encode(data));
-                        }
-                        p.put("images", list);
-                    }
-                } catch (Throwable t) {
-                    postUi(new Runnable() {
-                        public void run() {
-                            if (mine == publishSeq
-                                    && ui.containsScreen(QzoneComposeScreen.this)) {
-                                publishing = false;
-                                status = "图片编码失败，请减少图片后重试";
-                                repaint();
-                            }
-                        }
-                    });
-                    return;
-                }
+        Hashtable p = Api.params();
+        p.put("content", text);
+        p.put("ugc_right", new Integer(RIGHTS[privacyIndex]));
+        // 只复制引用，图像字节在选入后保持只读。发送线程逐块编码，不在 UI 线程写网络。
+        byte[][] snapshot = new byte[images.size()][];
+        images.copyInto(snapshot);
+        session.requestQzoneBound("send_qzone_msg", p, connToken, epoch, snapshot,
+                new Api.Result() {
+            public void onResult(Object data, final boolean ok, final String message) {
                 postUi(new Runnable() {
                     public void run() {
-                        if (mine != publishSeq) {
-                            return;
-                        }
-                        if (epoch != session.connectionEpoch()
+                        if (mine != publishSeq || epoch != session.connectionEpoch()
                                 || !ui.containsScreen(QzoneComposeScreen.this)) {
-                            publishing = false;
                             return;
                         }
-                        // 真正的入队/JSON 序列化/写网络在后台线程；UI 线程只做页面校验。
-                        new Thread(new Runnable() {
-                            public void run() {
-                                session.requestQzoneBound("send_qzone_msg", p, connToken, epoch,
-                                        new Api.Result() {
-                                    public void onResult(final Object data, final boolean ok,
-                                            final String message) {
-                                        postUi(new Runnable() {
-                                            public void run() {
-                                                if (mine != publishSeq
-                                                        || epoch != session.connectionEpoch()
-                                                        || !ui.containsScreen(
-                                                                QzoneComposeScreen.this)) {
-                                                    return;
-                                                }
-                                                publishing = false;
-                                                if (!ok) {
-                                                    status = message == null
-                                                            ? "发布失败" : message;
-                                                    repaint();
-                                                    return;
-                                                }
-                                                if (listener != null) {
-                                                    listener.onPosted();
-                                                }
-                                                if (ui.isCurrent(QzoneComposeScreen.this)) {
-                                                    ui.back();
-                                                }
-                                            }
-                                        });
-                                    }
-                                });
-                            }
-                        }).start();
+                        publishing = false;
+                        if (!ok) {
+                            status = message == null ? "发布失败" : message;
+                            repaint();
+                            return;
+                        }
+                        if (listener != null) {
+                            listener.onPosted();
+                        }
+                        if (ui.isCurrent(QzoneComposeScreen.this)) {
+                            ui.back();
+                        }
                     }
                 });
             }
         });
-        t.start();
     }
 
     private void postUi(final Runnable r) {

@@ -13,6 +13,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.Hashtable;
 import java.util.Vector;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Api 的端到端自测:请求形状、echo 关联、错误分支、大数组流式、串行队列、事件分流。
@@ -31,19 +33,25 @@ public class ApiSelfTest {
 
         final Vector sent = new Vector();
 
-        public void sendText(String t) {
+        public synchronized void sendText(String t) {
             sent.addElement(t);
+            notifyAll();
         }
 
         int count() {
             return sent.size();
         }
 
-        Hashtable last() {
-            if (sent.size() == 0) {
-                return null;
+        synchronized Hashtable request(int number) throws InterruptedException {
+            long end = System.currentTimeMillis() + 3000;
+            while (sent.size() < number) {
+                long left = end - System.currentTimeMillis();
+                if (left <= 0) {
+                    throw new AssertionError("未收到第 " + number + " 个请求");
+                }
+                wait(left);
             }
-            return Json.map(Json.parse((String) sent.elementAt(sent.size() - 1)));
+            return Json.map(Json.parse((String) sent.elementAt(number - 1)));
         }
     }
 
@@ -106,7 +114,7 @@ public class ApiSelfTest {
         }
         System.out.println();
         System.out.println("passed=" + passed + " failed=" + failed);
-        // 显式退出:Api 的看门狗线程是非守护线程,某条测试抛异常时
+        // 显式退出:Api 的发送线程是非守护线程,某条测试抛异常时
         // 它会一直活着把 JVM 挂住,批量脚本就此卡死。
         System.exit(failed > 0 ? 1 : 0);
     }
@@ -122,7 +130,39 @@ public class ApiSelfTest {
         testEventRouting();
         testStopFailsPending();
         testStopDuringSend();
+        testResetDuringEncoding();
         testStreamSend();
+    }
+
+    private static void testResetDuringEncoding() throws Exception {
+        Fake sender = new Fake();
+        Api api = new Api(sender);
+        CountDownLatch encoding = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Hashtable params = Api.params();
+        params.put("content", new Object() {
+            public String toString() {
+                encoding.countDown();
+                try {
+                    release.await(3, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    throw new AssertionError(e);
+                }
+                return "old";
+            }
+        });
+        try {
+            api.call("old", params, (Api.Result) null);
+            check("发送线程正在编码", encoding.await(2, TimeUnit.SECONDS));
+            api.reset("test");
+            api.getStatus(null);
+            release.countDown();
+            check("重置时取消旧请求并继续发送", "get_status".equals(
+                    Json.str(sender.request(1), "action")) && sender.count() == 1);
+        } finally {
+            release.countDown();
+            api.stop();
+        }
     }
 
     private static void testStopDuringSend() throws Exception {
@@ -163,6 +203,7 @@ public class ApiSelfTest {
         };
         api.getStatus(cb);
         api.getLoginInfo(cb);
+        f.request(1);
         api.stop();
         check("stop 回调当前与排队请求", count[0] == 2);
         check("stop 错误文案", "连接已关闭".equals(err[0]));
@@ -195,7 +236,7 @@ public class ApiSelfTest {
     static final class BytesPayload implements StreamPayload {
         private final byte[] data;
         private int pos;
-        boolean closed;
+        final CountDownLatch closed = new CountDownLatch(1);
 
         BytesPayload(byte[] data) {
             this.data = data;
@@ -216,7 +257,7 @@ public class ApiSelfTest {
         }
 
         public void close() {
-            closed = true;
+            closed.countDown();
         }
     }
 
@@ -240,6 +281,9 @@ public class ApiSelfTest {
                 ok[0] = okFlag;
             }
         }, payload);
+        if (!payload.closed.await(3, TimeUnit.SECONDS)) {
+            throw new AssertionError("流式请求未完成");
+        }
         check("走了流式通道而不是 sendText", f.stream != null && f.text == null);
         check("占位符被替换", f.stream.indexOf(Api.STREAM_MARKER) < 0);
         check("包含完整 base64", f.stream.indexOf(Base64.encode(raw)) >= 0);
@@ -247,7 +291,7 @@ public class ApiSelfTest {
         feed(api, "{\"status\":\"ok\",\"retcode\":0,\"data\":{\"message_id\":123},\"echo\":\""
                 + echo + "\"}");
         check("响应回调成功", done[0] == 1 && ok[0]);
-        check("发送结束后关闭流式源", payload.closed);
+        check("发送结束后关闭流式源", payload.closed.getCount() == 0);
         api.stop();
 
         // 占位符缺失:不发送、明确失败、关闭源
@@ -258,14 +302,16 @@ public class ApiSelfTest {
         Hashtable bad = Api.params();
         bad.put("message", Segment.videoSegment("base64://no-marker"));
         BytesPayload badPayload = new BytesPayload(new byte[] { 1, 2, 3 });
+        final CountDownLatch badDone = new CountDownLatch(1);
         api2.callStream("send_private_msg", bad, new Api.Result() {
             public void onResult(Object data, boolean okFlag, String message) {
                 calls[0]++;
                 err[0] = message;
+                badDone.countDown();
             }
         }, badPayload);
-        check("缺占位符明确失败且源被关闭", calls[0] == 1
-                && err[0].indexOf("占位符") >= 0 && badPayload.closed);
+        check("缺占位符明确失败且源被关闭", badDone.await(3, TimeUnit.SECONDS) && calls[0] == 1
+                && err[0].indexOf("占位符") >= 0 && badPayload.closed.getCount() == 0);
         check("缺占位符没有发送", f2.stream == null && f2.text == null);
         api2.stop();
 
@@ -277,14 +323,17 @@ public class ApiSelfTest {
         Hashtable good = Api.params();
         good.put("message", Segment.videoSegment(Api.streamRef()));
         BytesPayload payload2 = new BytesPayload(new byte[] { 1, 2, 3 });
+        final CountDownLatch rejected = new CountDownLatch(1);
         api3.callStream("send_private_msg", good, new Api.Result() {
             public void onResult(Object data, boolean okFlag, String message) {
                 calls2[0]++;
                 err2[0] = message;
+                rejected.countDown();
             }
         }, payload2);
-        check("非流式通道明确失败且源被关闭", calls2[0] == 1
-                && err2[0].indexOf("不支持流式") >= 0 && payload2.closed && plain.count() == 0);
+        check("非流式通道明确失败且源被关闭", rejected.await(3, TimeUnit.SECONDS)
+                && calls2[0] == 1 && err2[0].indexOf("不支持流式") >= 0
+                && payload2.closed.getCount() == 0 && plain.count() == 0);
         api3.stop();
     }
 
@@ -314,8 +363,8 @@ public class ApiSelfTest {
         Fake f = new Fake();
         Api api = new Api(f);
         api.getStatus(null);
+        Hashtable req = f.request(1);
         check("发出一条", f.count() == 1);
-        Hashtable req = f.last();
         check("有 action", "get_status".equals(Json.str(req, "action")));
         check("有 params 对象", Json.map(req, "params") != null);
         check("有 echo", Json.str(req, "echo").length() > 0);
@@ -324,7 +373,7 @@ public class ApiSelfTest {
         feed(api, "{\"status\":\"ok\",\"retcode\":0,\"data\":{},\"echo\":\""
                 + Json.str(req, "echo") + "\"}");
         api.call("send_private_msg", Api.params(), (Api.Result) null);
-        Hashtable r2 = f.last();
+        Hashtable r2 = f.request(2);
         check("echo 递增(不重复)",
                 !Json.str(req, "echo").equals(Json.str(r2, "echo")));
         check("第二条真的发出去了", f.count() == 2);
@@ -340,7 +389,7 @@ public class ApiSelfTest {
         Vector nodes = new Vector();
         nodes.addElement(Segment.nodeSegment(10001L, "A", nodeContent));
         api.sendGroup(55501L, nodes, (Api.Sink) null);
-        Hashtable r3 = f.last();
+        Hashtable r3 = f.request(3);
         check("群发送 action", "send_group_msg".equals(Json.str(r3, "action")));
         Hashtable p3 = Json.map(r3, "params");
         check("群发送 group_id", Json.lng(p3, "group_id") == 55501L);
@@ -367,7 +416,7 @@ public class ApiSelfTest {
                 got[2] = message;
             }
         });
-        String echo = Json.str(f.last(), "echo");
+        String echo = Json.str(f.request(1), "echo");
         feed(api, "{\"status\":\"ok\",\"retcode\":0,\"data\":"
                 + "{\"user_id\":10001,\"nickname\":\"\u673a\u5668\u4eba\"},"
                 + "\"echo\":\"" + echo + "\"}");
@@ -393,7 +442,7 @@ public class ApiSelfTest {
                 gotData[0] = data;
             }
         });
-        String echo = Json.str(f.last(), "echo");
+        String echo = Json.str(f.request(1), "echo");
         feed(api, "{\"status\":\"ok\",\"retcode\":0,\"data\":{\"online\":true},"
                 + "\"echo\":\"stale-0\"}");
         check("错 echo 不完成当前请求", calls[0] == 0);
@@ -406,7 +455,7 @@ public class ApiSelfTest {
                 calls[0]++;
             }
         });
-        String echo2 = Json.str(f.last(), "echo");
+        String echo2 = Json.str(f.request(2), "echo");
         feed(api, "{\"status\":\"ok\",\"retcode\":0,\"data\":{\"online\":true}}");
         check("空 echo 不完成当前请求", calls[0] == 1);
         feed(api, "{\"status\":\"ok\",\"retcode\":0,\"data\":{},\"echo\":\""
@@ -428,7 +477,7 @@ public class ApiSelfTest {
                 got[2] = message;
             }
         });
-        String echo = Json.str(f.last(), "echo");
+        String echo = Json.str(f.request(1), "echo");
         feed(api, "{\"status\":\"failed\",\"retcode\":1404,\"data\":null,"
                 + "\"echo\":\"" + echo + "\"}");
         check("ok = false", Boolean.FALSE.equals(got[1]));
@@ -463,7 +512,7 @@ public class ApiSelfTest {
                 okFlag[0] = ok;
             }
         });
-        String echo = Json.str(f.last(), "echo");
+        String echo = Json.str(f.request(1), "echo");
         feed(api, "{\"status\":\"ok\",\"retcode\":0,\"data\":["
                 + "{\"user_id\":101,\"nickname\":\"a\"},"
                 + "{\"user_id\":102,\"nickname\":\"b\"},"
@@ -495,7 +544,7 @@ public class ApiSelfTest {
             public void done(boolean ok, String message) {
             }
         });
-        String echo = Json.str(f.last(), "echo");
+        String echo = Json.str(f.request(1), "echo");
         int n = 3000;
         StringBuffer sb = new StringBuffer(n * 56);
         sb.append("{\"status\":\"ok\",\"retcode\":0,\"data\":[");
@@ -523,15 +572,16 @@ public class ApiSelfTest {
         Api api = new Api(f);
         api.getStatus(null);
         api.getVersionInfo(null);
+        String echo1 = Json.str(f.request(1), "echo");
         check("只发出 1 条", f.count() == 1);
-        String echo1 = Json.str(f.last(), "echo");
 
         feed(api, "{\"status\":\"ok\",\"retcode\":0,\"data\":{},\"echo\":\""
                 + echo1 + "\"}");
+        Hashtable second = f.request(2);
         check("回完第一条才发第二条", f.count() == 2);
         check("第二条是 get_version_info",
-                "get_version_info".equals(Json.str(f.last(), "action")));
-        String echo2 = Json.str(f.last(), "echo");
+                "get_version_info".equals(Json.str(second, "action")));
+        String echo2 = Json.str(second, "echo");
 
         feed(api, "{\"status\":\"ok\",\"retcode\":0,\"data\":{},\"echo\":\""
                 + echo2 + "\"}");

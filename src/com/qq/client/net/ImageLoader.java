@@ -253,6 +253,16 @@ public class ImageLoader {
         return (long) img.getWidth() * img.getHeight() * 4L;
     }
 
+    /** 解码/缩放失败时给共享失败冷却记账，避免页面每次重绘都重试。 */
+    public static void markFailed(String url) {
+        if (url == null) {
+            return;
+        }
+        synchronized (LOCK) {
+            rememberFailedLocked(url);
+        }
+    }
+
     private static void rememberFailedLocked(String url) {
         failed.put(url, new Long(System.currentTimeMillis()));
         while (failed.size() > MAX_FAILED) {

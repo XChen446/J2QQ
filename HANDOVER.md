@@ -734,6 +734,168 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - 文件系统：`FileUtil` 临时/保存目录补小写盘符兜底 `file:///c:/...`、`file:///e:/...`；KEmulator 的 JSR-75 盘符大小写敏感，补后 `createTempFile` 可用。HTTP 流式下载实测把 2 秒视频写入 1,068,841 bytes 临时文件（与源文件一致）。
 - 验证：`check.bat` 405 项全过；`build.bat` 通过；jar 479282 bytes、264 个 class，均 ≤48，无 MethodParameters/CLDC 禁用引用/内置 javax/microedition。KEmulator 视频下载成功后，MMAPI 对该 MP4 播放失败，错误页显示进度条与「上一/播放/下一」；因此 seek、上一/下一实际切换、倍速的真实播放效果仍只能待真机验证；无 RateControl 时倍速按钮不显示。
 
+## 8.41 空间动态只读阶段
+
+- 入口：当时为「我的」→「空间动态」；§8.47 起已统一为底部「空间」标签 →「空间动态」，`MeTab` 不再保留 QZone 行。打开 `QzoneScreen`。
+- 数据：`Session.requestQzone(action, params, Api.Result)` 统一转发 QZone 扩展 action；`QzoneParser` 把 `get_qzone_feeds` 转成 `QzoneFeedPage/QzoneFeed`，从 `get_qzone_msg_detail` 转成 `QzoneDetail/QzoneComment`。
+- UI：好友动态每页 5 条，卡片显示头像/昵称/时间/正文/图片/点赞评论数；点卡片进详情，详情显示正文、图片和一级评论；忽略上游预渲染 HTML。`like_count/comment_count` 缺失显示「—」，无 `tid` 不请求详情。
+- 测试：新增 `QzoneSelfTest` 16 项 schema fixture 断言（feeds、detail、msg_list、profile）；`check.bat` 总断言 421；jar 498560 bytes、280 个 class，均 ≤48，无 MethodParameters/CLDC 禁用引用/内置 javax/microedition。
+- 验证：KEmulator 可从「我的」进入「空间动态」页；当前账号未连接时页面明确显示「尚未确认账号」。真实 QZone 数据仍被 cookie 超时阻塞：`get_qzone_profile/get_qzone_msg_list/get_qzone_feeds` 在 3000/3002 端口 25~90 秒超时，源码显示 SnowLuma 需要 `getCookies("qzone.qq.com")`。
+
+## 8.42 我的空间与发说说阶段
+
+- 入口：当时为「我的」→「我的空间」；§8.47 起为底部「空间」→「我的空间」→ `QzoneOwnScreen`。
+- 资料/列表：`get_qzone_profile` 显示 name/description（无访客量）；`get_qzone_msg_list` 每页 5 条自己的说说，显示正文/图片/时间/评论数/仅自己可见；空列表有明确空状态。
+- 操作：点说说弹菜单「删除这条说说 / 改为所有人可见或仅自己可见 / 取消」，调用 `delete_qzone_msg` / `set_qzone_msg_right`（1/64），成功刷新。
+- 发说说：`QzoneComposeScreen` 用 `Field` + 原生 TextBox 输入正文；`PickerScreen` 最多 9 张图，以 `base64://` 放进 `send_qzone_msg.images`；可见范围 1/4/64；空正文拒绝；成功后返回并刷新。
+- 验证：`check.bat` 421 项全过；`build.bat` 通过；jar 520026 bytes、297 class。KEmulator 未连接账号时只能验证页面骨架；真实发布/删除/权限仍受 QZone cookie 超时阻塞。
+
+## 8.43 空间互动阶段
+
+- 详情底部固定「赞 / 评论」：`like_qzone` 传 tid/target_uin/abstime；点赞成功后仅本地把计数 +1 作为反馈，不假设服务端返回点赞状态。
+- 评论：`QzoneCommentScreen` 用原生 TextBox 输入，`comment_qzone` 提交一级评论；成功后回到详情并重新拉评论。
+- 回复/拉黑：点评论弹菜单「回复 / 拉黑此人 / 取消」；回复一级评论用 comment_id/comment_uin，回复二级评论用 parent_comment_id/parent_comment_uin + reply_uin/reply_name；黑名单调用 `set_qzone_ban`。
+- 测试：`QzoneSelfTest` 增加 1 项 reply parent 字段断言，总断言 422；`build.bat` 通过；jar 530847 bytes、307 class。真实点赞/评论/拉黑仍受 QZone cookie 超时阻塞，未做真机回归。
+
+## 8.44 空间分享卡片阶段
+
+- 详情底部三键改为「赞 / 评论 / 分享」。
+- 分享链路：`get_qzone_feed_detail(tid)` 取原始 feed → `get_qzone_share_ark(feed)` 生成 ark；`requires_confirmation=true` 时只提示 notice，不发送；否则用 `ForwardPickerScreen` 选择好友/群，`Segment.jsonSegment(ark)` + `Session.sendRawSegments` 发 JSON 卡片。
+- 新增 `Segment.jsonSegment(raw)` 出站段。
+- 验证：`check.bat` 422 项全过；`build.bat` 通过；jar 538025 bytes、314 class。真实分享链路仍受 QZone cookie 超时阻塞，未做真机回归。
+
+## 8.45 空友爱看推荐流可用子集
+
+- 入口：当时为「我的」→「空友爱看」；§8.47 起为底部「空间」→「空友爱看」→ `QzonePublicScreen`。
+- 能力：`get_qzone_public_capabilities` 失败时明确报错；成功则 `get_qzone_public_feeds` cursor 分页。
+- 数据：原始 cell feed 只解出 `cell_user_info.user.uin/nick` 与 `cell_common.union_id.feed_id`，不猜正文/图片；列表只显示作者和 feed 句柄。
+- 操作：点条目弹「推 / 赞 / 关注 / 取消」，分别调 `set_qzone_public_upvote/like/follow`，raw feed 原样回传。
+- 验证：`check.bat` 422 项全过；`build.bat` 通过；jar 548035 bytes、323 class。真实推荐流仍受 QZone cookie 超时阻塞；主页完整动态 `get_qzone_home_feeds` 尚未接入。
+
+## 8.46 主页动态原始 feed 子集
+
+- 入口：当时为「我的」→「主页动态」；§8.47 起为底部「空间」→「主页动态」→ `QzonePublicScreen(true)`。
+- 数据：`get_qzone_home_feeds` 分页；原始 feed 只解出 `cell_user_info.user.uin/nick` 与 `cell_common.union_id`，列表只展示作者与句柄；正文/图片字段未猜。
+- 分享：条目菜单「分享到聊天 / 取消」，用 raw feed 直接调 `get_qzone_share_ark`；requires_confirmation 时不发送；否则 `ForwardPickerScreen` + JSON 卡片。
+- 验证：`check.bat` 422 项全过；`build.bat` 通过；jar 553238 bytes、328 class。真实主页动态仍受 QZone cookie 超时阻塞。
+
+## 8.47 空间聚合第五标签
+
+- 底栏从四个改为五个：消息 / 好友 / 群 / 空间 / 我的；新增 `SpaceTab`，四行入口「空间动态 / 主页动态 / 我的空间 / 空友爱看」。
+- 「我的」删除全部 QZone 行，只保留资料/设置/诊断/关于/退出登录，避免同一功能两处入口。
+- 底栏 `paintNav` 自动按 5 等分（72px/项），新增行星图标；空间页用自绘卡片行。
+- 验证：`check.bat` 422 项全过；`build.bat` 通过；jar 555366 bytes、329 class。未在真机验证 5 tab 的触控命中面积。
+
+## 8.48 审查修复轮
+
+- 弹层分派：`QzoneScreen` / `QzoneOwnScreen` / `QzonePublicScreen` 在 `hasPopup()` 时把三段触屏事件交回 `Screen`，触屏菜单可正常选择。
+- 异步归属：列表/详情/点赞/分享/发布/评论均绑定 `connectionEpoch`；详情额外绑定 `detailSeq` 与发起时的 `QzoneFeed`。迟到回执不再写入另一条动态，发布/评论成功只在仍处于栈顶时回退，隐藏页面仍可结算列表数据。
+- 选图页：`PickerScreen` 现在 `add(list)` + `setFocus(list)`，修复首次绘制时 `ListView` 的空指针。
+- 拉黑：改发 `user_id`，与 SnowLuma `set_qzone_ban` 契约一致。
+- 分享确认：新增 `UIManager.confirm()` 双按钮提示；`QzoneShare` 统一处理 `requires_confirmation`，确认后再选会话发送。
+- 楼中楼：详情把内联 `replies` 绘成可点击行，回复二级评论时使用 `parent_comment_id/parent_comment_uin + reply_uin/reply_name`；评论总数大于首批时显示范围提示。
+- 分页：推荐/主页要求 `has_more`、非空且推进的 cursor 才续页；我的空间用返回条数推进 pos、用 total 判断结束；加载中拒绝重复续页。
+- 命中区：详情三键与评论改为松手且未拖动时执行；空间入口、底部导航按真实矩形命中；详情/我的空间/推荐页限制滚动上界。
+- 缩略图：失败冷却期间不重新发请求，失败回调清理 pending，避免绘制-失败-重绘循环。
+- 发说说：图片 Base64 编码移到工作线程；发布中锁住选图与可见范围切换。
+- 测试：`QzoneSelfTest` 增加 raw feed 透传断言，总断言 423；`check.bat` / `build.bat` 通过；jar 563177 bytes、330 class。
+- 仍未验证：真实 cookie 下的读写、真机小屏触控和内存峰值、分享确认后的真实发送。
+
+## 8.49 评论分页追加
+
+- `QzoneScreen` 详情新增 `requestDetail(feed, pos, reset)`；首批 20 条后若 `comments.size() < commentCount` 且返回满页，页脚显示「加载更多评论（已显示 x / y）」。
+- 点击页脚调用 `get_qzone_msg_detail` 的 `pos=comments.size()`，结果追加到评论列表；`loading/commentPaging` 防重入，`detailSeq` 与 `connectionEpoch` 继续拦截迟到回执。
+- 页脚命中矩形由绘制时记录的 `detailMoreTop` 决定，不再按屏幕底部猜测；未加载时显示「已显示全部评论（n）」。
+- 验证：`check.bat` 425 项通过；`build.bat` 通过；jar 570006 bytes、335 class；真实评论翻页需 cookie 环境。
+
+## 8.50 第二轮审查修复
+
+- 发布跨账号：`Session.requestQzoneAtEpoch` 在入队前核对连接代次；`QzoneComposeScreen` 在工作线程编码后回到 UI 线程再检查页面与代次，旧草稿不会提交到新账号；编码异常会退出「发布中」并提示。
+- 分享确认：`UIManager` 在确认框首次绘制前或空白点击时一律取消，右软键取消；关闭提示后吞掉本次松手，避免穿透到设置滑条。`QzoneShare.Source` 把来源动态/页面校验贯穿到确认、选目标和 send 回调。
+- 空友爱看：能力查询成功先结算 `loading`，再发首页请求，避免永远卡在能力查询。
+- 评论分页：评论块高度补上 20px，滚动上限扣除 44px 操作栏；续页错误显示在页脚而不是隐藏已加载评论；短页按 `comment_num` 判断是否还有更多。
+- 后台断开：三个空间列表页在 `EVT_BYE` 和连接代次变化时释放 loading/detailLoading/commentPaging；发布/评论页同样复位 busy 状态。
+- 我的空间：删除/刷新递增 `listSeq`，旧续页回执失效；重置请求不再被在途续页挡住。
+- 缩略图：数量上限 40，超限淘汰最早缩略图；失败回调清理 pending，不循环重绘。
+- 发布预算：选图总原始字节上限 2MB，避免 9 张大图生成数十 MiB Base64。
+- 验证：`check.bat` 425 项通过；`build.bat` 通过；jar 570006 bytes、335 class；真实空间读写和真机内存仍待验证。
+
+## 8.51 第三轮审查修复
+
+- 连接归属：新增 `BoundSender`；`OneBotWs` 每次物理连接分配 token，`Api` 在入队时绑定 token，实际写入前核对；流式发送捕获当次 `OutputStream`。重连后旧请求无法写入新连接，失败回执在提交前产生。
+- 后台恢复：`UIManager.dispatchEvent(EVT_BYE)` 通知整个界面栈；`QQMidlet.pauseApp` 主动断网后调用 `onConnectionLost()`。空间列表、发布、评论页在断线/代次变化时复位 loading/publishing/sending。
+- 分享：确认框只接受左软键/FIRE；方向键和按键重复不确认。分享请求、确认、选目标全部带 `detailSeq`，返回再打开同一动态也不会接收旧分享回执。
+- 评论：统一使用详情返回的 `comment_num`；空续页不再显示「已显示全部」，计数缺失时不显示 `-1`。
+- 后台提交：发布页在 UI 线程只做页面/代次校验，真正的 `requestQzoneAtEpoch` 与 JSON/UTF-8/网络写入放到工作线程。
+- 缩略图：缩放成功后才进入淘汰队列；缩放失败记入 `ImageLoader` 冷却，不重复重绘。
+- 提示手势：`UIManager.alert/confirm` 调用当前页 `onAlert()`；设置页在提示接管时保存当前音量并清空手势。
+- 验证：`check.bat` 425 项通过；`build.bat` 通过；jar 572751 bytes、337 class。
+
+## 8.52 第四轮审查修复
+
+- 长按确认键：确认框确认后记录 keyCode，`keyRepeated` 在该键释放前全部吞掉；`keyReleased` 清理。方向键仍忽略。
+- 发布绑定：点击发布时保存 `qzoneConnectionToken` 和代次；编码完成后用 `requestQzoneBound` 按原 token 入队；自动重连会递增 `dataEpoch`，旧草稿无法拿新 token。
+- 断网不阻塞：`OneBotWs.stop()` 改为 `abortConnection()`，先摘 socket 并关闭，不等待写锁；流式失败清理用 `closeSocketFor(token)`，只处理原连接。
+- 后台首页：`QzonePublicScreen.onEvent(EVT_BYE)` 在空列表时给“连接已断开，点按重试”，底部触摸可重新发能力/首页请求。
+- 评论空页：首批为空但 `comment_num>0` 时页脚显示「加载评论（0 / n）」并可点；空续页显示「本页没有新评论，点按重试」，计数统一使用详情 `comment_num`。
+- 发布线程：编码完成后的入队/序列化/网络写入放到工作线程，UI 线程只校验页面和代次。
+- 提示手势：`onAlert()` 保存设置页当前音量并清空滑条状态。
+- 验证：`check.bat` 425 项通过；`build.bat` 通过；jar 573827 bytes、337 class。
+
+## 8.53 第五轮审查修复
+
+- 登录回执：`postEventAt(evt,data,epoch)` 用请求发起时的代次投递；`handleLogin` 的 `EVT_LOGIN_OK`/`EVT_LOGIN_FAIL`/`EVT_ACCOUNT_RESET` 不再用投递时的当前代次。旧登录回执无法在新一代连接上置 `selfVerified=true`。
+- 被动断线：`OneBotWs` 主循环 finally 改为 `abortConnection()`，与主动 `stop()` 共用写锁外的关闭路径；阻塞写不会再卡住关闭。
+- HTTP 账号代次：新增 `httpEpoch`，自动 WS 重连不递增；换号/主动断网才递增。聊天历史（首批与向上翻页）及收藏表情改用 `httpEpoch`，自动重连后能正常结算 loading，换号仍会丢弃旧响应。
+- 主页/推荐重试：重试热区记录绘制时的 `retryTop`，不再固定在屏幕底部。
+- 评论空首屏：只绘制一处「加载评论（0 / n）」页脚，后续分支只在已有评论时绘制，避免两条提示只有下面能点。
+- 发布回调：新增 `publishSeq`，旧操作的回执不能清掉新发布的 `publishing`。
+- 验证：`check.bat` 425 项通过；`build.bat` 通过；jar 574239 bytes、337 class。
+
+## 8.54 第六轮审查修复
+
+- HTTP 代次：聊天首批历史、向上历史分页、收藏表情的捕获和回调比较统一用 `httpEpoch`；自动重连后 HTTP 回执仍能结算 loading。
+- 登录回执：`handleLogin` 绑定发起时 `OneBotWs.connectionToken()`，并与 `onClose`/`disconnect` 共用 `loginLock` 提交；换号分支的 `EVT_ACCOUNT_RESET`/`EVT_LOGIN_OK` 用锁定后的 resultEpoch，旧登录无法跨断线置真。
+- 关闭帧：读线程收到 OP_CLOSE 时在独立线程写关闭应答，最多等 200ms；超时调用 `abortConnection()`，不再被慢写锁卡住。
+- 重试：`QzonePublicScreen.loadCapabilities()` 增加忙状态防重入；重试热区按绘制坐标。
+- 评论：空首屏只显示一处加载入口；空续页且仍无评论时显示「本页没有新评论，点按重试」。
+- 发布：`publishSeq` 绑定每次发布，旧异步回执不能清掉新发布的 publishing。
+- 验证：`check.bat` 425 项通过；`build.bat` 通过；jar 575741 bytes、338 class。
+
+## 8.55 第七轮审查修复
+
+- HTTP UI 投递：新增 `postEventHttp(evt,data,httpEpoch)`；首批历史、历史续页和收藏表情的 UI 事件均按 HTTP 账号代次校验，自动 WS 重连后 loading 仍能结算。
+- 登录提交：`LoginCommit` 携带账号、连接 token 和代次；`dispatch(EVT_LOGIN_OK)` 在 `loginLock` 内再次核对后才写 `knownSelfId`/`selfVerified`；好友/群加载请求也移到 UI 接受登录之后。
+- 关闭应答：`sendCloseReply` 捕获原连接 token 和 `OutputStream`，写锁内校验 token；超时用 `abortConnectionFor(token)` 只关闭原连接。
+- 分享卡片：`sendRawSegmentsBound` 绑定确认时的连接 token 入队，重连后旧卡片不能走新连接。
+- 长按确认键：`keyPressed` 在键释放前也按 keyCode 过滤，持续屏蔽重复。
+- 验证：`check.bat` 425 项通过；`build.bat` 通过；jar 579067 bytes、341 class。
+
+## 8.56 真实 QZone 接口实测与修复
+
+- 环境恢复：SnowLuma 2.4.2 的 `qzone.qq.com` cookie 恢复后，全部 QZone 动作返回 `status=ok`。之前 25~90 秒超时的根因确认是 cookie，不是代码。
+- 实测结论：
+  - `get_qzone_feeds` 忽略 `count`，每页固定 7 条；`cursor` 与 `page_num=2` 等价。
+  - `get_qzone_msg_list` 的 `pos` 到 `total` 为止；`pos=total` 返回失败，超出报 OIDB 错误。
+  - `get_qzone_msg_detail` 必须传 `target_uin` 且不小于 1；省略返回 code=-8，传 0 返回参数错误。
+  - `get_qzone_public_capabilities` 在当前账号全部开关为 `false`，推荐流返回空数组。
+- 真实数据暴露并修复的四点：
+  - `comment_count` 恒为 `null`。31 条动态没有一条带评论数。卡片计数改为使用详情返回的 `comment_num`，未打开详情仍显示「—」。
+  - 广告条目实测 `appid=6600`、`uin=0`、`tid` 为空。`QzoneParser.parseFeeds` 现在丢弃这种既无作者也无说说编号的条目。
+  - 评论正文带 `@{uin:...,nick:...}` 标记。新增 `QzoneParser.stripAtMarkup`，转成 `@昵称`；结构不认识时原样保留，不猜。
+  - 图片超过 3 张时静默截断。实测有 9、6、5 张的说说。卡片与我的空间改为在最后一张上标 `+N`。
+- 自测：`QzoneSelfTest` 增加 `[5] 实测响应形状` 5 项，覆盖广告丢弃、`comment_count` 为 -1、@ 标记转换、无标记原样、残缺标记保留。
+- 验证：`check.bat` 430 项通过；`build.bat` 通过；jar 579992 bytes、341 class。
+
+## 8.57 空间请求和断线回归修复
+
+- `Session` 保留自动断线前已收到的聊天消息、撤回、通知和发送回执。换号或主动断开会更新 `accountEpoch`，使旧队列失效。登录和空间请求仍绑定连接。
+- `OneBotWs` 使用每条物理连接独立的写锁。收到关闭帧只等待应答线程 200 ms，超时后通过单独的状态锁摘除原连接。分片间允许控制帧，拒绝额外数据帧。
+- `Api` 复用一个后台线程串行处理编码、发送和响应超时，队列锁外执行 I/O。每个请求只结算一次，超时不重发。图片说说逐张分块编码，保留上传顺序与各自的 Base64 填充。
+- `QzoneScreen` 打开或刷新详情时重新初始化加载状态，缺少编号或作者时显示原因并跳过请求。
+- `check.bat` 在 16 MiB 堆下执行 `ConnectionSelfTest`。该测试覆盖主动断开和被动断线、关闭应答与普通写入阻塞、分片互斥、详情切换、9 张图片逐字节比对和 2 MiB 图片上传。测试使用 MIDP 桩与内存流，真机触控和实际空间服务需单独验证。
+- 验证环境为 OpenJDK 25.0.2。项目自测通过 458 项，缺少 OpenSSL，跳过 3 项 0-RTT 断言。另用 JDK 8 跑过发送队列和连接回归测试，确认响应超时后可以继续发送下一条。
+
 ## 9. 合规
 
 桥接版用第三方协议登录 QQ 有封号风险（链路已退役，但风险说明仍适用于协议端一侧），

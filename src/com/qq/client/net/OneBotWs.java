@@ -24,7 +24,7 @@ import com.qq.client.tls.TlsConnection;
  *     几百 KB,整棵树进 CLDC 的几百 KB 堆会直接炸。所以 onMessage 拿到的是一个
  *     绑定在帧上的 Reader,调用方一边解析一边丢。
  */
-public class OneBotWs implements Runnable, Sender, StreamSender {
+public class OneBotWs implements Runnable, BoundSender {
 
     // 操作码的别名:调用方不必再引一层 WsFrame
     public static final int OP_TEXT = WsFrame.OP_TEXT;
@@ -67,8 +67,14 @@ public class OneBotWs implements Runnable, Sender, StreamSender {
     private Thread thread;
     private Thread heartbeat;
     private volatile boolean hbAlive;
-    /** 正在发送一条分片消息;期间只允许控制帧插入 */
-    private boolean fragmentedSend;
+    /** 只在发布或摘除连接、取得流快照时使用，持锁期间不做 I/O。 */
+    private final Object stateLock = new Object();
+    /** 每条物理连接独立串行写帧，旧写线程不能锁住新连接。 */
+    private static final class WriteState {
+        boolean fragmented;
+        volatile boolean closing;
+    }
+    private volatile WriteState connToken = new WriteState();
 
     /** 诊断:最后一次异常/断线原因 */
     public String lastError = "";
@@ -158,7 +164,7 @@ public class OneBotWs implements Runnable, Sender, StreamSender {
     public void stop() {
         wantOpen = false;
         hbAlive = false;
-        closeSocket();
+        abortConnection();
         Thread t = heartbeat;
         if (t != null) {
             t.interrupt();
@@ -171,18 +177,30 @@ public class OneBotWs implements Runnable, Sender, StreamSender {
         return wantOpen && handshaked && conn != null;
     }
 
-    private void closeSocket() {
-        handshaked = false;
-        SocketConnection c = conn;
-        conn = null;
+    /** 主动断网不能等正在阻塞的写锁；先摘连接并关闭旧 socket。 */
+    private void abortConnection() {
+        abortConnectionFor(null);
+    }
+
+    private void abortConnectionFor(Object token) {
+        SocketConnection c;
+        synchronized (stateLock) {
+            if (token != null && token != connToken) {
+                return;
+            }
+            handshaked = false;
+            connToken = new WriteState();
+            c = conn;
+            conn = null;
+            in = null;
+            out = null;
+        }
         if (c != null) {
             try {
                 c.close();
             } catch (Throwable ignored) {
             }
         }
-        in = null;
-        out = null;
     }
 
     // ---------------- 主循环(含重连) ----------------
@@ -193,7 +211,6 @@ public class OneBotWs implements Runnable, Sender, StreamSender {
             try {
                 connectOnce();
                 backoff = 1000;
-                handshaked = true;
                 startHeartbeat();
                 try {
                     listener.onOpen();
@@ -219,7 +236,7 @@ public class OneBotWs implements Runnable, Sender, StreamSender {
                     hb.interrupt();
                 }
                 heartbeat = null;
-                closeSocket();
+                abortConnection();
             }
             if (!wantOpen) {
                 break;
@@ -247,28 +264,46 @@ public class OneBotWs implements Runnable, Sender, StreamSender {
     private void connectOnce() throws IOException {
         String url = "socket://" + host + ":" + port;
         SocketConnection c = (SocketConnection) Connector.open(url);
-        conn = c;
+        synchronized (stateLock) {
+            conn = c;
+            if (!wantOpen) {
+                throw new IOException("连接已关闭");
+            }
+        }
         try {
             // 关 Nagle:聊天消息都是小块,攒包只会加延迟
             c.setSocketOption(SocketConnection.DELAY, 0);
         } catch (Throwable ignored) {
             // 个别设备不支持这个选项,不影响功能
         }
-        in = c.openInputStream();
-        out = c.openOutputStream();
+        InputStream input = c.openInputStream();
+        OutputStream output = c.openOutputStream();
         if (tls) {
             // 先做 TLS 双向流,再在它上面跑 WebSocket 的 HTTP Upgrade
-            TlsConnection t = new TlsConnection(in, out, host);
+            TlsConnection t = new TlsConnection(input, output, host);
             t.handshake();
-            in = t.inputStream();
-            out = t.outputStream();
+            input = t.inputStream();
+            output = t.outputStream();
         }
-        handshake();
+        handshake(input, output);
+        synchronized (stateLock) {
+            if (!wantOpen || c != conn) {
+                throw new IOException("连接已关闭");
+            }
+            in = input;
+            out = output;
+            connToken = new WriteState();
+            handshaked = true;
+        }
+    }
+
+    public Object connectionToken() {
+        return connToken;
     }
 
     // ---------------- 握手 ----------------
 
-    private void handshake() throws IOException {
+    private void handshake(InputStream in, OutputStream out) throws IOException {
         byte[] keyBytes = new byte[16];
         rnd.nextBytes(keyBytes);
         String key = Base64.encode(keyBytes);
@@ -395,10 +430,7 @@ public class OneBotWs implements Runnable, Sender, StreamSender {
             }
             if (f.opcode == OP_CLOSE) {
                 byte[] p = readAll(f.payload, 125);
-                try {
-                    writeFrame(OP_CLOSE, p, 0, p.length, true);
-                } catch (Throwable ignored) {
-                }
+                sendCloseReply(p);
                 return;
             }
             if (f.opcode == OP_TEXT) {
@@ -415,6 +447,46 @@ public class OneBotWs implements Runnable, Sender, StreamSender {
             // 不要因为一个怪帧断开整条连接
             drain(f.payload);
         }
+    }
+
+    /** 关闭应答最多等 200ms；写入阻塞时直接关闭原连接，避免拖住读线程。 */
+    private void sendCloseReply(final byte[] p) {
+        final Object lock = new Object();
+        final boolean[] done = new boolean[] { false };
+        final WriteState token = connToken;
+        token.closing = true;
+        Thread t = new Thread(new Runnable() {
+            public void run() {
+                try {
+                    writeFrameAt(token, OP_CLOSE, p, 0, p.length, true);
+                } catch (Throwable ignored) {
+                } finally {
+                    synchronized (lock) {
+                        done[0] = true;
+                        lock.notifyAll();
+                    }
+                }
+            }
+        });
+        t.start();
+        synchronized (lock) {
+            long deadline = System.currentTimeMillis() + 200L;
+            while (!done[0]) {
+                long remain = deadline - System.currentTimeMillis();
+                if (remain <= 0) {
+                    break;
+                }
+                try {
+                    lock.wait(remain);
+                } catch (InterruptedException e) {
+                    break;
+                }
+            }
+            if (done[0]) {
+                return;
+            }
+        }
+        abortConnectionFor(token);
     }
 
     private static byte[] readAll(InputStream in, int limit) throws IOException {
@@ -450,6 +522,7 @@ public class OneBotWs implements Runnable, Sender, StreamSender {
     private void startHeartbeat() {
         hbAlive = true;
         final OneBotWs self = this;
+        final WriteState token = connToken;
         Thread t = new Thread(new Runnable() {
             public void run() {
                 while (hbAlive) {
@@ -462,7 +535,7 @@ public class OneBotWs implements Runnable, Sender, StreamSender {
                         return;
                     }
                     try {
-                        self.writeFrame(OP_PING, new byte[0], 0, 0, true);
+                        self.writeFrameAt(token, OP_PING, new byte[0], 0, 0, true);
                     } catch (Throwable t2) {
                         // 写失败说明连接已经断了,交给读循环去发现
                         return;
@@ -478,11 +551,15 @@ public class OneBotWs implements Runnable, Sender, StreamSender {
 
     /** 发送一条文本消息 */
     public void sendText(String text) throws IOException {
+        sendTextAt(text, connToken);
+    }
+
+    public void sendTextAt(String text, Object token) throws IOException {
         if (text == null) {
             return;
         }
         byte[] data = text.getBytes("UTF-8");
-        writeFrame(OP_TEXT, data, 0, data.length, true);
+        writeFrameAt(token, OP_TEXT, data, 0, data.length, true);
     }
 
     private static final int STREAM_FRAGMENT_BYTES = 32768;
@@ -493,17 +570,23 @@ public class OneBotWs implements Runnable, Sender, StreamSender {
      * 32KB 分片缓冲,不把整段 JSON/Base64 放进堆。
      */
     public void sendTextStream(TextStream text) throws IOException {
+        sendTextStreamAt(text, connToken);
+    }
+
+    public void sendTextStreamAt(TextStream text, Object token) throws IOException {
         if (text == null) {
             return;
         }
-        synchronized (this) {
-            if (out == null) {
-                throw new IOException("连接未建立");
-            }
-            if (fragmentedSend) {
+        WriteState state = connToken;
+        if (token != state) {
+            throw new IOException("连接已变更");
+        }
+        synchronized (state) {
+            outputFor(state, OP_TEXT);
+            if (state.fragmented) {
                 throw new IOException("已有流式消息在发送");
             }
-            fragmentedSend = true;
+            state.fragmented = true;
         }
         try {
             long total = text.length();
@@ -520,14 +603,8 @@ public class OneBotWs implements Runnable, Sender, StreamSender {
                 }
                 boolean last = pos + n >= total;
                 int opcode = first ? OP_TEXT : OP_CONTINUATION;
-                synchronized (this) {
-                    OutputStream o = out;
-                    if (o == null) {
-                        throw new IOException("连接未建立");
-                    }
-                    byte[] key = new byte[4];
-                    rnd.nextBytes(key);
-                    WsFrame.writeFragment(o, last, opcode, buf, 0, n, key);
+                synchronized (state) {
+                    writeFrameLocked(state, opcode, last, buf, 0, n, true);
                 }
                 pos += n;
                 first = false;
@@ -539,31 +616,22 @@ public class OneBotWs implements Runnable, Sender, StreamSender {
                 if (total != 0) {
                     throw new IOException("流式帧长度不符: 0/" + total);
                 }
-                synchronized (this) {
-                    OutputStream o = out;
-                    if (o == null) {
-                        throw new IOException("连接未建立");
-                    }
-                    byte[] key = new byte[4];
-                    rnd.nextBytes(key);
-                    WsFrame.writeFragment(o, true, OP_TEXT, new byte[0], 0, 0, key);
+                synchronized (state) {
+                    writeFrameLocked(state, OP_TEXT, true, buf, 0, 0, true);
                 }
             } else if (pos != total) {
                 throw new IOException("流式帧长度不符: " + pos + "/" + total);
             }
         } catch (Throwable t) {
-            synchronized (this) {
-                // 可能已经写出半条分片消息;继续复用会让下一条 JSON 落进残帧里。
-                closeSocket();
-                fragmentedSend = false;
-            }
+            // 可能已经写出半条分片消息，只能终止原连接。
+            abortConnectionFor(state);
             if (t instanceof IOException) {
                 throw (IOException) t;
             }
             throw new IOException("流式帧写入失败: " + describe(t));
         } finally {
-            synchronized (this) {
-                fragmentedSend = false;
+            synchronized (state) {
+                state.fragmented = false;
             }
         }
     }
@@ -571,21 +639,38 @@ public class OneBotWs implements Runnable, Sender, StreamSender {
     /**
      * 写一帧。控制帧(心跳/Pong/Close)可以在分片消息发送期间插入;数据帧不允许。
      */
-    public synchronized void writeFrame(int opcode, byte[] data, int off, int len, boolean mask)
+    public void writeFrame(int opcode, byte[] data, int off, int len, boolean mask)
             throws IOException {
-        if (fragmentedSend
-                && (opcode == OP_TEXT || opcode == OP_BINARY || opcode == OP_CONTINUATION)) {
-            throw new IOException("分片消息发送中，不能插入数据帧");
-        }
-        writeFrameLocked(opcode, true, data, off, len, mask);
+        writeFrameAt(connToken, opcode, data, off, len, mask);
     }
 
-    private void writeFrameLocked(int opcode, boolean fin, byte[] data, int off, int len,
+    private void writeFrameAt(Object token, int opcode, byte[] data, int off, int len,
             boolean mask) throws IOException {
-        OutputStream o = out;
-        if (o == null) {
-            throw new IOException("连接未建立");
+        WriteState state = connToken;
+        if (token != state) {
+            throw new IOException("连接已变更");
         }
+        synchronized (state) {
+            if (state.fragmented
+                    && (opcode == OP_TEXT || opcode == OP_BINARY || opcode == OP_CONTINUATION)) {
+                throw new IOException("分片消息发送中，不能插入数据帧");
+            }
+            writeFrameLocked(state, opcode, true, data, off, len, mask);
+        }
+    }
+
+    private OutputStream outputFor(WriteState state, int opcode) throws IOException {
+        synchronized (stateLock) {
+            if (state != connToken || out == null || (state.closing && opcode != OP_CLOSE)) {
+                throw new IOException("连接已变更");
+            }
+            return out;
+        }
+    }
+
+    private void writeFrameLocked(WriteState state, int opcode, boolean fin, byte[] data,
+            int off, int len, boolean mask) throws IOException {
+        OutputStream o = outputFor(state, opcode);
         byte[] key = null;
         if (mask) {
             key = new byte[4];

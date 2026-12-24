@@ -401,6 +401,18 @@ public final class Segment {
         return segs;
     }
 
+    /** 单个 json 卡片段:data.data 是协议端要求的卡片原文 */
+    public static Vector jsonSegment(String raw) {
+        Vector segs = new Vector();
+        Hashtable seg = new Hashtable();
+        seg.put("type", "json");
+        Hashtable data = new Hashtable();
+        data.put("data", raw == null ? "" : raw);
+        seg.put("data", data);
+        segs.addElement(seg);
+        return segs;
+    }
+
     /** 单个 reply 段:引用 message_id(发送引用回复时放在消息段数组最前) */
     public static Hashtable replySegment(String messageId) {
         Hashtable seg = new Hashtable();

@@ -9,7 +9,7 @@ import com.qq.client.ui.UI;
 import com.qq.client.ui.UIManager;
 
 /**
- * 主壳层:顶部标题栏,底部四个标签(消息 / 好友 / 群 / 我的)。
+ * 主壳层:顶部标题栏,底部五个标签(消息 / 好友 / 群 / 空间 / 我的)。
  *
  * 相比旧版少了"动态"和"搜索"两页 —— 那两个页面的数据源是私有行协议里的
  * FEED/SEARCH 命令,OneBot 11 没有对应能力,留着只能是一具空壳。
@@ -18,9 +18,9 @@ import com.qq.client.ui.UIManager;
  */
 public class HomeScreen extends Screen {
 
-    static final String[] TAB_NAMES = { "消息", "好友", "群", "我的" };
+    static final String[] TAB_NAMES = { "消息", "好友", "群", "空间", "我的" };
 
-    private final Tab[] tabs = new Tab[4];
+    private final Tab[] tabs = new Tab[5];
     private int tabIndex = 0;
     /** 非 null 时表示当前弹出的是会话长按菜单,值为会话 key */
     private String convMenuKey;
@@ -40,7 +40,8 @@ public class HomeScreen extends Screen {
         tabs[0] = new MsgTab(this, session);
         tabs[1] = new FriendsTab(this, session);
         tabs[2] = new GroupsTab(this, session);
-        tabs[3] = new MeTab(this, session);
+        tabs[3] = new SpaceTab(this, session);
+        tabs[4] = new MeTab(this, session);
         for (int i = 0; i < tabs.length; i++) {
             tabs[i].setBounds(8, top, w - 16, bottom - top);
         }
@@ -140,10 +141,11 @@ public class HomeScreen extends Screen {
         g.fillRect(0, top, w, UI.NAV_H);
         g.setColor(UI.C_LINE);
         g.drawLine(0, top, w - 1, top);
-        int cw = w / TAB_NAMES.length;
         int unread = session.totalUnread();
         for (int i = 0; i < TAB_NAMES.length; i++) {
-            int cx = i * cw + cw / 2;
+            int left = i * w / TAB_NAMES.length;
+            int right = (i + 1) * w / TAB_NAMES.length;
+            int cx = (left + right) / 2;
             boolean sel = i == tabIndex;
             int color = sel ? UI.C_ACCENT : UI.C_DIM;
             if (sel) {
@@ -195,9 +197,14 @@ public class HomeScreen extends Screen {
             return;
         }
         if (py >= h - UI.NAV_H) {
-            int i = px * TAB_NAMES.length / w;
-            if (i > TAB_NAMES.length - 1) {
-                i = TAB_NAMES.length - 1;
+            int i = 0;
+            for (int k = 0; k < TAB_NAMES.length; k++) {
+                int left = k * w / TAB_NAMES.length;
+                int right = (k + 1) * w / TAB_NAMES.length;
+                if (px >= left && px < right) {
+                    i = k;
+                    break;
+                }
             }
             setTab(i);
             return;

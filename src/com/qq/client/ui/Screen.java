@@ -46,6 +46,10 @@ public abstract class Screen {
     public void onEvent(int evt, Object data) {
     }
 
+    /** 全局提示接管输入时，底层页面取消未完成的手势。 */
+    public void onAlert() {
+    }
+
     /** 返回 true 表示本界面已处理返回键(不再弹栈) */
     public boolean onBack() {
         return false;

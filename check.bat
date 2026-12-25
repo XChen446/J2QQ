@@ -22,9 +22,13 @@ javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options -d bin\stubs @bin\stub
 if errorlevel 1 goto syntaxfail
 
 echo [2/5] syntax check (compile src against the stubs)
+if exist bin\gen rmdir /s /q bin\gen
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\make-version.ps1 -OutDir bin
+if errorlevel 1 goto syntaxfail
 if exist bin\stubcheck rmdir /s /q bin\stubcheck
 mkdir bin\stubcheck
 dir /s /b src\*.java > bin\sources.txt
+echo bin\gen\com\qq\client\BuildInfo.java>>bin\sources.txt
 javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options -sourcepath src -implicit:none -cp bin\stubs -d bin\stubcheck @bin\sources.txt
 if errorlevel 1 goto syntaxfail
 

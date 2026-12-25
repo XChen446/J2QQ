@@ -136,6 +136,8 @@ check.bat     :: 语法检查 + 最多 461 项离线断言（0-RTT 那组需要 
 build.bat     :: 编译 → 打包 → ClassFixer → 校验 → 生成 jad
 ```
 
+版本号只有一个来源：仓库根目录的 `VERSION`。`build.bat` 把它注入 jar 的 `MIDlet-Version` 与 jad，并生成 `BuildInfo`（User-Agent 也用它）——要改版本只改这一个文件，别去动 `META-INF/MANIFEST.MF`。
+
 产物就两个文件，扔进任何 J2ME 运行时就行：
 
 ```

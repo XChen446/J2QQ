@@ -5,12 +5,14 @@
 # quoting/continuation rules are unreliable for both.
 param(
     [Parameter(Mandatory=$true)][string]$Jar,
-    [Parameter(Mandatory=$true)][string]$Jad,
-    [string]$Version = "2.0.0"
+    [Parameter(Mandatory=$true)][string]$Jad
 )
 
 $ErrorActionPreference = 'Stop'
 $size = (Get-Item -LiteralPath $Jar).Length
+# The version comes from VERSION at the repo root; this script carries no literal.
+$version = ([System.IO.File]::ReadAllText(
+    (Join-Path (Split-Path -Parent $PSScriptRoot) 'VERSION'))).Trim()
 
 # MIDlet-Permissions is new in this rewrite. The old jad had none at all, so on
 # a real handset socket / RMS would either prompt forever or be refused:
@@ -26,7 +28,7 @@ $lines = @(
     "MIDlet-Jar-URL: $(Split-Path -Leaf $Jar)"
     "MIDlet-Name: J2QQ"
     "MIDlet-Vendor: J2ME-Demo"
-    "MIDlet-Version: $Version"
+    "MIDlet-Version: $version"
     "MicroEdition-Configuration: CLDC-1.1"
     "MicroEdition-Profile: MIDP-2.0"
     "MIDlet-Permissions: javax.microedition.io.Connector.socket,\"

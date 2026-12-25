@@ -112,6 +112,12 @@ jobs:
           }
           Write-Host 'OK: all six MIDlet-Permissions present'
 
+          $version = (Get-Content VERSION -Raw).Trim()
+          if ($jad -notmatch "MIDlet-Version:\s*$([regex]::Escape($version))") {
+            throw "jad MIDlet-Version does not match VERSION ($version)"
+          }
+          Write-Host "OK: jad MIDlet-Version matches VERSION ($version)"
+
           $jarSize = (Get-Item bin/J2QQ.jar).Length
           if ($jad -notmatch "MIDlet-Jar-Size:\s*$jarSize") {
             throw "jad MIDlet-Jar-Size does not match jar ($jarSize bytes)"

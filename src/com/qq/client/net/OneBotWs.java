@@ -8,6 +8,7 @@ import java.util.Random;
 import javax.microedition.io.Connector;
 import javax.microedition.io.SocketConnection;
 
+import com.qq.client.AppInfo;
 import com.qq.client.tls.TlsConnection;
 
 /**
@@ -315,7 +316,7 @@ public class OneBotWs implements Runnable, BoundSender {
         req.append("Connection: Upgrade\r\n");
         req.append("Sec-WebSocket-Key: ").append(key).append("\r\n");
         req.append("Sec-WebSocket-Version: 13\r\n");
-        req.append("User-Agent: J2QQ/2.0 (J2ME; CLDC-1.1)\r\n");
+        req.append("User-Agent: ").append(AppInfo.USER_AGENT).append("\r\n");
         if (token.length() > 0) {
             // OneBot 的 access_token 走标准 Bearer
             req.append("Authorization: Bearer ").append(token).append("\r\n");

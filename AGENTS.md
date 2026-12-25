@@ -114,12 +114,44 @@ javax.microedition.media.control.VideoControl.getSnapshot
 - `legacy/` 里有旧部署配置和历史凭据，**绝不能被整目录打包**，也不能被代码引用；发布用 git 跟踪内容或 `git archive`。
 - 不要把绝对路径、个人邮箱、个人代理环境写进代码或新文档。
 
+### 2.7 版本号与发布（bump 时看这里）
+
+**唯一来源是仓库根目录的 `VERSION`**（单行 `MAJOR.MINOR.PATCH`）。源码、`META-INF/MANIFEST.MF`、`make-jad.ps1` 里都不许再出现版本字面量。
+
+构建注入链：
+
+- `tools/make-version.ps1`：读 `VERSION` → 写出 `bin\MANIFEST.MF`（把 `META-INF\MANIFEST.MF` 里的 `@VERSION@` 占位符替换掉）和 `bin\gen\com\qq\client\BuildInfo.java`；
+- `tools/make-jad.ps1`：自己读 `VERSION` 填 `MIDlet-Version`，没有 `-Version` 参数；
+- `build.bat` 第 7 步之后跑 `make-version.ps1 -Verify`，校验 jar 内 manifest 与 jad 是同一个版本，不一致直接失败；
+- `check.bat` 第 2 步也会先生成 `BuildInfo.java`——`src/` 里没有这个类，只有 `bin\gen` 下有，别在源码里手写它。
+
+运行时怎么知道版本：
+
+- `QQMidlet.getVersion()` 先读 `getAppProperty("MIDlet-Version")`（MIDP 里 **JAD 优先于 manifest**），属性缺失时退回 `BuildInfo.VERSION`；设置页「关于」和「我的」里的关于弹窗显示的就是它。
+- `AppInfo.USER_AGENT` = `J2QQ/<VERSION> (J2ME; CLDC-1.1)`，由 `BuildInfo.VERSION` 拼出来，HTTP 请求和 WS 握手都用它。
+
+**bump 版本号的步骤**（顺序不能少）：
+
+1. 只改 `VERSION`（例：`2.0.0` → `2.1.0`）；`META-INF/MANIFEST.MF` 里的 `@VERSION@` 不要动。
+2. 跑 `check.bat` 与 `build.bat`，都要退出 0（`build.bat` 自己会 `-Verify`）。
+3. 提交；再打 tag `v<VERSION>` 并 push（例：`git tag v2.1.0 && git push origin v2.1.0`）。
+4. `gh workflow run release.yml -f tag=v2.1.0`；`release.yml` 会先校验 tag 与 `VERSION` 一致，不一致直接失败。
+
+注意：
+
+- `VERSION` 必须是 `MAJOR.MINOR.PATCH`，脚本用正则拒绝别的写法。
+- 不要手改 `bin\MANIFEST.MF`、`bin\J2QQ.jad` 或 jar 里的 `MIDlet-Version`——那只是注入结果，下次构建就被覆盖。
+- `tools/diag/MANIFEST.MF` 里的 `1.0.0` 是诊断小程序自己的清单，与主版本无关。
+- 改了注入脚本或 manifest 模板后，`build.bat` 末尾的 `-Verify` 是最后一道闸。
+
 ## 3. 目录地图
 
 ```
 j2qq/
 ├─ src/com/qq/client/
 │  ├─ QQMidlet.java        MIDlet 入口；启动决策（Demo / 直连 / 连接页）
+│  ├─ AppInfo.java         应用自报身份；USER_AGENT 由 BuildInfo.VERSION 拼出
+│  ├─ BuildInfo.java       构建生成（bin\gen），版本号来自根目录 VERSION
 │  ├─ Session.java         会话中枢：连接、联系人、会话、事件分发、发送、缓存调用
 │  ├─ Settings.java        上游地址、token、keepAlive（RMS j2qq_upstream）
 │  ├─ model/
@@ -317,7 +349,7 @@ j2qq/
 | HTTP (`HttpApi`) | 登录信息、状态、版本、好友/群/分组/资料、历史 | 独立 keep-alive 单连接；一问一答；20s 超时；大列表/历史不堵 WS 发送 |
 
 - HTTP 端点从上游地址推导：`ws://host:port/prefix` → `http://host:port/prefix/<action>`；`wss://` → `https://`；端口沿用，缺省 80/443。**HTTP 和 WS 必须同 host:port 及路径前缀。**
-- HTTP 请求头：`Bearer token`（有 token 时）、`User-Agent: J2QQ/2.0 (J2ME; CLDC-1.1)`；支持 `Content-Length` / `chunked`；响应 `data` 可以交给 Sink 流式消费，不物化成一棵堆树。
+- HTTP 请求头：`Bearer token`（有 token 时）、`User-Agent: J2QQ/<VERSION> (J2ME; CLDC-1.1)`（`AppInfo.USER_AGENT`，版本由构建注入）；支持 `Content-Length` / `chunked`；响应 `data` 可以交给 Sink 流式消费，不物化成一棵堆树。
 - HTTP 只读请求对 `403/408/425/429/5xx` 按 3s/5s/10s 退避重试；网络错误重开一次；WS 发送和撤回**不自动重试**（避免重复消息）。
 - 重连先 `get_login_info` 探活：self_id 没变就跳过列表/分组/版本，只恢复在线态。
 - WS 响应必须带请求的 `echo` 且完全相同；空 echo / 错 echo 都不能完成当前请求。`data` 先物化再在 `finish` 中交付，不再边读边喂 Sink。
@@ -357,7 +389,7 @@ j2qq/
 - `ImageLoader` 的 `https://` 走自带 TLS（`HttpsJob` → `HttpFetch`），`http://` 走平台 `HttpConnection`；**旧的 https→http 降级已删**，不要加回来。
 - **限制**：只验证书有效期（notBefore/notAfter），不校验证书链（J2ME 没有根证书库）；`TlsConnection.setPinSha256()` 预留指纹 pin 入口但未接 UI；不支持客户端证书、ALPN/HTTP/2。
 - **BigInteger 来源**：TLS 使用同包的 `com.qq.client.tls.BigInteger`，vendored 自 Bouncy Castle Java ME BigInteger（MIT 风格，见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）；不依赖 `java.math`。已移除其 `SecureRandom` 分支和 `toString` 中对 CLDC 1.1 缺失的 `Integer/Long` 重载的引用；TLS 自测直接运行该实现。
-- Cloudflare 命名隧道若开了托管质询，请求必须带 `User-Agent`；`OneBotWs` / `HttpApi` 固定发 `J2QQ/2.0 (J2ME; CLDC-1.1)`。
+- Cloudflare 命名隧道若开了托管质询，请求必须带 `User-Agent`；`OneBotWs` / `HttpApi` 固定发 `AppInfo.USER_AGENT`（`J2QQ/<VERSION> (J2ME; CLDC-1.1)`，版本由构建注入，见 §2.7）。
 - 改 TLS 必须跑 `check.bat` 的第 5 步：JDK `SSLServerSocket` 的版本/套件矩阵 + OpenSSL `s_server` 0-RTT（约 28 项）。
 - **KEmulator 启动**需要至少：
   ```
@@ -422,7 +454,7 @@ build.bat    :: stubs -> 编译 -> jar -> ClassFixer -> 校验 -> jad
 
 - `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 10 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言上限 461：
   - Json 47、WsFrame 43、OneBot 153、Api 54、HttpApi 45、Conversation 15、Voice 18、GifSupport 4、Qzone 25、Connection 29、TLS 28。
-- `build.bat` 七步：stubs → compile client → resources → ClassFixer/ClassCheck → jar + class fix → verify（无 `javax/microedition` + ClassCheck） → jad。
+- `build.bat` 七步：stubs → compile client（含 `make-version.ps1` 注入 `BuildInfo.java`/`MANIFEST.MF`） → resources → ClassFixer/ClassCheck → jar + class fix → verify（无 `javax/microedition` + ClassCheck） → jad + `make-version.ps1 -Verify`（版本号一致性）。
 - 成功标准：`check.bat` 退出 0；`build.bat` 退出 0；生成 `bin/J2QQ.jar` 和 `bin/J2QQ.jad`。
 - 手动复核：
 

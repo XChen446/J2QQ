@@ -896,6 +896,16 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - `check.bat` 在 16 MiB 堆下执行 `ConnectionSelfTest`。该测试覆盖主动断开和被动断线、关闭应答与普通写入阻塞、分片互斥、详情切换、9 张图片逐字节比对和 2 MiB 图片上传。测试使用 MIDP 桩与内存流，真机触控和实际空间服务需单独验证。
 - 验证环境为 OpenJDK 25.0.2。项目自测通过 458 项，缺少 OpenSSL，跳过 3 项 0-RTT 断言。另用 JDK 8 跑过发送队列和连接回归测试，确认响应超时后可以继续发送下一条。
 
+## 8.58 版本号单一来源与构建注入
+
+- 新增仓库根目录 `VERSION`（当前 `2.0.0`）作为唯一版本来源；`META-INF/MANIFEST.MF` 的 `MIDlet-Version` 改为 `@VERSION@` 占位符。
+- `tools/make-version.ps1`：读 `VERSION`，生成 `bin\MANIFEST.MF` 与 `bin\gen\com\qq\client\BuildInfo.java`；`-Verify` 重新打开 jar 的 manifest 与 jad，校验两边版本与 `VERSION` 一致。
+- `tools/make-jad.ps1` 不再有 `-Version` 默认值，直接读 `VERSION`。
+- `build.bat` 第 2 步调用注入脚本并把生成的 `BuildInfo.java` 加入编译源，第 7 步后跑 `-Verify`；`check.bat` 第 2 步同样先生成 `BuildInfo.java`。
+- 运行时：`QQMidlet.getVersion()` 仍先读 `MIDlet-Version`（MIDP 里 JAD 优先），属性缺失时退回 `BuildInfo.VERSION`；新增 `AppInfo.USER_AGENT`，由 `BuildInfo.VERSION` 拼出 `J2QQ/<VERSION> (J2ME; CLDC-1.1)`，HTTP 请求与 WS 握手共用，删掉两处 `J2QQ/2.0` 字面量。
+- `release.yml` 增加 tag 与 `VERSION` 一致性校验（`v2.0.0` 必须配 `VERSION=2.0.0`）；`build.yml` 的产物校验增加 jad `MIDlet-Version` 对比。
+- 验证：`check.bat` 退出 0；`build.bat` 退出 0；jar 内 manifest 与 jad 的 `MIDlet-Version` 均为 `2.0.0`。
+
 ## 9. 合规
 
 桥接版用第三方协议登录 QQ 有封号风险（链路已退役，但风险说明仍适用于协议端一侧），

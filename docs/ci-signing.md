@@ -8,6 +8,8 @@
 | [`release.yml`](../workflows/release.yml) | 手动，指定已有 tag | 同上，并把 jar/jad 挂到 GitHub Release |
 | [`app-sign-jad.ps1`](../scripts/app-sign-jad.ps1) | 被上面两个调用 | 往 JAD 里写 MIDP 签名属性 |
 
+版本号只有一个来源：仓库根目录的 `VERSION`（见 AGENTS.md §2.7）。`build.bat` 会把它注入 jar manifest 与 jad，并用 `make-version.ps1 -Verify` 复查；`release.yml` 还会先确认 `inputs.tag` 等于 `v<VERSION>`，对不上直接失败——发 `v2.0.0` 就必须是 `VERSION=2.0.0`。
+
 ## 为什么跑在 `windows-latest`
 
 `check.bat` / `build.bat` 是 Windows 批处理，且必须 CRLF + 纯 ASCII；`ClassFixer` / `ClassCheck` 用 `java.lang.classfile`，**JDK 24+** 才能编译。在 Windows runner 上直接跑原始脚本，CI 门禁与本地手动跑完全一致，不用把整条流水线用 shell 重写一遍。

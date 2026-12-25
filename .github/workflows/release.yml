@@ -29,6 +29,13 @@ jobs:
         with:
           ref: ${{ inputs.tag }}
 
+      - name: verify tag matches VERSION
+        shell: pwsh
+        run: |
+          $tag = '${{ inputs.tag }}'
+          $v = (Get-Content VERSION -Raw).Trim()
+          if ($tag -ne "v$v") { throw "tag $tag does not match VERSION (v$v)" }
+
       - uses: actions/setup-java@v6
         with:
           distribution: temurin

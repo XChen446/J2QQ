@@ -1,3 +1,4 @@
+import com.qq.client.BuildInfo;
 import com.qq.client.net.Json;
 import com.qq.client.onebot.Api;
 import com.qq.client.onebot.HttpApi;
@@ -76,7 +77,8 @@ public class HttpApiSelfTest {
 
         check("请求行是 POST /get_login_info", "POST /get_login_info HTTP/1.1".equals(reqLine[0]));
         check("Authorization 头", "Bearer tok-1".equals(req[0].get("authorization")));
-        check("User-Agent 头", ((String) req[0].get("user-agent")).startsWith("J2QQ/2.0"));
+        check("User-Agent 头",
+                ("J2QQ/" + BuildInfo.VERSION + " (J2ME; CLDC-1.1)").equals(req[0].get("user-agent")));
         check("Content-Type 头", "application/json".equals(req[0].get("content-type")));
         check("请求体是参数对象", "{}".equals(req[0].get("body")));
         check("Content-Length 正确", "2".equals(req[0].get("content-length")));

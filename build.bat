@@ -27,9 +27,13 @@ javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options -d bin\stubs @bin\stub
 if errorlevel 1 goto stubfail
 
 echo [2/7] compile client (CLDC 1.1 subset)
+if exist bin\gen rmdir /s /q bin\gen
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\make-version.ps1 -OutDir bin
+if errorlevel 1 goto versionfail
 if exist bin\classes rmdir /s /q bin\classes
 mkdir bin\classes
 dir /s /b src\*.java > bin\sources.txt
+echo bin\gen\com\qq\client\BuildInfo.java>>bin\sources.txt
 javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options -sourcepath src -implicit:none -cp bin\stubs -d bin\classes @bin\sources.txt
 if errorlevel 1 goto compilefail
 
@@ -50,7 +54,7 @@ javac -encoding UTF-8 -d tools\build tools\ClassFixer.java tools\ClassCheck.java
 if errorlevel 1 goto fixerfail
 
 echo [5/7] jar + class fix
-copy /y META-INF\MANIFEST.MF bin\MANIFEST.MF >nul
+rem bin\MANIFEST.MF was written by make-version.ps1 with MIDlet-Version injected
 jar cfm bin\J2QQ-raw.jar bin\MANIFEST.MF -C bin\classes .
 if errorlevel 1 goto jarfail
 java -cp tools\build ClassFixer bin\J2QQ-raw.jar bin\J2QQ.jar 48
@@ -70,6 +74,9 @@ if errorlevel 1 goto badclasses
 echo [7/7] jad
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\make-jad.ps1 -Jar bin\J2QQ.jar -Jad bin\J2QQ.jad
 if errorlevel 1 goto jadfail
+rem the injected version must be the one that actually landed in jar and jad
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\make-version.ps1 -OutDir bin -Verify
+if errorlevel 1 goto versionfail
 
 echo.
 echo ==========================================
@@ -105,4 +112,8 @@ exit /b 1
 
 :jadfail
 echo [BUILD FAILED] jad generation failed
+exit /b 1
+
+:versionfail
+echo [BUILD FAILED] version injection failed (VERSION / manifest / jad)
 exit /b 1

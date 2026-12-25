@@ -133,13 +133,21 @@ public class QQMidlet extends MIDlet implements CommandListener {
         return ui;
     }
 
+    /**
+     * 应用版本号:优先读 MIDP 属性(MIDlet-Version 由构建脚本从仓库根目录
+     * VERSION 注入到 jar manifest / jad),属性缺失时退回同一份 VERSION
+     * 编译进来的 BuildInfo。
+     */
     public String getVersion() {
         try {
             String v = getAppProperty("MIDlet-Version");
-            return v == null ? "" : v;
+            if (v != null && v.length() > 0) {
+                return v;
+            }
         } catch (Exception e) {
-            return "";
+            // 宿主没给这个属性时退回编译期注入的版本号
         }
+        return BuildInfo.VERSION;
     }
 
     /**

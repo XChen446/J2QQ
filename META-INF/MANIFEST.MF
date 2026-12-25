@@ -1,7 +1,7 @@
 Manifest-Version: 1.0
 MIDlet-1: J2QQ, /icon.png, com.qq.client.QQMidlet
 MIDlet-Name: J2QQ
-MIDlet-Version: 2.0.0
+MIDlet-Version: @VERSION@
 MIDlet-Vendor: J2ME-Demo
 MicroEdition-Configuration: CLDC-1.1
 MicroEdition-Profile: MIDP-2.0

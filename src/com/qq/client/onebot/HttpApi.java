@@ -9,6 +9,7 @@ import java.util.Vector;
 import javax.microedition.io.Connector;
 import javax.microedition.io.SocketConnection;
 
+import com.qq.client.AppInfo;
 import com.qq.client.net.Json;
 import com.qq.client.tls.TlsConnection;
 
@@ -34,8 +35,6 @@ public final class HttpApi {
 
     /** 403/429/5xx 的退避:3s、5s、10s,三次重试用完就失败 */
     private static final int[] RETRY_DELAYS = { 3000, 5000, 10000 };
-
-    private static final String USER_AGENT = "J2QQ/2.0 (J2ME; CLDC-1.1)";
 
     /** 单个 HTTP 响应体的硬上限，避免异常大的 data 把 J2ME 堆打穿 */
     private static final int MAX_RESPONSE_BYTES = 1024 * 1024;
@@ -705,7 +704,7 @@ public final class HttpApi {
             req.append(':').append(port);
         }
         req.append("\r\n");
-        req.append("User-Agent: ").append(USER_AGENT).append("\r\n");
+        req.append("User-Agent: ").append(AppInfo.USER_AGENT).append("\r\n");
         req.append("Accept: application/json\r\n");
         req.append("Content-Type: application/json\r\n");
         if (token != null && token.length() > 0) {

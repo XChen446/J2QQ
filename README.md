@@ -131,9 +131,15 @@ HTTP 侧还带 keep-alive 单连接、Bearer token、Content-Length / chunked、
 
 要 **JDK 24+**（`ClassFixer` / `ClassCheck` 用了 `java.lang.classfile`；本仓库在 25.0.3 验证过）。客户端源码仍按 `-source 8 -target 8` 编译——老 JDK 跑不完 `build.bat`。
 
+另外还要一个 **JDK 8 的 `rt.jar`**：`build.bat` 第 6 步用 ProGuard `-microedition` 做 CLDC preverify，它只认 Java 8 的 rt.jar（ProGuard 6.2.2 读不了 JDK 25 的 jmod）。装个 JDK 8，把 `jre/lib/rt.jar` 的路径设进环境变量 `J2QQ_RT8` 再构建：
+
+```bat
+set J2QQ_RT8=D:\jdk8\jre\lib\rt.jar
+```
+
 ```bat
 check.bat     :: 语法检查 + 最多 461 项离线断言（0-RTT 那组需要 openssl，没有则 SKIP）
-build.bat     :: 编译 → 打包 → ClassFixer → 校验 → 生成 jad
+build.bat     :: 编译 → 打包 → ClassFixer → preverify → 校验 → 生成 jad
 ```
 
 版本号只有一个来源：仓库根目录的 `VERSION`。`build.bat` 把它注入 jar 的 `MIDlet-Version` 与 jad，并生成 `BuildInfo`（User-Agent 也用它）——要改版本只改这一个文件，别去动 `META-INF/MANIFEST.MF`。
@@ -166,7 +172,7 @@ J2QQ-Token: your_access_token
 |---|---|---|
 | **日常迭代**（推荐） | [KEmulator nnmod](https://github.com/shinovon/kemulator) · [下载页](https://nnproject.cc/kem/) | 桌面运行、启动快。设备预设选 `360x640`，开触屏 |
 | **端到端验收** | [J2ME Loader](https://github.com/nikita36078/J2ME-Loader/releases)（Android） | 设 360×640，同局域网直连协议端 |
-| **最接近目标机** | 一台真的 Nokia 700 / Symbian Belle | 二手很便宜，但要自己补 `preverify` 和 jar 签名 |
+| **最接近目标机** | 一台真的 Nokia 700 / Symbian Belle | 二手很便宜，但要自己给 jar 签名（preverify 构建时已做） |
 
 JDK 17+ 跑 KEmulator 记得补两个 `--add-opens`，不然它反射 `java.net.Socket` 私有字段会被模块系统拒掉：
 

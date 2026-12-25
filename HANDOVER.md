@@ -906,6 +906,15 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - `release.yml` 增加 tag 与 `VERSION` 一致性校验（`v2.0.0` 必须配 `VERSION=2.0.0`）；`build.yml` 的产物校验增加 jad `MIDlet-Version` 对比。
 - 验证：`check.bat` 退出 0；`build.bat` 退出 0；jar 内 manifest 与 jad 的 `MIDlet-Version` 均为 `2.0.0`。
 
+## 8.59 构建接入 ProGuard preverify
+
+- 背景：v2.0.0 的 jar 里只有 Java SE 的 `StackMapTable`，没有 CLDC 的 `StackMap`，真机 KVM 会拒；KEmulator / J2ME Loader 因为跑在桌面 JVM / ART 上才没事。
+- 方案：`build.bat` 第 6 步用仓库自带的 ProGuard 6.2.2（`tools/proguard/lib/proguard.jar`）+ `-microedition`；`-libraryjars` 是环境变量 `J2QQ_RT8` 指向的 JDK 8 `rt.jar` 与 `bin\stubs`。ProGuard 6.2.2 最高只认 class 57，读不了 JDK 25 的 jmod，所以必须喂 JDK 8 的 rt.jar；`J2QQ_RT8` 没设或文件不存在时构建直接失败。
+- 结果：class 仍是 48，多出 `StackMap` 属性（`StackMapTable` 仍在，v48 下被忽略）；`ClassCheck` 仍通过；jar 577,499 → 592,958 字节（+15KB 的 StackMap）；manifest 的 `MIDlet-Version` 原样保留。
+- CI：`build.yml` / `release.yml` 在 `build.bat` 之前先用 `setup-java` 装 JDK 8，把 `jre/lib/rt.jar` 拷到 `RUNNER_TEMP` 设成 `J2QQ_RT8`，再切回 JDK 25。
+- 未选的方案：全仓降到 Java 8。实测 javac 8 的 `-source 1.4 -target 1.4` 确实产出 v48 + `StringBuffer`（ClassFixer 的改写可以省掉），但 `?:` 两边类型不同在 1.4 下编译不过（`ImageLoader` 两处），`ClassCheck` 也要重写（`java.lang.classfile` 是 JDK 24 API），而且 preverify 一样要做。
+- 验证：`check.bat` 退出 0；`build.bat`（`J2QQ_RT8` 指向 JDK 8 rt.jar）退出 0，输出 `OK: preverified (CLDC StackMap)`。
+
 ## 9. 合规
 
 桥接版用第三方协议登录 QQ 有封号风险（链路已退役，但风险说明仍适用于协议端一侧），

@@ -61,7 +61,27 @@ java -cp tools\build ClassFixer bin\J2QQ-raw.jar bin\J2QQ.jar 48
 if errorlevel 1 goto fixerfail
 del /q bin\J2QQ-raw.jar
 
-echo [6/7] verify
+echo [6/7] preverify + verify
+if not defined J2QQ_RT8 goto nortfail
+if not exist "%J2QQ_RT8%" goto nortfail
+copy /y "%J2QQ_RT8%" bin\rt8.jar >nul
+(
+echo -injars J2QQ.jar
+echo -outjars J2QQ-pv.jar
+echo -libraryjars rt8.jar
+echo -libraryjars stubs
+echo -dontshrink
+echo -dontoptimize
+echo -dontobfuscate
+echo -dontwarn
+echo -ignorewarnings
+echo -microedition
+) > bin\preverify.pro
+java -jar tools\proguard\lib\proguard.jar @bin\preverify.pro
+if errorlevel 1 goto prevfail
+move /y bin\J2QQ-pv.jar bin\J2QQ.jar >nul
+del /q bin\rt8.jar
+echo       OK: preverified (CLDC StackMap)
 set FORBIDDEN=0
 jar tf bin\J2QQ.jar | findstr /i /c:"javax/microedition" > bin\forbidden.txt
 for %%A in (bin\forbidden.txt) do set FORBIDDEN=%%~zA
@@ -116,4 +136,13 @@ exit /b 1
 
 :versionfail
 echo [BUILD FAILED] version injection failed (VERSION / manifest / jad)
+exit /b 1
+
+:nortfail
+echo [BUILD FAILED] J2QQ_RT8 must point at a JDK 8 rt.jar for ProGuard -microedition
+echo   set J2QQ_RT8=path\to\jdk8\jre\lib\rt.jar
+exit /b 1
+
+:prevfail
+echo [BUILD FAILED] ProGuard preverification failed
 exit /b 1

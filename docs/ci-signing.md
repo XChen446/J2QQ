@@ -68,6 +68,6 @@ jarsigner "-J-Djava.security.properties=$props" ...
 
 ## 已知限制
 
-- **产物未 preverify。** jar 里的 class 是 Java SE 的 `StackMapTable`，不是 CLDC 的 `StackMap`。KEmulator / J2ME Loader 能跑（真 JVM），**真机还不能**。CI 产出的是"已签名但未 preverify"的包，签名这一步本身就只对真机有意义——两条要一起补齐才谈得上真机安装。
+- **产物已 preverify。** `build.bat` 第 6 步用 ProGuard 6.2.2 `-microedition` 写入 CLDC 的 `StackMap`（`-libraryjars` 用 `J2QQ_RT8` 指向的 JDK 8 `rt.jar` + `bin\stubs`）；CI 在跑 `build.bat` 前先装一个 JDK 8 把 `jre/lib/rt.jar` 拷出来设成 `J2QQ_RT8`，再切回 25。**自签证书装不上真机**——签名能否换来权限提升取决于设备信任库里有没有你的 CA，自签链默认不在，需要先装根证书或走"允许安装未签名应用"。
 - **自签证书装不上真机。** 签名能否换来权限提升取决于设备信任库里有没有你的 CA。自签链默认不在，需要先装根证书或走"允许安装未签名应用"。
 - `release.yml` 只做 `workflow_dispatch`，不自动对 tag 推送触发——发布是人工决定。

@@ -36,6 +36,21 @@ jobs:
           $v = (Get-Content VERSION -Raw).Trim()
           if ($tag -ne "v$v") { throw "tag $tag does not match VERSION (v$v)" }
 
+      # ProGuard 6.2.2 preverify needs a Java 8 rt.jar (it cannot read JDK 25 jmods).
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '8'
+
+      - name: stash JDK 8 rt.jar for ProGuard preverification
+        shell: pwsh
+        run: |
+          $rt = Join-Path $env:JAVA_HOME 'jre\lib\rt.jar'
+          if (-not (Test-Path $rt)) { throw "rt.jar not found: $rt" }
+          $out = Join-Path $env:RUNNER_TEMP 'rt8.jar'
+          Copy-Item $rt $out
+          "J2QQ_RT8=$out" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -154,4 +169,4 @@ jobs:
           gh release create $tag `
             "bin/J2QQ-$tag.jar" "bin/J2QQ-$tag.jad" `
             --title "J2QQ $tag" `
-            --notes "Signed MIDlet suite. Requires preverify + a trusted code-signing certificate on the handset; see README for the simulator path."
+            --notes "Preverified (CLDC StackMap) and signed MIDlet suite. Install needs a trusted code-signing certificate on the handset; see README for the simulator path."

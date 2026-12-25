@@ -56,7 +56,7 @@
   - KEmulator 的 `CustomClassAdapter` 拒绝 ≥ 49 的版本；
   - javac 25 会给匿名内部类构造函数写 `MethodParameters`，KEmulator 的 ASM 没实现 `visitParameter`，会以很远的 `NoClassDefFoundError` 爆出来；
   - `tools/ClassFixer.java` 负责降版本、去掉该属性，并把 javac 8 生成的 `StringBuilder` 常量池引用重写成 CLDC 1.1 的 `StringBuffer`；`tools/ClassCheck.java` 负责验证版本、MethodParameters 和 CLDC 禁用类引用。
-- 没有 `preverify`（需要 WTK）：KEmulator 和 J2ME Loader 能吃未 preverify 的 jar；真机需要另外补 `preverify` 和签名。
+- **preverify 由 `build.bat` 第 6 步做**：`tools/proguard/lib/proguard.jar`（ProGuard 6.2.2）+ `-microedition`，`-libraryjars` 用环境变量 `J2QQ_RT8` 指向的 **JDK 8 `rt.jar`** 和 `bin\stubs`（ProGuard 6.2.2 读不了 JDK 25 的 jmod，最高只认 class 57）；`J2QQ_RT8` 没设或文件不存在，构建直接失败。产物 class 仍是 48，多出 CLDC 的 `StackMap` 属性（`StackMapTable` 还在，v48 下 JVM 忽略它）。
 - `.bat` 必须 **CRLF + 纯 ASCII**；不要用 LF 保存，也不要在里面写中文注释。修改脚本后注意检查编码。
 - 产物在 `bin/`（gitignore）。构建日志、测试证书、临时 jar 都不入库。
 
@@ -454,7 +454,7 @@ build.bat    :: stubs -> 编译 -> jar -> ClassFixer -> 校验 -> jad
 
 - `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 10 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言上限 461：
   - Json 47、WsFrame 43、OneBot 153、Api 54、HttpApi 45、Conversation 15、Voice 18、GifSupport 4、Qzone 25、Connection 29、TLS 28。
-- `build.bat` 七步：stubs → compile client（含 `make-version.ps1` 注入 `BuildInfo.java`/`MANIFEST.MF`） → resources → ClassFixer/ClassCheck → jar + class fix → verify（无 `javax/microedition` + ClassCheck） → jad + `make-version.ps1 -Verify`（版本号一致性）。
+- `build.bat` 七步：stubs → compile client（含 `make-version.ps1` 注入 `BuildInfo.java`/`MANIFEST.MF`） → resources → ClassFixer/ClassCheck → jar + class fix → ProGuard `-microedition` preverify + verify（无 `javax/microedition` + ClassCheck） → jad + `make-version.ps1 -Verify`（版本号一致性）。
 - 成功标准：`check.bat` 退出 0；`build.bat` 退出 0；生成 `bin/J2QQ.jar` 和 `bin/J2QQ.jad`。
 - 手动复核：
 
@@ -468,11 +468,12 @@ type bin\J2QQ.jad                       :: 应含 MIDlet-Permissions(socket/http
 本仓库不附带模拟器、协议端或真机，需要从外部获取：
 
 - **JDK**：**JDK 24+** 构建工具（`ClassFixer`/`ClassCheck` 使用 `java.lang.classfile`；本仓库在 JDK 25.0.3 验证）；客户端源码仍以 `-source 8 -target 8` 编译。JDK 8/17/21 不能直接跑完整 `build.bat`。下载：[Eclipse Temurin](https://adoptium.net/temurin/releases/)。
+- **JDK 8 的 `rt.jar`（构建必需）**：`build.bat` 第 6 步的 ProGuard preverify 要用它（ProGuard 6.2.2 读不了 JDK 25 的 jmod）。装任意 JDK 8（Temurin 8 即可），把 `jre/lib/rt.jar` 的路径设进环境变量 `J2QQ_RT8`（例：`set J2QQ_RT8=D:\jdk8\jre\lib\rt.jar`）；没设或文件不存在时 `build.bat` 直接失败。
 - **OpenSSL（可选）**：`check.bat` 的 0-RTT 用例需要；Windows 可装 [Git for Windows](https://git-scm.com/download/win)（自带 `openssl`），没有时该组 SKIP，其余自测照跑。
 - **KEmulator nnmod**：日常 UI/逻辑迭代。下载 [GitHub](https://github.com/shinovon/kemulator) / [下载页](https://nnproject.cc/kem/) 的 Windows x64 包，解压后得到 `KEmulator.jar`；分辨率设 360×640，开触屏/指针；JDK 17+ 必带 `--add-opens`（见 §7）。
 - **J2ME Loader（Android）**：端到端连协议端。下载 [GitHub releases](https://github.com/nikita36078/J2ME-Loader/releases)，安装 APK，把 `bin/J2QQ.jar` 拷到手机；设 360×640。
 - **OneBot 11 协议端**：端到端验证需要 NapCat / Lagrange / go-cqhttp 等；按 §6 配成 array 上报、打开「上报自身消息」、ws/wss 可达，并让 HTTP 与 WS 同 host:port。
-- **真机**（如 Symbian/Nokia 700）：需要补 `preverify` 和对 jar 自签名；没有真机时不要声称验证过录音/网络。
+- **真机**（如 Symbian/Nokia 700）：需要 jar 签名（preverify 已由构建完成）；没有真机时不要声称验证过录音/网络。
 - `check.bat` / `build.bat` 是 Windows 批处理；macOS/Linux 按脚本里的 `javac` 命令手动执行。
 - KEmulator 的 MMAPI 没有 `capture://audio`，输入法不可用，点击输入框会弹原生 TextBox。
 - 测试 token 不写进仓库；临时 manifest/jar 只在 `bin/`，测完删除。
@@ -550,7 +551,7 @@ type bin\J2QQ.jad                       :: 应含 MIDlet-Permissions(socket/http
 
 ## 12. 已知限制 / 待办
 
-- 真机还需要 `preverify` + jar 签名；目前只在 KEmulator/J2ME Loader 验证。
+- 真机还需要 jar 签名（preverify 已由构建完成）；目前只在 KEmulator/J2ME Loader 验证。
 - 图片发送进度/上限提示：现在超过 400KB 直接失败；每会话最多保留 500 条消息（到顶后不能继续翻更早页）、ChatScreen 缓存目标 24 个（界面栈里和有待发消息的页面不逐出，极端情况下可超过 24），`ImageLoader` 缓存按 2MB/2MB 上限淘汰。
 - 语音播放依赖 JSR-135 与设备音频解码器：优先 `get_record` 转码；协议端不支持时只能直链播放 AMR/WAV/MP3，SILK 无法在客户端解码。录音只在真机上可验证（KEmulator 无 `capture://audio`）。
 - 消息提示音只控制 J2QQ 自己的 `playTone` 音量，不改系统铃声音量，也无法可靠检测手机是否静音/振动；设备没有 JSR-135 tone 时静默不响。

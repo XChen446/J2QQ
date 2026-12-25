@@ -4,6 +4,7 @@ import javax.microedition.lcdui.Canvas;
 import javax.microedition.lcdui.Graphics;
 
 import com.qq.client.Session;
+import com.qq.client.UpdateCheck;
 import com.qq.client.ui.Screen;
 import com.qq.client.ui.UI;
 import com.qq.client.ui.UIManager;
@@ -159,6 +160,11 @@ public class HomeScreen extends Screen {
             if (i == 0 && unread > 0) {
                 UI.drawBadge(g, cx + 18, top + 5, unread);
             }
+            if (i == 4 && UpdateCheck.hasUpdate()) {
+                // 新版本:只点个红点,不弹窗、不打断
+                g.setColor(UI.C_RED);
+                g.fillArc(cx + 12, top + 6, 8, 8, 0, 360);
+            }
         }
     }
 
@@ -273,7 +279,8 @@ public class HomeScreen extends Screen {
         }
         if (evt == Session.EVT_MSG || evt == Session.EVT_FL || evt == Session.EVT_GL
                 || evt == Session.EVT_STATUS || evt == Session.EVT_OPEN
-                || evt == Session.EVT_BYE || evt == Session.EVT_CONNECTING) {
+                || evt == Session.EVT_BYE || evt == Session.EVT_CONNECTING
+                || evt == Session.EVT_UPDATE) {
             repaint();
         }
     }

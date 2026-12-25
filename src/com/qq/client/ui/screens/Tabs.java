@@ -5,6 +5,7 @@ import java.util.Vector;
 import javax.microedition.lcdui.Graphics;
 
 import com.qq.client.Session;
+import com.qq.client.UpdateCheck;
 import com.qq.client.model.Friend;
 import com.qq.client.model.Group;
 import com.qq.client.ui.AvatarView;
@@ -824,7 +825,8 @@ class MeTab extends Tab {
 
     void onEvent(int evt, Object data) {
         if (evt == Session.EVT_OPEN || evt == Session.EVT_BYE
-                || evt == Session.EVT_LOGIN_OK || evt == Session.EVT_STATUS) {
+                || evt == Session.EVT_LOGIN_OK || evt == Session.EVT_STATUS
+                || evt == Session.EVT_UPDATE) {
             repaint();
         }
     }
@@ -888,6 +890,11 @@ class MeTab extends Tab {
                     Graphics.TOP | Graphics.LEFT);
             if (i < ROWS.length - 1) {
                 UI.drawChevron(g, x + width - 20, ry + ROW_H / 2 - 4, UI.C_OFF);
+                if (i == 3 && UpdateCheck.hasUpdate()) {
+                    // 「关于」行:有新版本点个红点
+                    g.setColor(UI.C_RED);
+                    g.fillArc(x + width - 36, ry + ROW_H / 2 - 4, 8, 8, 0, 360);
+                }
                 g.setColor(UI.C_LINE);
                 g.drawLine(x + 16, ry + ROW_H - 1, x + width - 16, ry + ROW_H - 1);
             }
@@ -954,10 +961,27 @@ class MeTab extends Tab {
         } else if (idx == 2) {
             home.alert(diagnostics());
         } else if (idx == 3) {
-            home.alert("J2QQ v" + home.uiMgr().getMidlet().getVersion()
-                    + "\nJ2ME 客户端 / OneBot 11 应用端"
-                    + "\nMIDP 2.0 · CLDC 1.1"
-                    + "\n仅供学习交流使用");
+            final String ver = home.uiMgr().getMidlet().getVersion();
+            if (UpdateCheck.hasUpdate()) {
+                final String url = UpdateCheck.releaseUrl();
+                home.uiMgr().confirm("J2QQ v" + ver + " → v" + UpdateCheck.latest()
+                                + "\nJ2ME 客户端 / OneBot 11 应用端"
+                                + "\n\n发现新版本,前往 release 页?",
+                        new Runnable() {
+                            public void run() {
+                                try {
+                                    home.uiMgr().getMidlet().platformRequest(url);
+                                } catch (Throwable t) {
+                                    home.uiMgr().alert("无法打开链接:\n" + url);
+                                }
+                            }
+                        }, null);
+            } else {
+                home.alert("J2QQ v" + ver
+                        + "\nJ2ME 客户端 / OneBot 11 应用端"
+                        + "\nMIDP 2.0 · CLDC 1.1"
+                        + "\n仅供学习交流使用");
+            }
         } else {
             home.showLogoutConfirm();
         }

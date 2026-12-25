@@ -915,6 +915,14 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - 未选的方案：全仓降到 Java 8。实测 javac 8 的 `-source 1.4 -target 1.4` 确实产出 v48 + `StringBuffer`（ClassFixer 的改写可以省掉），但 `?:` 两边类型不同在 1.4 下编译不过（`ImageLoader` 两处），`ClassCheck` 也要重写（`java.lang.classfile` 是 JDK 24 API），而且 preverify 一样要做。
 - 验证：`check.bat` 退出 0；`build.bat`（`J2QQ_RT8` 指向 JDK 8 rt.jar）退出 0，输出 `OK: preverified (CLDC StackMap)`。
 
+## 8.60 启动时自动查新版本（只做红点，不弹窗）
+
+- 新增 `com.qq.client.UpdateCheck`：`QQMidlet.startApp()` 在非演示模式下起后台线程，用 `HttpFetch.httpsGet` GET `https://api.github.com/repos/XChen446/J2QQ/releases/latest`（16KB 上限），解析 `tag_name`/`html_url`，与 `BuildInfo.VERSION` 逐段数字比较。
+- 只写静态结果（`hasUpdate/latest/releaseUrl`），不弹窗；查不到（离线、被墙、限流、坏 JSON）静默，下次启动再试；同一进程只查一次（`started` 标记）。
+- UI：`Session.EVT_UPDATE`（45）只用来触发重绘。底栏「我的」图标旁一个红点（`HomeScreen.paintNav`），「我的」页「关于」行右侧一个红点（`MeTab.paint`）。点「关于」：有更新 → `UIManager.confirm` 显示「J2QQ v当前 → v最新 / 发现新版本，前往 release 页?」，确定走 `platformRequest` 打开 `html_url`（缺省拼 `releases/tag/v<ver>`）；没有更新 → 仍是原来的关于弹窗。
+- 自测：新增 `UpdateSelfTest` 13 项（版本比较、v 前缀、`parseLatest` 的正常/同版本/坏 JSON/缺 html_url）。`check.bat` 总断言 461 → 474，非 TLS 自测 10 → 11 个。
+- 验证：`check.bat` 退出 0（474 项）；`build.bat`（`J2QQ_RT8`）退出 0；342 class、jar 597,452 bytes。
+
 ## 9. 合规
 
 桥接版用第三方协议登录 QQ 有封号风险（链路已退役，但风险说明仍适用于协议端一侧），

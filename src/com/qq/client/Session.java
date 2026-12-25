@@ -97,6 +97,8 @@ public class Session implements OneBotWs.Listener {
     public static final int EVT_PROFILE_LIKE = 43;
     /** 语音 get_record 结果,data: Object[]{String key, Integer requestId, byte[] audio, String err, String url} */
     public static final int EVT_VOICE_AUDIO = 44;
+    /** 后台查到新版本(UpdateCheck),data: null;只是让界面重画小红点 */
+    public static final int EVT_UPDATE = 45;
 
     /** 内部:探测到的好友分组名表(Long -> String) */
     private static final int EVT_CAPABILITY_CATS = 90;

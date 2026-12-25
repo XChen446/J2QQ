@@ -63,6 +63,10 @@ public class QQMidlet extends MIDlet implements CommandListener {
             ui.reset(new ConnectScreen());
         }
         display.setCurrent(ui);
+        // 后台查一次新版本(只画小红点,不弹窗);演示模式不联网
+        if (!isDemo()) {
+            UpdateCheck.start(session);
+        }
     }
 
     /**

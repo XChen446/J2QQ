@@ -28,7 +28,7 @@
   3. `src/` 下不存在对 `Protocol` / `NetThread` / `Session.login` 的引用。
 - 当前仓库只有 `src/` 是活代码；旧的客户端/桥/私服/部署脚本留在 `legacy/`，**已 gitignore，不在构建和运行路径中，也绝不作为参考实现**。
 - 已实现功能：私聊/群聊文本、图片、收藏表情、JSR-135 语音发送与播放；输入栏 `+` 的图库/拍摄抽屉；消息提示音(默认关闭，设置里有 0–100 音量滑条)；历史回填和向上分页；撤回；群通知/戳一戳；会话列表 RMS 缓存、消息置顶/免打扰和冷启动近似未读；好友分组、群列表；群头像和群聊发言人；全屏看图；自带 TLS 1.0–1.3（含会话恢复和 0-RTT）；断线重连；后台保活设置；离线演示模式。
-- 唯一门禁是 `check.bat`（最多 461 项断言）；产物只通过 `build.bat` 生成：
+- 唯一门禁是 `check.bat`（最多 474 项断言）；产物只通过 `build.bat` 生成：
   - `bin/J2QQ.jar`：最终 jar；
   - `bin/J2QQ.jad`：含六条权限。
 - 仍然受限或未做的事项见 §12；不要因为“顺手”去补兜底逻辑。
@@ -402,6 +402,7 @@ j2qq/
 - 全屏 `Canvas`（`UIManager`）；目标 360×640 触屏优先。主界面五标签：**消息 / 好友 / 群 / 空间 / 我的**；另有连接页、资料页、设置页、相册/文件选择页。
 - `SettingsScreen`：新增「消息提示音」开关（默认关）与「提示音音量」滑条（0–100，触屏按下/拖动/松开，松开即 `Settings.save()`）；两行都在 `j2qq_upstream` 的末尾两列持久化。旧版本地配置缺列时保持默认关闭/60%。
 - 空间聚合（第五标签）：`SpaceTab` 四行入口「空间动态 / 主页动态 / 我的空间 / 空友爱看」，分别打开 `QzoneScreen`、`QzonePublicScreen(true)`、`QzoneOwnScreen`、`QzonePublicScreen()`；「我的」不再放 QZone 行。底栏改为五等分，新增行星图标。
+- 更新检查（`UpdateCheck`）：`QQMidlet.startApp()` 非演示模式下开后台线程 GET `api.github.com/.../releases/latest`（`HttpFetch.httpsGet`，自带 TLS，16KB 上限），只更新静态结果（`hasUpdate/latest/releaseUrl`），**不弹窗**；有更新时底栏「我的」和「我的」页的「关于」行各画一个红点（`EVT_UPDATE` 触发重绘），点「关于」弹确认框，确定走 `platformRequest` 打开 release 页；失败/离线/限流静默，下次启动再试。`isNewer/parseLatest/stripV` 是纯逻辑，`UpdateSelfTest` 覆盖。
 - 空间动态（阶段 1，只读）：「空间」→「空间动态」打开 `QzoneScreen`；`get_qzone_feeds` 每页 5 条，卡片显示头像/昵称/时间/正文/图片/点赞评论数；点卡片用 `get_qzone_msg_detail` 拉一级评论。`QzoneParser` 只取结构化字段、忽略 `html`；`like_count/comment_count` 为 null 显示「—」，`tid` 为空不请求详情。`Session.requestQzone` 是通用扩展 action 入口，响应回调来自 WS 读线程，写失败和超时由发送线程回调，页面自己切回 UI。
 - 我的空间（阶段 2）：「空间」→「我的空间」→ `QzoneOwnScreen`；`get_qzone_profile` 显示名称/说明，`get_qzone_msg_list` 每页 5 条自己的说说；点说说弹菜单删除（`delete_qzone_msg`）或公开/仅自己（`set_qzone_msg_right`，1/64）。「发说说」→ `QzoneComposeScreen`：`Field` + 原生 TextBox，`PickerScreen` 选图最多 9 张以 `base64://` 放进 `send_qzone_msg.images`，可见范围 1/4/64；成功后刷新。视频说说没有 action，不做。
 - 空间互动（阶段 3）：详情底部固定「赞 / 评论」；`like_qzone` 带 tid/target_uin/abstime，点赞成功本地加一（仅反馈）；「评论」→ `QzoneCommentScreen` 用 `comment_qzone` 发一级评论；点评论弹菜单「回复 / 拉黑此人 / 取消」，回复二级评论用 parent_comment_id/parent_comment_uin + reply_uin/reply_name，拉黑调 `set_qzone_ban(user_id, enable=true)`。`QzoneComment` 增加 parent 字段。
@@ -448,12 +449,12 @@ j2qq/
 ### 9.1 命令
 
 ```bat
-check.bat    :: 语法检查 + 最多 461 项离线断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP
+check.bat    :: 语法检查 + 最多 474 项离线断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP
 build.bat    :: stubs -> 编译 -> jar -> ClassFixer -> 校验 -> jad
 ```
 
-- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 10 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言上限 461：
-  - Json 47、WsFrame 43、OneBot 153、Api 54、HttpApi 45、Conversation 15、Voice 18、GifSupport 4、Qzone 25、Connection 29、TLS 28。
+- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 11 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言上限 474：
+  - Json 47、WsFrame 43、OneBot 153、Api 54、HttpApi 45、Conversation 15、Voice 18、GifSupport 4、Qzone 25、Update 13、Connection 29、TLS 28。
 - `build.bat` 七步：stubs → compile client（含 `make-version.ps1` 注入 `BuildInfo.java`/`MANIFEST.MF`） → resources → ClassFixer/ClassCheck → jar + class fix → ProGuard `-microedition` preverify + verify（无 `javax/microedition` + ClassCheck） → jad + `make-version.ps1 -Verify`（版本号一致性）。
 - 成功标准：`check.bat` 退出 0；`build.bat` 退出 0；生成 `bin/J2QQ.jar` 和 `bin/J2QQ.jad`。
 - 手动复核：

@@ -1,0 +1,9 @@
+# CODEOWNERS
+
+# TLS 包
+/src/com/qq/client/tls/                     @XChen446
+
+# net/ 中仅这两个文件是 LGPL
+/src/com/qq/client/net/StepPool.java        @XChen446
+/src/com/qq/client/net/StepJob.java         @XChen446
+/src/com/qq/client/net/LICENSE              @XChen446

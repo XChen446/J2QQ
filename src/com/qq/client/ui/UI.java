@@ -283,7 +283,8 @@ public final class UI {
         int m = c.get(Calendar.MINUTE);
         StringBuffer b = new StringBuffer();
         if (now.get(Calendar.YEAR) == c.get(Calendar.YEAR)
-                && now.get(Calendar.DAY_OF_YEAR) == c.get(Calendar.DAY_OF_YEAR)) {
+                && now.get(Calendar.MONTH) == c.get(Calendar.MONTH)
+                && now.get(Calendar.DAY_OF_MONTH) == c.get(Calendar.DAY_OF_MONTH)) {
             if (h < 10) {
                 b.append('0');
             }

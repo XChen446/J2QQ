@@ -1,5 +1,6 @@
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassModel;
+import java.lang.classfile.constantpool.MethodRefEntry;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.jar.JarEntry;
@@ -68,6 +69,16 @@ public final class ClassCheck {
                             + "  references " + forbidden);
                     bad++;
                     continue;
+                }
+                // Check the method owner too. Desktop tests may call this API, MIDlets cannot.
+                for (var entry : cm.constantPool()) {
+                    if (entry instanceof MethodRefEntry method
+                            && method.owner().asInternalName().equals("java/util/Random")
+                            && method.name().equalsString("nextBytes")) {
+                        System.out.println("  BAD  " + e.getName() + "  calls Random.nextBytes");
+                        bad++;
+                        break;
+                    }
                 }
                 boolean hasParams = cm.methods().stream()
                         .flatMap(m -> m.attributes().stream())

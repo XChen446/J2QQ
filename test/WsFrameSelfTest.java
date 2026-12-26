@@ -2,11 +2,13 @@ import com.qq.client.net.Base64;
 import com.qq.client.net.StreamPayload;
 import com.qq.client.net.TextStream;
 import com.qq.client.net.WsFrame;
+import com.qq.client.util.RandomBytes;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Random;
 
 /**
  * WsFrame 的离线自测:不需要 J2ME 环境,也不需要真的协议端。
@@ -21,6 +23,7 @@ public class WsFrameSelfTest {
     private static int failed = 0;
 
     public static void main(String[] args) throws Exception {
+        testRandomBytes();
         testHeaderSmall();
         testHeaderExtended();
         testRoundTripText();
@@ -37,6 +40,22 @@ public class WsFrameSelfTest {
         if (failed > 0) {
             System.exit(1);
         }
+    }
+
+    private static void testRandomBytes() {
+        Random reference = new Random(1234L);
+        Random cldc = new Random(1234L);
+        // Include empty and partial words, a WS mask, a handshake key and a TLS random.
+        for (int size = 0; size <= 32; size++) {
+            byte[] expected = new byte[size];
+            byte[] actual = new byte[size];
+            reference.nextBytes(expected);
+            RandomBytes.fill(cldc, actual);
+            if (!java.util.Arrays.equals(expected, actual)) {
+                throw new AssertionError("CLDC random bytes, size=" + size);
+            }
+        }
+        check("CLDC random bytes and generator state", reference.nextInt() == cldc.nextInt());
     }
 
     private static void check(String name, boolean cond) {

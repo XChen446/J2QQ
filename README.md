@@ -217,6 +217,13 @@ java --add-opens java.base/java.net=ALL-UNNAMED --add-opens java.base/java.io=AL
 | 聊天媒体播放 | 视频/音频消息先流式下载到 JSR-75 临时文件再播放，不在内存里放整段；播放页 `···` 的转发/收藏/保存/其他应用打开/定位聊天已接上消息上下文；进度条 seek/上一/下一/倍速已接入（倍速仅在设备有 RateControl 时出现）。KEmulator 配置可写盘符后已能落盘并下载视频片段，但其 MMAPI 视频播放失败；真机待验。QQ空间已接入空间动态/我的空间/发布/互动/分享/主页动态/空友爱看子集（不做视频说说），微信/小红书等外部平台不接入 |
 | 录像大小 | 录制先写手机临时文件，发送走分片流式 WebSocket，客户端不设体积上限；最长 60 秒自动停止。实际能发多大仍受协议端的单条消息限制（例如 SnowLuma 当前一条 JSON 字符串上限约 512M 字符，Base64 视频约 384MiB 原始文件），失败会明确提示而不是截断 |
 
+### Symbian 平台限制（跟踪中）
+
+Symbian 对未签名 MIDlet 有两条额外的平台限制，都不是 J2QQ 自身的 bug：
+
+- **网络端口**：未签名 MIDlet 连接 80/443/8080 会被 Symbian 的 MIDP 保护域策略阻断（`SecurityException: Target port denied to untrusted applications`）；J2QQ 自带 TLS 栈，WSS 必须由应用自己经 RAW socket 出站到 443。临时方案是 [Symbian JRT Security Patch（#7）](https://github.com/XChen446/J2QQ/issues/7)，成因、长期方向与 TODO 见 [#6](https://github.com/XChen446/J2QQ/issues/6)。
+- **常驻通知 / 未读**：普通 MIDlet 不能自行创建系统级常驻通知接口，红点/未读数只能按在线事件近似。是否可通过系统级高权限框架（参考 Shizuku / Magisk 模型）解决，见 [#6](https://github.com/XChen446/J2QQ/issues/6)。
+
 ### 前提接口（不做兜底）
 
 三个**不在 OneBot 11 标准里**、但被当作前提的扩展：

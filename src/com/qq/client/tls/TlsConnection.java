@@ -6,6 +6,8 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.Random;
 
+import com.qq.client.util.RandomBytes;
+
 /**
  * 自带的 TLS 1.2 客户端。
  *
@@ -159,7 +161,7 @@ public final class TlsConnection {
     // ---------------- 入口 ----------------
 
     public void handshake() throws IOException {
-        rnd.nextBytes(clientRandom);
+        RandomBytes.fill(rnd, clientRandom);
         TlsSession cand = TlsSessionCache.get(host);
         if (cand != null && isUsable(cand)) {
             resume = cand;
@@ -965,7 +967,7 @@ public final class TlsConnection {
             iv = writeIv10;
         } else {
             iv = new byte[16];
-            rnd.nextBytes(iv);
+            RandomBytes.fill(rnd, iv);
         }
         byte[] ct = new byte[plainLen];
         Aes aes = new Aes(clientKey);
@@ -1665,7 +1667,7 @@ public final class TlsConnection {
 
     private byte[] randomBytes(int n) {
         byte[] r = new byte[n];
-        rnd.nextBytes(r);
+        RandomBytes.fill(rnd, r);
         return r;
     }
 

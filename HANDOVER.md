@@ -923,6 +923,14 @@ get_group_msg_history / get_friend_msg_history 同时传 message_id 和 message_
 - 自测：新增 `UpdateSelfTest` 13 项（版本比较、v 前缀、`parseLatest` 的正常/同版本/坏 JSON/缺 html_url）。`check.bat` 总断言 461 → 474，非 TLS 自测 10 → 11 个。
 - 验证：`check.bat` 退出 0（474 项）；`build.bat`（`J2QQ_RT8`）退出 0；342 class、jar 597,452 bytes。
 
+## 8.61 CLDC 1.1 随机数与日期接口兼容
+
+- 背景：Nokia 700（Symbian Belle，CLDC 1.1 / MIDP 2.0）缺少 `java.util.Random.nextBytes(byte[])`，J2QQ 建立连接时会直接报错；`Calendar.DAY_OF_YEAR` 在 CLDC 1.1 也不可用，当天时间判断走不到。
+- 方案：新增 `com.qq.client.util.RandomBytes`，用 `Random.nextInt()` 按桌面 `Random.nextBytes` 的字节序和随机数消耗方式填充（低字节在前）；替换 `OneBotWs` 2 处、`tls/BigInteger` 1 处、`tls/TlsConnection` 3 处调用；`UI` 的“今天”判断改为 YEAR / MONTH / DAY_OF_MONTH 比较。
+- 回归：`WsFrameSelfTest` 新增 0–32 字节输出和随机数生成器状态与桌面 `Random` 一致的断言（WsFrame 43 → 44）；`ClassCheck` 增加对 `java.util.Random.nextBytes` 的方法引用检查，防止回归。
+- 验证：`check.bat` 退出 0（472 passed，3 skipped，缺 OpenSSL；总断言 475）；`build.bat`（`J2QQ_RT8`）退出 0，343 class、jar 598,030 bytes，CLDC preverify 通过。
+- 说明：未签名 MIDlet 在 Symbian 上的 80/443 低端口限制属于安全域问题，本修复只处理 CLDC API 兼容，不包含该限制的绕过。
+
 ## 9. 合规
 
 桥接版用第三方协议登录 QQ 有封号风险（链路已退役，但风险说明仍适用于协议端一侧），

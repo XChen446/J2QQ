@@ -28,7 +28,7 @@
   3. `src/` 下不存在对 `Protocol` / `NetThread` / `Session.login` 的引用。
 - 当前仓库只有 `src/` 是活代码；旧的客户端/桥/私服/部署脚本留在 `legacy/`，**已 gitignore，不在构建和运行路径中，也绝不作为参考实现**。
 - 已实现功能：私聊/群聊文本、图片、收藏表情、JSR-135 语音发送与播放；输入栏 `+` 的图库/拍摄抽屉；消息提示音(默认关闭，设置里有 0–100 音量滑条)；历史回填和向上分页；撤回；群通知/戳一戳；会话列表 RMS 缓存、消息置顶/免打扰和冷启动近似未读；好友分组、群列表；群头像和群聊发言人；全屏看图；自带 TLS 1.0–1.3（含会话恢复和 0-RTT）；断线重连；后台保活设置；离线演示模式。
-- 唯一门禁是 `check.bat`（最多 474 项断言）；产物只通过 `build.bat` 生成：
+- 唯一门禁是 `check.bat`（最多 475 项断言）；产物只通过 `build.bat` 生成：
   - `bin/J2QQ.jar`：最终 jar；
   - `bin/J2QQ.jad`：含六条权限。
 - 仍然受限或未做的事项见 §12；不要因为“顺手”去补兜底逻辑。
@@ -40,7 +40,7 @@
 客户端只能用 CLDC 1.1 里存在的 API，且只能用 Java 8 语法编译。
 
 - 可用：`StringBuffer`、`Hashtable`、`Vector`、`ByteArrayInputStream/ByteArrayOutputStream`、`Integer` / `Long`、`java.util.Random`、`Thread`、`synchronized`/`wait`/`notify`。
-- **不可用**：泛型、增强 for、`StringBuilder`、`String.split`、`String.isEmpty`、`HashMap`、`java.util.Base64`、`SecureRandom`、`java.util.regex`、`java.util.concurrent`、`Thread.setDaemon`。
+- **不可用**：泛型、增强 for、`StringBuilder`、`String.split`、`String.isEmpty`、`HashMap`、`java.util.Base64`、`SecureRandom`、`Random.nextBytes`、`java.util.regex`、`java.util.concurrent`、`Thread.setDaemon`。
 - `Hashtable` 不存 null；JSON 的 null 用 `Json.NULL` 哨兵，取不到键时用 `Json.str`/`Json.lng` 等访问器，不要拿返回的 `null` 直接进 `Hashtable`。
 - `model/` 包**不能依赖 MIDP**：`Message.img` 声明成 `Object` 而不是 `javax.microedition.lcdui.Image`，就是为了让模型在桌面 JDK 上自测。新增模型字段时保持这条。
 - `-source 8 -target 8` 只保证语法，不保证 CLDC 上有那个 API。**每个新类都必须能在裸 JDK 上跑自测**（参照 `test/JsonSelfTest.java` 和 `check.bat`）。
@@ -449,12 +449,12 @@ j2qq/
 ### 9.1 命令
 
 ```bat
-check.bat    :: 语法检查 + 最多 474 项离线断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP
+check.bat    :: 语法检查 + 最多 475 项离线断言；0-RTT 用例需要环境里有 openssl，没有则 SKIP
 build.bat    :: stubs -> 编译 -> jar -> ClassFixer -> 校验 -> jad
 ```
 
-- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 11 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言上限 474：
-  - Json 47、WsFrame 43、OneBot 153、Api 54、HttpApi 45、Conversation 15、Voice 18、GifSupport 4、Qzone 25、Update 13、Connection 29、TLS 28。
+- `check.bat` 五步：编译 stubs → 编译 src（语法）→ 编译 test → 跑 11 个非 TLS 自测 → TLS 自测（`TlsSelfTest` 28 项）。总断言上限 475：
+  - Json 47、WsFrame 44、OneBot 153、Api 54、HttpApi 45、Conversation 15、Voice 18、GifSupport 4、Qzone 25、Update 13、Connection 29、TLS 28。
 - `build.bat` 七步：stubs → compile client（含 `make-version.ps1` 注入 `BuildInfo.java`/`MANIFEST.MF`） → resources → ClassFixer/ClassCheck → jar + class fix → ProGuard `-microedition` preverify + verify（无 `javax/microedition` + ClassCheck） → jad + `make-version.ps1 -Verify`（版本号一致性）。
 - 成功标准：`check.bat` 退出 0；`build.bat` 退出 0；生成 `bin/J2QQ.jar` 和 `bin/J2QQ.jad`。
 - 手动复核：

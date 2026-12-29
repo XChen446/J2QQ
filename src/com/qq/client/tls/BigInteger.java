@@ -8,6 +8,7 @@ package com.qq.client.tls;
 
 import java.util.Random;
 
+import com.qq.client.util.RandomBytes;
 import org.bouncycastle.util.Arrays;
 import org.bouncycastle.util.Integers;
 
@@ -578,7 +579,7 @@ public class BigInteger
      */
     private void nextRndBytes(Random rnd, byte[] bytes)
     {
-        rnd.nextBytes(bytes);
+        RandomBytes.fill(rnd, bytes);
     }
 
     public BigInteger(int bitLength, int certainty, Random rnd) throws ArithmeticException

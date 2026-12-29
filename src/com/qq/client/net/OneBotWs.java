@@ -10,6 +10,7 @@ import javax.microedition.io.SocketConnection;
 
 import com.qq.client.AppInfo;
 import com.qq.client.tls.TlsConnection;
+import com.qq.client.util.RandomBytes;
 
 /**
  * OneBot 11 的 WebSocket 客户端:握手、心跳、重连,跑在 SocketConnection 上。
@@ -306,7 +307,7 @@ public class OneBotWs implements Runnable, BoundSender {
 
     private void handshake(InputStream in, OutputStream out) throws IOException {
         byte[] keyBytes = new byte[16];
-        rnd.nextBytes(keyBytes);
+        RandomBytes.fill(rnd, keyBytes);
         String key = Base64.encode(keyBytes);
 
         StringBuffer req = new StringBuffer(256);
@@ -675,7 +676,7 @@ public class OneBotWs implements Runnable, BoundSender {
         byte[] key = null;
         if (mask) {
             key = new byte[4];
-            rnd.nextBytes(key);
+            RandomBytes.fill(rnd, key);
         }
         WsFrame.writeFragment(o, fin, opcode, data, off, len, key);
     }
